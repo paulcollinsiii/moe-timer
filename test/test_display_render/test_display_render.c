@@ -1704,6 +1704,116 @@ void test_the_chore_button_row_fits_its_cells(void) {
     }
 }
 
+/* ---- the checklist's refresh plan, replayed on real frames (M2-T14) -----
+
+   THE BOARD REPORT, as a sequence of paints. Rows 1-3 not done; rows 1
+   and 2 ticked with single presses; next wake 1 and 2 toggled rapidly
+   leaving 2 done; next wake toggled again leaving 1 done and 2 not. The
+   NeoPixels (live ack mask) were right throughout, a full refresh drew the
+   ticks correctly, and the partials left the glass wrong.
+
+   A rapid toggle is TWO paints in one wake — the coalesced render, then
+   the post-render take's re-render for the presses made during it — so
+   each of those wakes contributes an intermediate frame and a final one.
+   Which intermediate a hand produces is timing; these are one plausible
+   pair each, and the property below is about every pair.
+
+   WHAT IS ASSERTED is the property display.h's rule exists to keep, stated
+   over pixels and checked on the frames the real screen builder draws: no
+   pixel is driven by a partial that a partial already drove since the
+   last full refresh. The host cannot model what e-ink particles do; it can
+   model which pixels each refresh drives, which is the part the policy
+   decides. `driven` is one bit per pixel, cleared by every full refresh.
+
+   Mirrors display.c's flush_cb: plan, then frame_changes against the frame
+   on the glass, then the frame-time half, then the flag's update. The
+   entry into the checklist is the mode toggle's forced full refresh, so
+   the sequence starts from a clean record. */
+static void render_chore_frame(uint8_t acked, uint8_t *out) {
+    display_state_t st = chore_state(3, acked);
+    display_screens_build_chores(&st);
+    lv_refr_now(s_disp);
+    memcpy(out, s_captured, FB_BYTES);
+}
+
+void test_re_toggling_a_checklist_row_never_partial_drives_the_same_pixels_twice(void) {
+    static uint8_t glass[FB_BYTES], frame[FB_BYTES], driven[FB_BYTES];
+    render_chore_frame(0x00, glass); /* the mode toggle's full refresh */
+    memset(driven, 0, sizeof(driven));
+    uint8_t count = 0;
+    bool partial_drew = false;
+
+    static const struct {
+        uint8_t acked;
+        const char *what;
+    } PAINTS[] = {
+        {0x03, "wake 1: rows 1 and 2 ticked"},
+        {0x00, "wake 2: the coalesced render mid-toggle"},
+        {0x02, "wake 2: the post-render take's repaint, row 2 left done"},
+        {0x03, "wake 3: the coalesced render mid-toggle"},
+        {0x01, "wake 3: the post-render take's repaint, row 1 left done"},
+    };
+    int promoted = 0;
+    for (size_t p = 0; p < sizeof(PAINTS) / sizeof(PAINTS[0]); p++) {
+        const display_refresh_plan_t planned =
+            display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_CHORES, true, &count);
+        render_chore_frame(PAINTS[p].acked, frame);
+        const bool changes = memcmp(frame, glass, FB_BYTES) != 0;
+        TEST_ASSERT_TRUE_MESSAGE(changes, PAINTS[p].what); /* every paint here moves a tick */
+        const display_refresh_plan_t plan = display_refresh_plan_frame(planned, changes, partial_drew, &count);
+        if (plan.full && !planned.full)
+            promoted++;
+
+        if (p == 0) {
+            /* THE FAST PATH IS KEPT for what worked on the board: the first
+               ticks after a full refresh are an uncleaned partial. */
+            TEST_ASSERT_FALSE_MESSAGE(plan.full, "the first ticks after a full refresh must stay a partial");
+            TEST_ASSERT_FALSE_MESSAGE(plan.ghost_clean, "and an uncleaned one");
+        }
+
+        if (plan.full) {
+            memset(driven, 0, sizeof(driven));
+        } else {
+            for (size_t i = 0; i < FB_BYTES; i++) {
+                const uint8_t moved = (uint8_t)(frame[i] ^ glass[i]);
+                if (driven[i] & moved) {
+                    char msg[160];
+                    snprintf(msg, sizeof(msg), "%s: a partial re-drives pixels at byte %u that a partial already drove",
+                             PAINTS[p].what, (unsigned)i);
+                    TEST_FAIL_MESSAGE(msg);
+                }
+                driven[i] |= moved;
+            }
+        }
+        partial_drew = display_refresh_partial_drew(partial_drew, plan.full, changes);
+        memcpy(glass, frame, FB_BYTES);
+    }
+    /* Not vacuous: the sequence has to have needed the rule. */
+    TEST_ASSERT_TRUE_MESSAGE(promoted > 0, "the reported sequence must promote at least one checklist partial");
+}
+
+/* WHY A FLAG AND NOT A PER-PIXEL MAP (display.h), measured: two acks on
+   DIFFERENT rows, each a first-time tick, still drive common pixels —
+   the "n of 3" count moves on every ack. So a map of what partials have
+   driven would promote the second one exactly as the flag does. If this
+   ever stops holding (the count moves off the checklist, say), the flag
+   starts costing full refreshes a map would not, and this is the case
+   that says so. */
+void test_two_acks_on_different_rows_still_redrive_common_pixels(void) {
+    static uint8_t none[FB_BYTES], one[FB_BYTES], two[FB_BYTES];
+    render_chore_frame(0x00, none);
+    render_chore_frame(0x01, one);
+    render_chore_frame(0x03, two);
+    size_t common = 0;
+    for (size_t i = 0; i < FB_BYTES; i++) {
+        const uint8_t a = (uint8_t)(none[i] ^ one[i]);
+        const uint8_t b = (uint8_t)(one[i] ^ two[i]);
+        for (uint8_t m = (uint8_t)(a & b); m; m &= (uint8_t)(m - 1))
+            common++;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(common > 0, "a second ack no longer re-drives any pixel of the first");
+}
+
 /* ---- the Screen bar's locked block (design §4.1) ----
 
    §4.1's own worked day throughout: 60 min, chore_free 20 min, three
@@ -2327,6 +2437,8 @@ int main(void) {
     RUN_TEST(test_a_pathological_chore_name_cannot_overstrike_the_panel);
     RUN_TEST(test_a_stale_ack_bit_above_the_count_changes_no_pixel);
     RUN_TEST(test_the_chore_button_row_fits_its_cells);
+    RUN_TEST(test_re_toggling_a_checklist_row_never_partial_drives_the_same_pixels_twice);
+    RUN_TEST(test_two_acks_on_different_rows_still_redrive_common_pixels);
     RUN_TEST(test_main_chore_gated);
     RUN_TEST(test_main_chore_gated_running);
     RUN_TEST(test_main_chore_fully_gated);

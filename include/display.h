@@ -546,11 +546,18 @@ int display_fb_invert_dirty_rows(uint8_t *fb, const uint8_t *prev, int rows, int
    TWO ANSWERS FROM ONE FUNCTION, deliberately. `full` is the every-Nth
    promotion; `ghost_clean` is whether a partial gets the inverse/true
    double pass. They are coupled, and that is the reason they share a
-   function: those two passes are the only things holding ghosting back on
-   this panel, so a frame that gives one up MUST keep the other. Split into
+   function: a frame that gives one up MUST keep the other. Split into
    two predicates, a later change could exempt a screen from both and leave
    nothing — which is precisely the failure the chore exemption below is
    one step away from.
+
+   AND THEY WERE NOT ENOUGH ON THEIR OWN. The every-Nth full refresh only
+   bounds how long the glass can be wrong; between fulls, an exempt frame
+   could still re-drive pixels an earlier partial had driven, and on the
+   board that left checklist ticks disagreeing with the NeoPixels (M2-T14).
+   A frame that skips the pass must ALSO pass display_refresh_plan_frame(),
+   below, which only exists once the frame does — so it is a second
+   function, called from flush_cb, rather than a third answer here.
 
    WHAT THIS DOES NOT DECIDE: whether the caller wanted a partial at all.
    A paint that must be full whatever the cadence says goes through
@@ -595,8 +602,10 @@ typedef struct {
    sync failed, bedtime, the OTA banner), which is none of these three
    kinds, and false on the first paint of a power cycle. An unknown
    previous screen resolves to ghost_clean = true, which is the fail-safe
-   direction: cleaning when you needn't costs ~1.5 s of latency, skipping
-   when you should leaves the old frame ghosted on the glass. Expressed as
+   direction: cleaning when you needn't costs one extra partial pass (~0.4 s
+   since c321ffc dropped the fixed 1.1 s inter-pass wait — this said ~1.5 s,
+   which was the figure from before that commit), skipping when you should
+   leaves the old frame ghosted on the glass. Expressed as
    a separate flag rather than a fourth display_screen_t enumerator so the
    -Wswitch exhaustiveness that several painters rely on keeps its meaning.
 
@@ -606,6 +615,62 @@ typedef struct {
    display_layout.c for why that is load-bearing rather than incidental. */
 display_refresh_plan_t display_refresh_plan(display_screen_t screen, display_screen_t prev_screen, bool prev_valid,
                                             uint8_t *partial_count);
+
+/* ---- the plan's second half: answered once the frame exists (M2-T14) -----
+
+   A PARTIAL THAT SKIPS THE CLEANING PASS MAY ONLY BE THE FIRST PARTIAL TO
+   CHANGE THE GLASS SINCE THE LAST FULL REFRESH. Otherwise it is promoted to
+   a full refresh, and the promotion rearms the cadence like any other full.
+
+   WHY, from the board (M2-T14): ticking rows once after the checklist came
+   up full rendered correctly; toggling the same rows again over the next
+   wakes left ticks on the glass that disagreed with the NeoPixels — which
+   paint from the live ack mask — until a full refresh (a mode swap and
+   back) redrew them correctly. The state was right and the frame was
+   right; the GLASS was behind. A partial drives only the pixels where the
+   new frame differs from the controller's previous-frame RAM, so a pixel a
+   partial leaves short of its target is never driven again by the partials
+   after it: they see it as unchanged. M2-T12 made that the common case,
+   because before it a second press of one button in one wake collapsed in
+   the latch and the same pixels were almost never driven back.
+
+   NOT FIXED BY THE CLEANING PASS, which is the obvious fix and would not
+   work. The pass inverts the dirty rows of each band and restores them, so
+   an UNCHANGED pixel in a dirty row is driven away and back — but a pixel
+   that is CHANGING is P in the previous frame, P in the inverted frame
+   (the inverse of its new value) and !P in the true frame: one drive,
+   exactly as without the pass. The pass repairs old residue around a
+   change; it cannot strengthen the change itself. Only a full refresh
+   drives every pixel whatever the RAM says.
+
+   WHY A FLAG AND NOT A PER-PIXEL MAP of what partials have driven: every
+   ack moves the checklist's "n of 3" count, so any two acks since a full
+   refresh overlap on the digit and a map would decide identically on this
+   screen, for 592 bytes of RTC memory instead of one. The flag's error is
+   in the safe direction — a spurious full costs latency, never a wrong
+   tick.
+
+   Only a partial that skips the pass (the chore -> chore exemption) is
+   ever promoted. Every other partial keeps the double pass and the cadence
+   it always had; this does not reach them.
+
+   `frame_changes` is whether the frame about to be painted differs from
+   the one on the glass (display.c compares the two, and answers true when
+   the previous frame is not known). `partial_drew_since_full` is
+   display.c's RTC flag, maintained by display_refresh_partial_drew().
+   `partial_count` is zeroed when the paint is promoted. */
+display_refresh_plan_t display_refresh_plan_frame(display_refresh_plan_t plan, bool frame_changes,
+                                                  bool partial_drew_since_full, uint8_t *partial_count);
+
+/* The flag's next value, once the paint has been attempted. `painted_full`
+   is true only for a full refresh that SUCCEEDED — including one the
+   driver promoted on its own because its previous-frame RAM was invalid —
+   because only that puts every pixel where the frame says. A partial that
+   changed anything sets the flag whether or not it reported success (a
+   refresh that timed out on BUSY may still have driven pixels), and a
+   failed full is counted the same way: as a paint that may have moved
+   some pixels and not others. */
+bool display_refresh_partial_drew(bool partial_drew_since_full, bool painted_full, bool frame_changes);
 
 #ifdef __cplusplus
 }

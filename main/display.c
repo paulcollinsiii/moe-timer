@@ -67,6 +67,21 @@ static RTC_DATA_ATTR uint8_t s_partial_count;
 static RTC_DATA_ATTR display_screen_t s_prev_screen;
 static RTC_DATA_ATTR bool s_prev_screen_valid;
 
+/* Has any partial CHANGED the glass since the last full refresh? The input
+   display_refresh_plan_frame() needs to stop an exempt checklist partial
+   from driving pixels a partial already drove (M2-T14 — display.h has the
+   board report and the argument). Maintained in flush_cb only, by
+   display_refresh_partial_drew(), because flush_cb is the one place every
+   paint passes and the one place the frame and its outcome are both known.
+
+   RTC_DATA_ATTR because the report spans wakes: the pixels a partial drove
+   in one wake are still on the glass in the next. It comes back false on
+   power-on and after esp_restart(), which is right for the same reason
+   s_prev_fb_valid's is: the driver's own previous-frame flag is wiped by
+   the same reset, so the first paint is promoted to full whatever this
+   says, and that full is what clears it. */
+static RTC_DATA_ATTR bool s_partial_drew_since_full;
+
 /* "The panel is showing a full-screen takeover." Set by display_ota(),
    consumed by the next display_update().
 
@@ -217,12 +232,35 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
         }
     }
 
-    /* Ghost-cleaning double partial: pass 1 inverts the changed characters
-       inside the text bands, pass 2 restores the true frame, so those
-       pixels are driven both ways. Skipped when nothing in the bands
-       changed or when previous-frame state is invalid (driver would
-       promote to full anyway), and skipped by policy on a chore partial
-       that follows another chore paint (s_pending_clean — see
+    /* The plan's frame-time half (display_refresh_plan_frame(), display.h):
+       an exempt checklist partial that would change the glass after an
+       earlier partial already did is painted full instead. Here and not in
+       display_update() because the frame does not exist until LVGL calls
+       this. An unknown previous frame counts as a change — the fail-safe
+       answer, and moot anyway, because the driver promotes that paint.
+
+       `painted_full` is captured BEFORE the refresh on purpose: the driver
+       promotes a partial to full when its previous-frame RAM is invalid,
+       and after the refresh that flag reads valid whatever happened. */
+    const bool frame_changes = !s_prev_fb_valid || memcmp(s_panel_fb, s_prev_fb, sizeof(s_panel_fb)) != 0;
+    const display_refresh_plan_t planned = {.full = s_pending_mode == SSD1680_REFRESH_FULL,
+                                            .ghost_clean = s_pending_clean};
+    const display_refresh_plan_t plan =
+        display_refresh_plan_frame(planned, frame_changes, s_partial_drew_since_full, &s_partial_count);
+    if (plan.full && !planned.full) {
+        ESP_LOGI(TAG, "checklist partial promoted to full: a partial already changed the glass since the last full");
+    }
+    s_pending_mode = plan.full ? SSD1680_REFRESH_FULL : SSD1680_REFRESH_PARTIAL;
+    const bool painted_full = plan.full || !ssd1680_partial_diff_ready();
+
+    /* Ghost-cleaning double partial: pass 1 inverts the dirty rows of each
+       text band, pass 2 restores the true frame, so the UNCHANGED pixels in
+       those rows are driven both ways. A pixel that is changing is driven
+       once either way — the inverted frame holds its old value — which is
+       why this pass cannot stand in for the rule above. Skipped when nothing
+       in the bands changed or when previous-frame state is invalid (driver
+       would promote to full anyway), and skipped by policy on a chore
+       partial that follows another chore paint (s_pending_clean — see
        display_refresh_plan(), which exempts CHORES -> CHORES and nothing
        else, so a partial that changes screen still cleans). The intermediate
        pass doesn't re-arm the refresh-rate guard (both passes are one
@@ -240,11 +278,17 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
         }
     }
 
-    if (ssd1680_write_framebuffer(s_panel_fb) == ESP_OK) {
-        if (ssd1680_refresh(s_pending_mode) == ESP_OK) { /* errors logged inside */
-            memcpy(s_prev_fb, s_panel_fb, sizeof(s_prev_fb));
-            s_prev_fb_valid = true;
-        }
+    esp_err_t ret = ssd1680_write_framebuffer(s_panel_fb);
+    if (ret == ESP_OK) {
+        ret = ssd1680_refresh(s_pending_mode); /* errors logged inside */
+    }
+    /* Whatever the outcome: a refresh that failed part-way may still have
+       moved pixels, and only a full that succeeded clears the record. */
+    s_partial_drew_since_full =
+        display_refresh_partial_drew(s_partial_drew_since_full, painted_full && ret == ESP_OK, frame_changes);
+    if (ret == ESP_OK) {
+        memcpy(s_prev_fb, s_panel_fb, sizeof(s_prev_fb));
+        s_prev_fb_valid = true;
     }
     ssd1680_sleep();
     s_panel_slept = true;

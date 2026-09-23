@@ -1032,9 +1032,11 @@ void test_the_timer_and_break_screens_still_get_the_ghost_clean_pass(void) {
                              "the break screen must still clean");
 }
 
-/* THE EXEMPTION IS ABOUT AN ACK, NOT ABOUT A SCREEN. Its whole
-   justification is that an ack changes ~1108 px of a checklist that is
-   already up; a partial that changes the screen INTO the checklist is a
+/* THE EXEMPTION IS ABOUT AN ACK, NOT ABOUT A SCREEN. It covers the repaint
+   of a checklist that is already up (an ack changes ~1108 px of it — the
+   size argument this used to rest on, which M2-T14 found is not what makes
+   the exemption safe; display_refresh_plan_frame() is); a partial that
+   changes the screen INTO the checklist is a
    10829 px whole-screen change and must keep the double pass. Not
    hypothetical: wake_flow's post-join re-render drops the screen-kind term
    from its force_full, so a config edit arriving on the network window and
@@ -1188,6 +1190,120 @@ void test_a_counter_already_past_the_threshold_refreshes_and_rearms(void) {
     TEST_ASSERT_EQUAL_UINT8(0, count);
 }
 
+/* ---- display_refresh_plan_frame: the first-partial rule (M2-T14) -------
+
+   Each case drives the two functions the way display.c's flush_cb does:
+   the screen-level plan, the frame-time half with the RTC flag, then the
+   flag's update from what was painted. test_display_render replays the
+   board's own sequence on real frames and checks the pixel property; these
+   pin the rule itself, one term at a time. */
+
+/* THE REPORT, reduced to the rule. The checklist came up full; ticking
+   rows once rendered right (the first partial since that full); toggling
+   them again next wake did not (the second). The second changing checklist
+   partial since a full refresh must be a full refresh, and the one after
+   that is a partial again. Reverting display_refresh_plan_frame() to
+   M2-T9's behaviour — every checklist ack a partial — fails here. */
+void test_re_toggling_a_checklist_row_after_a_partial_is_a_full_refresh(void) {
+    uint8_t count = 0;
+    bool drew = false; /* the mode toggle's full refresh cleared it */
+
+    display_refresh_plan_t plan = display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_CHORES, true, &count);
+    plan = display_refresh_plan_frame(plan, true, drew, &count);
+    TEST_ASSERT_FALSE_MESSAGE(plan.full, "the first ticks after a full refresh are a partial");
+    drew = display_refresh_partial_drew(drew, plan.full, true);
+
+    plan = display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_CHORES, true, &count);
+    plan = display_refresh_plan_frame(plan, true, drew, &count);
+    TEST_ASSERT_TRUE_MESSAGE(plan.full, "toggling a row back after a partial drew it must repaint full");
+    TEST_ASSERT_FALSE_MESSAGE(plan.ghost_clean, "a full refresh needs no double pass");
+    drew = display_refresh_partial_drew(drew, plan.full, true);
+    TEST_ASSERT_FALSE_MESSAGE(drew, "and that full refresh clears the record");
+
+    plan = display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_CHORES, true, &count);
+    plan = display_refresh_plan_frame(plan, true, drew, &count);
+    TEST_ASSERT_FALSE_MESSAGE(plan.full, "so the next ack is the fast partial again");
+}
+
+/* The promotion is a full refresh like any other, so it rearms the cadence
+   — the counter left where it was would bring the next scheduled full
+   refresh forward for nothing. */
+void test_a_promoted_checklist_paint_rearms_the_cadence(void) {
+    uint8_t count = 2;
+    display_refresh_plan_t plan = display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_CHORES, true, &count);
+    TEST_ASSERT_EQUAL_UINT8(3, count);
+    plan = display_refresh_plan_frame(plan, true, true, &count);
+    TEST_ASSERT_TRUE(plan.full);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, count, "a promoted paint must rearm the cadence");
+}
+
+/* A checklist repaint that changes nothing — a tick wake, or an ack
+   toggled back within the same coalesced render — drives no pixel, so it
+   stays a partial even with the flag set, and does not set it either. */
+void test_a_checklist_repaint_that_changes_nothing_is_never_promoted(void) {
+    uint8_t count = 0;
+    display_refresh_plan_t plan = display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_CHORES, true, &count);
+    plan = display_refresh_plan_frame(plan, false, true, &count);
+    TEST_ASSERT_FALSE_MESSAGE(plan.full, "an unchanged frame must not cost a full refresh");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, count, "and the cadence is left as the plan set it");
+    TEST_ASSERT_FALSE_MESSAGE(display_refresh_partial_drew(false, false, false),
+                              "a partial that changed nothing leaves the glass as the full refresh left it");
+    TEST_ASSERT_TRUE_MESSAGE(display_refresh_partial_drew(true, false, false), "and forgets nothing either");
+}
+
+/* ONLY THE PARTIALS THAT SKIP THE PASS ARE PROMOTED. Every cleaning
+   partial — the timer and break screens, and a partial that changes screen
+   into the checklist — keeps the cadence it always had, flag or no flag;
+   and a paint already planned full is left alone, counter included. */
+void test_only_a_partial_that_skips_the_clean_pass_is_promoted(void) {
+    const display_screen_t PAIRS[][2] = {
+        {DISPLAY_SCREEN_MAIN, DISPLAY_SCREEN_MAIN},
+        {DISPLAY_SCREEN_BREAK, DISPLAY_SCREEN_BREAK},
+        {DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_MAIN},
+    };
+    for (unsigned i = 0; i < sizeof(PAIRS) / sizeof(PAIRS[0]); i++) {
+        uint8_t count = 0;
+        display_refresh_plan_t plan = display_refresh_plan(PAIRS[i][0], PAIRS[i][1], true, &count);
+        TEST_ASSERT_TRUE(plan.ghost_clean);
+        plan = display_refresh_plan_frame(plan, true, true, &count);
+        TEST_ASSERT_FALSE_MESSAGE(plan.full, "a cleaning partial must keep its cadence");
+        TEST_ASSERT_EQUAL_UINT8(1, count);
+    }
+    uint8_t count = 0;
+    const display_refresh_plan_t full = {.full = true, .ghost_clean = false};
+    TEST_ASSERT_TRUE(display_refresh_plan_frame(full, true, true, &count).full);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, count, "a planned full is not re-planned");
+    count = 3;
+    (void)display_refresh_plan_frame(full, true, true, &count);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(3, count, "nor is its counter touched");
+}
+
+/* A cleaning partial that changed the glass counts, too: the entry into
+   the checklist can itself be a partial (wake_flow's post-join re-render),
+   and the first ack after it drives pixels that partial drove. */
+void test_a_cleaning_partial_into_the_checklist_makes_the_next_ack_full(void) {
+    uint8_t count = 0;
+    display_refresh_plan_t plan = display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_MAIN, true, &count);
+    plan = display_refresh_plan_frame(plan, true, false, &count);
+    TEST_ASSERT_FALSE(plan.full);
+    const bool drew = display_refresh_partial_drew(false, plan.full, true);
+    TEST_ASSERT_TRUE_MESSAGE(drew, "a cleaning partial that changed the glass must be recorded");
+    plan = display_refresh_plan(DISPLAY_SCREEN_CHORES, DISPLAY_SCREEN_CHORES, true, &count);
+    TEST_ASSERT_TRUE_MESSAGE(display_refresh_plan_frame(plan, true, drew, &count).full,
+                             "the first ack after a partial entry must repaint full");
+}
+
+/* Only a full refresh that SUCCEEDED clears the record: flush_cb passes
+   painted_full false for one that failed, and that must count as a paint
+   that may have moved pixels rather than as a clean slate. */
+void test_only_a_full_refresh_that_succeeded_clears_the_record(void) {
+    TEST_ASSERT_FALSE(display_refresh_partial_drew(true, true, true));
+    TEST_ASSERT_FALSE(display_refresh_partial_drew(true, true, false));
+    TEST_ASSERT_TRUE_MESSAGE(display_refresh_partial_drew(false, false, true),
+                             "a failed or partial paint that changed the frame must set the record");
+    TEST_ASSERT_FALSE_MESSAGE(display_refresh_partial_drew(false, false, false), "one that changed nothing must not");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_break_chip_is_minutes_and_seconds);
@@ -1298,5 +1414,11 @@ int main(void) {
     RUN_TEST(test_the_timer_screen_cadence_is_unchanged_by_the_exemption);
     RUN_TEST(test_the_plan_resumes_a_cadence_already_part_way_through);
     RUN_TEST(test_a_counter_already_past_the_threshold_refreshes_and_rearms);
+    RUN_TEST(test_re_toggling_a_checklist_row_after_a_partial_is_a_full_refresh);
+    RUN_TEST(test_a_promoted_checklist_paint_rearms_the_cadence);
+    RUN_TEST(test_a_checklist_repaint_that_changes_nothing_is_never_promoted);
+    RUN_TEST(test_only_a_partial_that_skips_the_clean_pass_is_promoted);
+    RUN_TEST(test_a_cleaning_partial_into_the_checklist_makes_the_next_ack_full);
+    RUN_TEST(test_only_a_full_refresh_that_succeeded_clears_the_record);
     return UNITY_END();
 }

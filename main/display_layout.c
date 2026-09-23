@@ -441,14 +441,31 @@ display_refresh_plan_t display_refresh_plan(display_screen_t screen, display_scr
     /* THE CHORE-ACK EXEMPTION (design §2.5) — an ack REPAINT of a
        checklist that is already up, not the chore screen as such; see
        SCOPE below for why the difference is the whole of it. The double
-       pass costs ~1.5 s of the ~1.9 s a partial takes, which is most of
-       the latency between pressing an ack button and the tick appearing;
-       §2.5 spends that budget on the NeoPixels instead and lets the panel
-       catch up behind them.
+       pass costs one extra partial pass, ~0.4 s. This said "~1.5 s of the
+       ~1.9 s a partial takes", which was §2.5's table and was already stale
+       when §2.5 was written: c321ffc removed the fixed 1.1 s wait between
+       the passes two months earlier. §2.5 spends that budget on the
+       NeoPixels instead and lets the panel catch up behind them.
 
-       WHY IT IS SAFE HERE AND NOT GENERALLY, measured rather than
-       asserted. §2.5 argues "a tick mark is a tiny diff"; the diff is
-       small but it is NOT only the tick column. The largest ack-only
+       WHY IT IS SAFE: display_refresh_plan_frame(), NOT THE SIZE OF THE
+       DIFF. M2-T14 found the premise that stood here false on the board.
+       §2.5 argued "a tick mark is a tiny diff and the screen is left within
+       seconds, so the ghosting it prevents has nowhere to accumulate", and
+       this comment defended the first half with measurements and the
+       second with "short-lived — the checklist is left within seconds".
+       Neither is what decides it. A child stays on the checklist across
+       several wakes, and once M2-T12 let one row be toggled twice, the
+       same pixels were driven back and forth by consecutive exempt
+       partials until the ticks on the glass disagreed with the NeoPixels.
+       What makes skipping the pass safe now is that the frame-time half of
+       the plan never lets an exempt partial be anything but the FIRST
+       partial to change the glass since a full refresh — so every pixel it
+       leaves alone is exactly where that full refresh put it, and there is
+       no residue anywhere for the pass to repair. See it in display.h.
+
+       The measurements are kept because they are still true and still
+       worth having. The diff is small but it is NOT only the tick column.
+       The largest ack-only
        change among the render goldens, chores_one_acked ->
        chores_all_acked (two new ticks, the header going "1 of 3" ->
        "3 of 3", and the "Screen time unlocked" line appearing), changes
@@ -473,14 +490,15 @@ display_refresh_plan_t display_refresh_plan(display_screen_t screen, display_scr
        so it is an ADJUSTMENT event rather than the frame a quiet wake
        paints, and a quiet wake's own repaint moves the clock on top of
        whatever else changed. Either way the exempted frames are around a
-       third of the diff of frames that clean today. They are also
-       short-lived — the checklist is left within seconds — so what they
-       do retain has little time to set.
+       third of the diff of frames that clean today — which is a fact about
+       their size, and the board showed size is not the question.
 
-       AND THE COUNTER IS WHY IT STAYS BOUNDED. The double pass and the
-       every-Nth full refresh are the only two mechanisms holding ghosting
-       back on this panel. This gives up the first, so it must keep the
-       second: the increment above runs before this test, so a chore paint
+       AND THE COUNTER STILL RUNS. The double pass and the every-Nth full
+       refresh were the two mechanisms holding ghosting back on this panel;
+       the exempt frames give up the first and, since M2-T14, get
+       display_refresh_plan_frame()'s first-partial rule in its place. They
+       must keep the second as well: the increment above runs before this
+       test, so a chore paint
        counts toward the next full refresh exactly like any other, and a
        long chore session is still flushed every Nth paint. An exemption
        that also skipped the counter would leave a chore screen ghosting
@@ -491,9 +509,9 @@ display_refresh_plan_t display_refresh_plan(display_screen_t screen, display_scr
 
        SCOPE, AND WHY IT IS A TRANSITION TEST AND NOT A SCREEN TEST. Only
        the CLEANING pass, only on this screen, and only when the frame
-       already on the glass was this screen too. The justification above
-       is entirely about an ack-sized diff on a checklist that is already
-       up; a paint that CHANGES the screen into the checklist is a
+       already on the glass was this screen too. The exemption is about an
+       ack repaint of a checklist that is already up; a paint that CHANGES
+       the screen into the checklist is a
        whole-screen change — main -> checklist measures 10829 px, 28.58%
        of the panel, ten times the frames this exempts — and gets the
        double pass like any other whole-screen partial.
@@ -516,4 +534,25 @@ display_refresh_plan_t display_refresh_plan(display_screen_t screen, display_scr
        and is untouched: an exempted paint still waits for it. */
     plan.ghost_clean = !(screen == DISPLAY_SCREEN_CHORES && prev_valid && prev_screen == DISPLAY_SCREEN_CHORES);
     return plan;
+}
+
+/* The frame-time half. display.h carries the argument; the one thing worth
+   saying here is WHY IT KEYS ON !ghost_clean rather than on the chore
+   screen: the rule is the price of skipping the pass, so the frames that
+   skip it are exactly the frames that pay it. A later exemption for some
+   other screen inherits the rule instead of silently going without. */
+display_refresh_plan_t display_refresh_plan_frame(display_refresh_plan_t plan, bool frame_changes,
+                                                  bool partial_drew_since_full, uint8_t *partial_count) {
+    if (!plan.full && !plan.ghost_clean && frame_changes && partial_drew_since_full) {
+        plan.full = true;
+        *partial_count = 0; /* a full refresh is a full refresh: it rearms the cadence */
+    }
+    return plan;
+}
+
+bool display_refresh_partial_drew(bool partial_drew_since_full, bool painted_full, bool frame_changes) {
+    if (painted_full) {
+        return false; /* every pixel is where the frame says: nothing left to repair */
+    }
+    return partial_drew_since_full || frame_changes;
 }
