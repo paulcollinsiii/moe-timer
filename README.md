@@ -54,6 +54,8 @@ time for kids. Some of the major features:
     MagTag Timer menu. They're only defaults, used in the absence of HA.
   * Put your MagTag in firmware download mode (hold the Boot button, press
     Reset, then let go of the Boot button), and then run `idf.py flash`.
+    If the device doesn't start once flashing finishes, press Reset. It can
+    take a few presses.
 * After flashing, the device boots and runs its first network window right
   away, and that's when it appears in HA as `magtag-xxxxxx`. If it doesn't
   show up, press D (force sync) to run another window.
