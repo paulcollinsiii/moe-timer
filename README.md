@@ -15,8 +15,8 @@ time for kids. Some of the major features:
     can be on in the background, and that isn't counted against normal screen
     time.
 * Up to 3 chores that have to be done to unlock the remaining (or all) screen
-  time for the day. How much time is free before the chores are done is
-  configurable per day type (weekday, weekend, holiday, summer break).
+  time for the day. The screen time allowed before the chores are done is
+  configurable per day type.
 * Configuration, tracking and reporting through Home Assistant
 * About 1 week of battery life with a 420 mAh LiPo battery pack
 
@@ -42,12 +42,13 @@ time for kids. Some of the major features:
   into the container. If you're running from a different host, you'll need to
   adjust `.devcontainer/devcontainer.json`.
 * In a VS Code terminal window inside the dev container:
-  * Copy `include/credentials.local.h.example` to `include/credentials.local.h`
-    and fill it in: your WiFi credentials, and uncomment and set your MQTT
-    broker URI, user and password (and your OTA URL, if you have one). This
-    gitignored file is the one place for every secret and URL. Do this before
-    you build: an image built without it ships empty credentials. If that
-    happens, fill in the file and flash again. Never erase NVS to fix it.
+  * Copy `include/credentials.local.h.example` to `include/credentials.local.h`.
+    In it, set your WiFi credentials, then uncomment and set your MQTT broker
+    URI, user and password (the OTA URL is optional; read [OTA
+    Setup](./docs/ota_manifest.md) before setting it). This gitignored file is
+    the one place for every secret and URL. Do this before you build: an image
+    built without it ships empty credentials. If that happens, fill in the
+    file, run `idf.py fullclean` and flash again. Never erase NVS to fix it.
   * `source ~/esp/esp-idf/export.sh`
   * Optionally, run `idf.py menuconfig` and pre-configure other settings in the
     MagTag Timer menu. They're only defaults, used in the absence of HA.
@@ -61,13 +62,17 @@ time for kids. Some of the major features:
 Once your device is auto-discovered in HA:
 
 * Create a calendar called `School Schedule` and use AI to generate an .ics
-  file of `No School: REASON` days based on your school district. Name the
-  summer break `No School: Summer`; it sets the summer break dates.
-* Run `uv run ./tools/gen_ha_dashboard.py --mqtt > ha_setup.txt` to generate
-  the dashboard and automation config for your MOE Timer(s).
-  * For now, `--mqtt` reads the broker settings only from an sdkconfig, not
-    from `credentials.local.h`. Pass `--sdkconfig FILE`, where FILE holds the
-    three `CONFIG_MAGTAG_MQTT_URI`/`_USER`/`_PASS="..."` lines.
+  file of `No School: REASON` days based on your school district. Make each
+  summer break one all-day `No School: Summer` event spanning the break, and
+  include next summer as well as this one: the automation needs both to date
+  the school year.
+* Run
+  `uv run ./tools/gen_ha_dashboard.py --mqtt --sdkconfig ~/magtag-mqtt.cfg > ha_setup.txt`
+  to generate the dashboard and automation config for your MOE Timer(s).
+  * For now, the generator can't read `credentials.local.h`, so it takes the
+    broker from a small file kept outside the repo, with three lines:
+    `CONFIG_MAGTAG_MQTT_URI="mqtt://..."`, `CONFIG_MAGTAG_MQTT_USER="..."` and
+    `CONFIG_MAGTAG_MQTT_PASS="..."`.
 * Create the To-do lists with the `MagTag XXXXXX chores` name initially. You
   can change the name afterwards.
 
