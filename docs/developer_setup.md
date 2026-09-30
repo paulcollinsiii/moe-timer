@@ -210,7 +210,7 @@ The repo root is the ESP-IDF project.
 | `test/` | Host-side unit tests (CMake + ctest + vendored Unity) |
 | `docs/hardware_smoke_test.md` | On-device validation checklist |
 
-See [architecture.md](architecture.md) for the module map, hardware target, and subsystem design notes; [ProductOverview.md](ProductOverview.md) for the product-level breakdown; and `docs/superpowers/specs/2026-07-03-display-rework-and-idf6-remediation-design.md` for the display-stack architecture (deltas from the original overview are tabled there).
+See [architecture.md](architecture.md) for the module map, hardware target, and subsystem design notes; [ProductOverview.md](ProductOverview.md) for the product-level breakdown; and `docs/planning/implemented/superpowers/specs/2026-07-03-display-rework-and-idf6-remediation-design.md` for the display-stack architecture (deltas from the original overview are tabled there).
 
 ---
 
