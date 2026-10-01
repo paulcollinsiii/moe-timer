@@ -1,13 +1,13 @@
 # Architecture
 
-A few-minute map of how the MagTag Screen Timer firmware is built, for a
+An overview of how the MagTag Screen Timer firmware is built, for a
 developer about to change it, and the invariants no change may break. The
 pages under [architecture/](architecture/) go one level deeper, one subsystem
 each. Setup and build commands are in [developer_setup.md](developer_setup.md);
 what the device does from the family's side is in
 [product_overview.md](product_overview.md).
 
-## One wake, end to end
+## The Wake Cycle
 
 The device is an ESP32-S2 that deep-sleeps almost all the time. Every wake,
 whether from its timer, a button or a power-on, is a fresh boot through the
