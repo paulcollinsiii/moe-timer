@@ -4,8 +4,13 @@ Use this page when Home Assistant and the device disagree: an edit that did
 not take, a control that snaps back, or a device stuck on a lock screen. Each
 section gives the symptom, how to find the cause, and the fix.
 
-Start with the right tool. `mosquitto_sub -v -t 'magtag/magtag-xxxxxx/#'`
-shows everything the device says and what is waiting for it on the broker.
+Start with the right tool. This shows everything the device says and what
+is waiting for it on the broker:
+
+```sh
+mosquitto_sub -h <broker> -u <user> -P <password> -v -t 'magtag/magtag-xxxxxx/#'
+```
+
 Some answers exist only in the device's serial log
 ([Developer setup](../developer_setup.md) covers the monitor). And nothing
 happens until the device's next network window: press **D** on the timer
@@ -17,8 +22,9 @@ screen to force one.
   NVS`. Set the broker in `include/credentials.local.h`
   ([Setup](setup.md#1-point-the-device-at-the-broker)).
 - **The image was built before the credentials file existed.** It then
-  ships empty credentials. Fill in the file, rebuild and flash again. Never
-  erase NVS to fix it ([Developer setup](../developer_setup.md)).
+  ships empty credentials. Fill in the file, run `idf.py fullclean`, then
+  build and flash again. Never erase NVS to fix it
+  ([Developer setup](../developer_setup.md#build-only-after-the-credentials-exist)).
 - **It is charge-locked.** A charge-locked device opens no network windows
   until it is charged.
 
@@ -93,18 +99,16 @@ To recover, publish a document with a valid `timers` array and a new `ver`.
 
 ## The device shows Config Error
 
-Today's chore-free minutes exceed today's allocation. Only a bulk document or
-a firmware flash that resets the allocations can cause that; the controls
-cannot. What the lock does on the device, and how it ranks against the other
-locks, is under [locks](TODO-LINK(docs/behavior/locks.md)).
+Today's chore-free minutes exceed today's allocation, and the panel names the
+pair, for example `Weekday: free 90 > 60 min`. The controls refuse such a
+value, so the cause is a bulk document, or a
+[reseed](../developer_setup.md#what-a-flash-does-to-nvs) that lowered an
+allocation.
 
-The panel names the pair, for example `Weekday: free 90 > 60 min`. To clear
-it:
-
-1. Fix the pair from HA: lower that day's chore-free number, raise its
-   allocation, or publish a corrected document with a new `ver`.
-2. Press **D** on the device. That window applies the fix, and the lock lets
-   go. Without the press, the device retries on its own every 30 minutes.
+Fix the pair from HA: lower that day's chore-free number, raise its
+allocation, or publish a corrected document with a new `ver`. Then press
+**D** on the device. [Locks](TODO-LINK(docs/behavior/locks.md)) covers the
+lock itself, including how it clears without a press.
 
 **Config warning** can still name the day type for one more window after the
 device lets go, because the device reports before it applies the fix. It
@@ -112,12 +116,9 @@ clears at the next window.
 
 ## The device shows No Clock
 
-After a power loss, the device has no clock until NTP answers. A network
-where WiFi works but NTP (UDP port 123) is blocked keeps it locked
-indefinitely. The device side is under
-[locks](TODO-LINK(docs/behavior/locks.md)).
-
-What HA sees, if WiFi and the broker work:
+The device cannot date the day until it reaches a time server, usually after
+a power loss. [Locks](TODO-LINK(docs/behavior/locks.md)) covers the lock
+itself, including why it can last. What HA sees, if WiFi and the broker work:
 
 - **Timer state** reads `NO_CLOCK`, and every timer's remaining time and limit
   read 0. Treat `NO_CLOCK` as "not in service" in automations.
@@ -133,9 +134,24 @@ What HA sees, if WiFi and the broker work:
 Settings and bulk documents are not tied to a day, so they still apply while
 the device is locked.
 
+## Screen adjust did not seem to apply
+
+- **Screen time limit and remaining still show the old figures.** In the
+  window that delivers the adjustment, the device reports before it applies
+  it. They catch up at the next window.
+- **The device shows No Clock.** The adjustment waits, and is dropped if the
+  device comes back on a new day ([above](#the-device-shows-no-clock)).
+- **It is a new day.** Midnight resets Screen adjust to 0.
+- **Screen had already run out.** A deduction then does nothing: there is
+  no time left to take
+  ([adjusting from HA](TODO-LINK(docs/behavior/timers_and_schedule.md))).
+
 ## A grant or Find my timer did nothing
 
 - **No event ack after a grant:** the command was refused (wrong timer name,
-  `min` outside 1–240, no `id`) or its `id` repeats the last applied one
-  ([Raw command topic](reference.md#raw-command-topic)).
-- **The device is charge-locked or showing No Clock:** see above.
+  `min` outside 1–240, no `id`), its `id` repeats the last applied one
+  ([Raw command topic](reference.md#raw-command-topic)), or the device shows
+  No Clock, which holds grants ([above](#the-device-shows-no-clock)).
+- **Find my timer did nothing:** it runs at the device's next window, which
+  can be an hour away while the device is idle. A charge-locked device opens
+  no windows at all, so check **Charge lock**. No Clock does not stop it.

@@ -83,14 +83,38 @@ It has no `id:`, so HA treats it as YAML-managed: it runs normally, but the
 automation editor cannot edit it. Edit the YAML. It does not go into the
 dashboard.
 
-## 5. Set up each device
+## 5. Generate the setup text
 
-The dashboard generator prints these steps with each device's names filled
-in (`uv run tools/gen_ha_dashboard.py --part setup`; see
-[Dashboard](dashboard.md)). For each device:
+Once the devices have appeared in HA, run the dashboard generator from the
+repository root. It finds the devices on the broker:
 
-1. **OTA it to current firmware**, and let it run a network window. See
-   [the OTA manifest](../ota_manifest.md).
+```sh
+uv run tools/gen_ha_dashboard.py --mqtt --sdkconfig ~/magtag-mqtt.cfg > ha_setup.txt
+```
+
+For now, the generator cannot read `credentials.local.h`, so it takes the
+broker from a small file you keep outside the repository, here
+`~/magtag-mqtt.cfg`, with three lines:
+
+```
+CONFIG_MAGTAG_MQTT_URI="mqtt://homeassistant.local:1883"
+CONFIG_MAGTAG_MQTT_USER="magtag"
+CONFIG_MAGTAG_MQTT_PASS="..."
+```
+
+`ha_setup.txt` has three parts: **1**, the per-device steps below with each
+device's names filled in; **2**, the automation you installed in step 4; and
+**3**, the dashboard YAML. [Dashboard](dashboard.md#from-the-broker---mqtt)
+has the generator's other options.
+
+## 6. Set up each device
+
+Part 1 of `ha_setup.txt` lists these steps with your names filled in. For
+each device:
+
+1. **If it runs firmware older than this checkout, OTA it first** and let it
+   run a network window ([the OTA manifest](../ota_manifest.md)). A device
+   you just flashed in step 2 is already current.
 2. **Create its chore list:** Settings → Devices & services → Add integration
    → **Local To-do**, named exactly **`MagTag <node> chores`**, where `<node>`
    is the six hex digits after `magtag-`. For `magtag-1a0a5c` that is
@@ -105,17 +129,26 @@ in (`uv run tools/gen_ha_dashboard.py --part setup`; see
    `sensor.testing_timer_battery`. Re-register it first
    ([below](#re-registering-a-device-on-old-entity-ids)).
 
-## 6. Paste the dashboard
+To check that the automation reached a device, add its chores to the list
+and give it two network windows (press **D** on the timer screen twice, a
+minute apart). Its chores then appear on its device page as "`<chore>`
+done", and its retained `magtag/<id>/config_ack` reads an `h…` `ver` with
+`"ok":true`. If not, see
+[A document did not take](troubleshooting.md#a-document-did-not-take).
 
-Generate the dashboard ([Dashboard](dashboard.md) has the options), then:
+If you did an OTA or a re-register in this step, run step 5 again before you
+paste, so the dashboard sees the new entities.
+
+## 7. Paste the dashboard
+
 Settings → Dashboards → Add dashboard → New dashboard from scratch. Open it,
 choose Edit → three-dot menu → **Raw configuration editor**, replace
-everything with the generated YAML, and Save.
+everything with part 3 of `ha_setup.txt`, and Save.
 
 When you add a device, or after a firmware update that adds entities,
 regenerate and paste again rather than editing the dashboard by hand.
 
-## 7. Optional: a low-battery notification
+## 8. Optional: a low-battery notification
 
 At 10 % or below, the device locks itself with a "charge me" screen and stops opening
 network windows. Its last report before that sets **Charge lock** on, which

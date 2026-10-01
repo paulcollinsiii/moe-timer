@@ -29,32 +29,35 @@ that. A control that snaps back was refused;
 find out why. Most settings take effect in the window that delivers them.
 The timezone takes effect at the next wake.
 
-Numbers and switches update **optimistically**: the control shows your edit
+Numbers, selects and switches update **optimistically**: the control shows your edit
 at once, and the device's next report confirms or corrects it. HA draws an
 optimistic switch as two lightning-bolt buttons instead of a toggle. Text
 controls have no optimistic mode, so they briefly show the old value until
 the device applies the new one.
 
-| Control | Accepts | Notes |
-|---------|---------|-------|
-| Weekday / Weekend / Holiday / Summer allocation | 1–1440 min | The day's Screen time. |
-| Weekday / Weekend / Holiday / Summer chore-free | 0–1440 min, at most its allocation | Screen time free before chores are done. 0 = fully gated; equal to the allocation = no gate that day. See [below](#chore-free-minutes-and-their-allocation). |
-| Quiet hours start / end (HHMM) | a real time, 0–2359 | |
-| Bed time (HHMM, 0=off) | 0, or 1800–2359 | The device refuses daytime values. |
-| Break interval | 0–480 min | 0 turns breaks off. |
-| Break duration | 1–120 min | |
-| Timer 1–4 name | up to 15 bytes | Blank disables the slot. |
-| Timer 1–4 minutes | 1–1440 | |
-| Timer 1–4 reloadable / break eligible | on / off | Break eligible: may run during a Screen Break and counts as time away from a screen ([screen breaks](TODO-LINK(docs/behavior/screen_breaks.md))). |
-| Expiry / Break / Bed time tone | Classic beep, Ding-ding, Gentle chime, Marimba arpeggio, Gran Vals, Custom WAV | Custom WAV plays the file flashed to the assets partition ([Developer setup](../developer_setup.md)). |
-| Alert volume | 0–200 % | 100 is the clean reference level. Above that adds gain that clips, for real loudness; around 150 is a good start. 0 mutes. |
-| Device name | up to 31 characters | Blank uses the device ID (`magtag-xxxxxx`). |
-| Timezone | POSIX TZ string, up to 47 characters | For example `EST5EDT,M3.2.0,M11.1.0`. Blank means UTC. |
-| OTA manifest URL | `https://…`, up to 127 characters, or blank | Blank turns updates off. See [below](#firmware-updates). |
-| OTA check on sync | on / off | |
+| Control | Key | Accepts | Notes |
+|---------|-----|---------|-------|
+| Weekday / Weekend / Holiday / Summer allocation | `weekday_min`, `weekend_min`, `holiday_min`, `summer_min` | 1–1440 min | The day's Screen time. |
+| Weekday / Weekend / Holiday / Summer chore-free | `chore_free_wd`, `_we`, `_hol`, `_sum` | 0–1440 min, at most its allocation | Screen time free before chores are done. 0 = fully gated; equal to the allocation = no gate that day. See [below](#chore-free-minutes-and-their-allocation). |
+| Quiet hours start / end (HHMM) | `quiet_start`, `quiet_end` | a real time, 0–2359 | |
+| Bed time (HHMM, 0=off) | `bedtime` | 0, or 1800–2359 | The device refuses daytime values. |
+| Break interval | `break_interval_min` | 0–480 min | 0 turns breaks off. |
+| Break duration | `break_duration_min` | 1–120 min | |
+| Timer 1–4 name | `timer1_name` … `timer4_name` | up to 15 bytes | Blank disables the slot. |
+| Timer 1–4 minutes | `timer1_min` … | 1–1440 | |
+| Timer 1–4 reloadable / break eligible | `timer1_reload`, `timer1_break` … | on / off | Break eligible: may run during a Screen Break and counts as time away from a screen ([screen breaks](TODO-LINK(docs/behavior/screen_breaks.md))). |
+| Expiry / Break / Bed time tone | `tone_expiry`, `tone_break`, `tone_bed` | Classic beep, Ding-ding, Gentle chime, Marimba arpeggio, Gran Vals, Custom WAV | Custom WAV plays the file flashed to the assets partition ([Developer setup](../developer_setup.md)). |
+| Alert volume | `alert_volume` | 0–200 % | 100 is the clean reference level. Above that adds gain that clips, for real loudness; around 150 is a good start. 0 mutes. |
+| Device name | `name` | up to 31 bytes | Blank uses the device ID (`magtag-xxxxxx`). |
+| Timezone | `tz` | POSIX TZ string, up to 47 bytes | For example `EST5EDT,M3.2.0,M11.1.0`. Blank means UTC. |
+| OTA manifest URL | `ota_url` | `https://…`, up to 127 bytes, or blank | Blank turns updates off. See [below](#firmware-updates). |
+| OTA check on sync | `ota_on_sync` | on / off | |
 
-No text value may contain `"`, `\` or a control character. Number boxes
-accept any whole minute.
+The key is also the entity ID's last part
+([Reference](reference.md#entity-ids)) and, except for the timers, the
+field's name in the [bulk document](#the-bulk-config-document). A control refuses a text value
+that contains `"`, `\` or a control character. The setting numbers accept any
+whole value in their range.
 
 **Blanking a text control** needs firmware on discovery schema v24 or later.
 HA would otherwise send a blank as an empty retained message, which MQTT
@@ -99,8 +102,8 @@ path run code on the device. A blank URL is the only way to turn updates off.
 The device checks once a day at the rollover. **OTA check on sync** makes it
 also check when you press D on the timer screen.
 
-Both settings survive a firmware flash that resets the build defaults. Your
-HA value stays until you change it.
+Both settings survive every reflash and update: your HA value stays until you
+change it.
 
 ## Screen adjust and Find my timer
 
@@ -150,7 +153,7 @@ your `ver` with `"ok":true`, or `"ok":false` and the refused fields in
 for you.
 
 **Size limit: 2047 bytes.** Every field at its longest accepted value comes
-to 1717 bytes as compact JSON, which is what HA's `to_json` produces.
+well under the limit as compact JSON, which is what HA's `to_json` produces.
 Pretty-printed, with indentation, a full document can go over. A document
 over the limit is refused whole, with
 `{"ok":false,"err":"too_long","len":<size>,"max":2047}`. Publish it compact,
@@ -179,10 +182,11 @@ or shorten it (the holiday list is usually the reason).
 }
 ```
 
-Each control has a field with the same key and the same rules (see
+Each control has a field with the same key and range (see
 [the table above](#the-controls)). The timer controls are the exception:
-they are written through `timers`. The fields that exist only in the
-document:
+they are written through `timers`. The document checks only the length of
+`name`, `tz` and a timer's `name`, so keep `"`, `\` and control characters
+out of them yourself. The fields that exist only in the document:
 
 - **`holidays`**: `YYYY-MM-DD` dates. The list replaces the stored one. The
   device keeps at most **46**; dates past the 46th are dropped without a word
@@ -225,8 +229,8 @@ What happens next depends on the day type:
   warning** sensor names the day type at every window until you fix it. Fix
   it before that day type comes round.
 
-A firmware flash that resets the allocations to new build defaults can break
-a pair the same way, with no document involved.
+A [reseed](#give-each-setting-one-home) that lowers an allocation can break a
+pair the same way, with no document involved.
 
 ## The config-publishing automation
 
@@ -289,8 +293,9 @@ A control edit and a document behave differently once applied:
 - **A control edit is consumed.** The device applies it and then clears it
   from the broker. A refused edit is the exception: it stays and is retried.
 - **A document is replayed.** It stays retained. The device applies it
-  whenever its `ver` is new, and again after a firmware flash that resets the
-  build defaults.
+  whenever its `ver` is new, and again after a **reseed**: the first boot
+  after a flash that changed the built-in allocations or credentials
+  ([What a flash does to NVS](../developer_setup.md#what-a-flash-does-to-nvs)).
 
 So **a document overwrites every field it carries, each time it applies**,
 including an edit you made from that field's control in the meantime. There
@@ -301,8 +306,5 @@ edits after it, so only an edit still waiting on the broker wins.
 Keep each setting either in the document or on its control, never both.
 The automation follows this rule by sending only fields without controls.
 
-**After a firmware flash that resets the build defaults**, the device resets
-the four allocations and the holiday list, then replays the retained
-document. Fields in the document come back. Allocations you manage from the
-controls return to the build defaults, so check them afterwards.
-[Developer setup](../developer_setup.md) says which flashes do this.
+**After a reseed**, the document's fields come back, but allocations you
+manage from the controls return to the built-in defaults. Check them.

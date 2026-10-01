@@ -19,13 +19,9 @@ of them.
    firmware version, timer slot names and enablement, chore list) moves.
    Without the bump the entity works on the wire but never appears in HA.
    `mqtt_ha.c` only aliases the constant as `DISC_SCHEMA_VER`.
-2. **A settable field goes in both places:** the `FIELDS` registry in
-   `main/ha_config.c` (the control) and `config_apply()` in
-   `main/config_apply.c` (the bulk-document key). A field with a control but
-   no document key has no durable home: a reseed replays only the retained
-   document, and the control's `set/` topic is gone once applied.
-   `break_eligible` was lost this way (BUG-6). The timer controls are covered
-   by the `timers` array.
+2. **A settable field goes in `FIELDS`** (`main/ha_config.c`) **and in
+   `config_apply()`** (`main/config_apply.c`). Read the durability-rule
+   comment above `FIELDS` first.
 3. **`def_ent_id` must be a full entity ID**, `"<component>.<uniq_id>"`. HA
    keeps only what follows the first dot, so a dotless value registers an
    empty object ID. The registry and `stats_json.c` tables build it for you.
@@ -36,8 +32,8 @@ of them.
 4. **Place the key in the dashboard generator**, in a layout group or in
    `LEFT_OUT` with a reason (`tools/gen_ha_dashboard.py`).
    `test_gen_ha_dashboard`'s coverage check fails until you do.
-5. **Measure the buffers** (below), and document the field in
-   `docs/home_assistant/configuring.md`.
+5. **Measure the buffers** (below), and document the field in the controls
+   table of `docs/home_assistant/configuring.md`, the one list of keys.
 
 ## Order inside one window
 
@@ -83,7 +79,7 @@ window a pending `set/` edit lands after the document and wins.
 
 | Buffer | Size | Over it | Guarded by |
 |--------|------|---------|------------|
-| inbound `config` (`CONFIG_BUF_MAX`, `include/config_apply.h`) | 2048 (2047 usable) | refused whole, retained `config_ack` `too_long` | `test_the_worst_case_document_fits_the_receive_buffer` (1717 B worst case today) |
+| inbound `config` (`CONFIG_BUF_MAX`, `include/config_apply.h`) | 2048 (2047 usable) | refused whole, retained `config_ack` `too_long` | `test_the_worst_case_document_fits_the_receive_buffer` (it prints the current worst case) |
 | MQTT receive (`buffer.size` in `mqtt_ha_window()`) | `CONFIG_BUF_MAX` + packet overhead | an accepted document would fragment and drop **silently** | the comment above the client config there: keep it at least the document ceiling |
 | inbound `cmd` (`CMD_BUF_MAX`) | 256 | `too_long` on `event`, not retained | — |
 | outbound `cfg` (`HA_CONFIG_STATE_MAX`, `include/ha_config.h`) | 1536 | `cfg` not published: **every control goes unavailable** in HA | `test_state_json_worst_case_fits_firmware_buffer` (`test_ha_config`) |
@@ -94,12 +90,16 @@ understates the maximum.
 
 ## Known silent edges
 
-- **The registry key `screen_bonus` is not in `FIELDS`.** It and `locate` are
-  published from `mqtt_ha.c`, with their state on `act`, not `cfg`.
+- **`screen_bonus` and `locate` have no `FIELDS` row.** They are published
+  from `mqtt_ha.c`, with their state on `act`, not `cfg`.
 - **The bulk document leaves an invalid chore-free pair standing**, and names
   it in the ack. The `set/` path refuses or clamps. This asymmetry is
-  deliberate: the bulk document is the only way to provoke the config-error
-  lock. See `config_validate.h`.
+  deliberate: the only `set/`-free paths to the config-error lock are the bulk
+  document and a reseed. See `config_validate.h`.
+- **The document skips the character check on `name`, `tz` and
+  `timers[].name`** (`apply_str()` with `valid=NULL`, and a length-only check
+  in the timers loop), which the `set/` path refuses as `char`. Open with the
+  owner; `configuring.md` tells parents to keep those characters out.
 - **A same-window collision** between a retained document and a pending
   `set/` can leave `config_ack` reporting an error that the `set/` clamp has
   already fixed. Recorded in `ha_config_set()`, not fixed.

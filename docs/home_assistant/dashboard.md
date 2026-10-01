@@ -7,13 +7,13 @@ what it shows, including the figures it cannot show.
 It prints everything that goes with the dashboard, in three parts:
 
 1. **setup**: the per-device setup steps, with each device's names filled in
-   (the same steps as [Setup](setup.md#5-set-up-each-device));
+   (the same steps as [Setup](setup.md#6-set-up-each-device));
 2. **automation**: the config-publishing automation, verbatim from
    `tools/ha/magtag_publish_config.yaml`, headed by its install notes;
 3. **dashboard**: the dashboard YAML to paste into HA.
 
 The generator never talks to Home Assistant: no API, no access token. You
-paste what it prints. [Setup](setup.md#6-paste-the-dashboard) says where.
+paste what it prints. [Setup](setup.md#7-paste-the-dashboard) says where.
 
 ## Requirements
 
@@ -100,9 +100,9 @@ Each tab is a sections view, top to bottom:
   then Screen adjust (min) today, then the break interval and duration.
 - **Additional Timers**: timers 1–4, each with its name, minutes,
   reloadable and break eligible.
-- **Quiet hours & bed time**, **Tones & volume**, and **Daily Chores**: the
-  device's To-do list, where you edit its chores. The list shows the chores,
-  not the device's ticks.
+- **Quiet hours & bed time**, then **Tones & volume**.
+- **Daily Chores**: the device's To-do list, where you edit its chores. The
+  list shows the chores, not the device's ticks.
 - **The graphs**, two columns wide:
   - *Timer Burndown (Last 4 days)*: Screen time remaining and each extra
     timer's remaining time over 96 hours;
@@ -177,13 +177,14 @@ list reports 0.
 HA keeps **no logbook entries for a sensor that has a unit or a state
 class.** So the Activity Log never shows Battery, Chores left or Chores done
 (they have a state class for their statistics), the three summary sensors, or
-any sensor measured in minutes, millivolts, bytes or milliseconds: the
-remaining times and limits, screen break remaining, exposure, battery voltage,
-light, memory, the update download time and the panic figures.
+any sensor measured in minutes, millivolts, bytes, seconds or milliseconds:
+the remaining times and limits, screen break remaining, exposure, battery
+voltage, light, memory, the update download time, and the panic sizes and
+uptime.
 
 It does show timer state changes, the charge lock, screen break, each extra
 timer's runs, each chore's done flag (the day-by-day chore record), Config
-warning, and the other unit-less diagnostics. Every **control** (number,
+warning, Panic count and phase, and the other unit-less diagnostics. Every **control** (number,
 select, switch, text) is logged whatever its unit, so a settings change
 always shows.
 

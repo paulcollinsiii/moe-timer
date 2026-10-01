@@ -23,8 +23,8 @@ address in hex (for example `magtag-1a0a5c`).
 | `magtag/<id>/cmd` | HA → device | yes | A raw command ([below](#raw-command-topic)). The device clears it once applied. |
 | `homeassistant/<component>/<id>_<key>/config` | device → HA | yes | MQTT discovery, republished only when an entity is added, renamed or removed. |
 
-To watch everything one device says and hears:
-`mosquitto_sub -v -t 'magtag/magtag-1a0a5c/#'`.
+To watch everything one device says and hears, use the `mosquitto_sub`
+command in [Troubleshooting](troubleshooting.md).
 
 ## Entity IDs
 
@@ -72,12 +72,7 @@ rest are Diagnostic.
 | `locate` | Find my timer | A switch ([Configuring](configuring.md#screen-adjust-and-find-my-timer)). |
 
 **Configuration**: every control in [Configuring](configuring.md#the-controls),
-plus `screen_bonus` (Screen adjust (min) today). Keys: `weekday_min`,
-`weekend_min`, `holiday_min`, `summer_min`; `chore_free_wd`, `_we`, `_hol`,
-`_sum`; `quiet_start`, `quiet_end`, `bedtime`; `break_interval_min`,
-`break_duration_min`; `timer1_name`, `timer1_min`, `timer1_reload`,
-`timer1_break` (and the same for 2–4); `tone_expiry`, `tone_break`,
-`tone_bed`, `alert_volume`; `name`, `tz`, `ota_url`, `ota_on_sync`.
+whose table gives each key, plus `screen_bonus` (Screen adjust (min) today).
 
 **Diagnostic**
 
@@ -88,7 +83,7 @@ plus `screen_bonus` (Screen adjust (min) today). Keys: `weekday_min`,
 | `day_type` | Day type | Weekday, weekend, holiday or summer. |
 | `break_remaining` | Screen break remaining | Minutes left in the current break. |
 | `screen_exposure` | Screen exposure | The screen-exposure balance, in minutes, that decides when the next break fires ([screen breaks](TODO-LINK(docs/behavior/screen_breaks.md))). |
-| `remaining_N`, `limit_N` | `<timer>` remaining / limit | Each extra timer's minutes left and its limit, per slot. Screen time used = limit − remaining. |
+| `remaining_N`, `limit_N` | `<timer>` remaining / limit | Each extra timer's minutes left and its limit, per slot. Time used today = limit − remaining. |
 | `completions_N` | `<timer>` runs | Each extra timer's completed runs today. |
 | `chores_done` | Chores done | Chores ticked today. Has long-term statistics. |
 | `config_warning` | Config warning | `OK`, or the day types whose chore-free pair is broken. See [Chores](#chores). |
@@ -114,8 +109,9 @@ the device reports is under
 
 In the window that delivers a Screen adjust, `screen_limit` and
 `screen_remaining` still show the figures from before it. They catch up at
-the next window. The `act` topic carries the new target at once, so key an
-automation that must react immediately on `number.magtag_<node>_screen_bonus`.
+the next window. The `act` topic carries the applied target at once, so key
+an automation that must react to it on an MQTT trigger on `magtag/<id>/act` (its
+`screen_bonus` field), not on the number: the number updates optimistically, as soon as you edit it.
 
 ### Chores
 
@@ -165,6 +161,7 @@ time to **one extra timer**, which Screen adjust cannot do:
 An applied command is acknowledged on `magtag/<id>/event`, for example
 `{"id":"piano-2026-10-01","ok":true,"grant":10}`, and then cleared from
 `cmd`. A **refused** command (unknown timer, `min` out of range, no `id`)
-gets no event at all and stays retained. If no event arrives, check the
+gets no event at all and stays retained. The one exception is a command over
+255 bytes, which gets a `"err":"too_long"` event. If no event arrives, check the
 timer's name. While the device shows No Clock, a grant waits on the broker
 ([Troubleshooting](troubleshooting.md#the-device-shows-no-clock)).
