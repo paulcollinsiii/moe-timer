@@ -174,11 +174,8 @@ _Static_assert(STATE_JSON_SCRATCH <= 1024, "state_json scratch must stay a small
    defaults reseed clears cfg_ver; a set/<key> command is cleared once
    applied (apply_sets() in mqtt_ha.c). An entity-only field therefore has
    no copy off the device, and whatever rebuilds NVS from the document
-   loses it. Inside a `timers` entry the document rewrites the slot's
-   definition, which is how `break` was once cleared on every apply (BUG-6;
-   config_apply.c now leaves an omitted flag alone on an existing slot).
-   The rule runs one way: `holidays` and `chores` are document-only and
-   have no row here. */
+   loses it. The rule runs one way: `holidays` and `chores` are
+   document-only and have no row here. */
 static const cfg_field_t FIELDS[] = {
     /* step=1: HA validates entries against min+k*step, so a step of 5 with
        a min of 1 rejects round values (30, 45, 60). Keep it 1. */

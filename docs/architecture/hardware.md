@@ -49,6 +49,9 @@ offsets got where they are. In outline:
 | `assets` | The optional custom alert WAV (376 KB, about 12 s at 16 kHz), written by `tools/flash_assets.sh` |
 | `coredump` | 64 KB at the end of flash. Unused unless `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH` is turned on, which `sdkconfig.defaults` does not do. |
 
+After any partition-table change, re-run `tools/flash_assets.sh` on a device
+with a custom WAV ([developer_setup.md](../developer_setup.md#custom-alert-wav)).
+
 ### The two one-way constraints
 
 **The app slot size is frozen.** OTA writes an app slot; it cannot rewrite
@@ -72,9 +75,3 @@ be in the bootloader that the first serial flash wrote, and it can never be
 added or removed afterward. It is set in `sdkconfig.defaults`, whose comment
 above the symbol covers its cost and its precedence against a generated
 `sdkconfig`. How the app certifies itself is in [ota.md](ota.md).
-
-### After a partition-table change
-
-`ota_1`, `otadata` and `assets` all moved when the slots grew. On a device
-that had a custom WAV flashed, re-run `tools/flash_assets.sh` after
-reflashing the table; the WAV's old bytes are no longer where `assets` points.

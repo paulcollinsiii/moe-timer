@@ -8,8 +8,8 @@ through `app_main()`.
 
 ## Boot
 
-`app_main()` in `main/main.c` runs the same sequence on every wake. Its order
-is a hardware contract, and `main.c` holds nothing else:
+`app_main()` in `main/main.c` runs the same sequence on every wake, and its
+order is a hardware contract:
 
 1. Start the panic breadcrumb (touches only RTC memory).
 2. `neopixel_init()`, the first peripheral call: drive GPIO 21 high so the
@@ -31,7 +31,10 @@ is a hardware contract, and `main.c` holds nothing else:
 
 `wake_flow_handle_wake()` (`main/wake_flow.c`) sends a wake whose causes
 include EXT1 to the button handler; everything else, including a power-on,
-which reports no cause, goes to the tick handler. Both follow the same shape:
+which reports no cause, goes to the tick handler. The button handler first
+drops a press that is a hold carried over from the last sleep: the same
+button, still down, after a sleep of 2 s or less goes straight back to sleep
+(S24). After that, both follow the same shape:
 
 ```
 day rollover ─▶ lock gates ─▶ break-end drain ─▶ the wake's own work ─▶ render
@@ -42,17 +45,25 @@ day rollover ─▶ lock gates ─▶ break-end drain ─▶ the wake's own work
   daily update check, open a network window, then restore today's snapshot
   or reset the day. The window comes first so the date is judged on a
   corrected clock.
-- **Lock gates.** `lock_gate_check_bedtime()` runs no clock, then Bed Time,
-  then config error. A gate that engages paints its own screen and ends the
-  wake in `enter_deep_sleep()`. A gate that releases returns true; the wake
-  then carries on, owes the panel a full refresh, and treats every press made
-  while the lock screen was up as the lock's, so none of them acts.
+- **Lock gates.** Three of the four locks run here, after the rollover
+  because they need the day settled; the charge lock already ran in
+  `app_main`. `lock_gate_check_bedtime()` runs all three, despite its name:
+  no clock, then Bed Time, then config error. A gate that engages paints its
+  own screen and ends the wake in `enter_deep_sleep()`. A gate that releases
+  returns true; the wake then carries on, owes the panel a full refresh, and
+  treats every press made while the lock screen was up as the lock's, so none
+  of them acts. When several locks hold, the sleep is fixed: charge, then Bed
+  Time, then config error, with no-clock sharing the config-error sleep
+  (S20). What each lock means to the family is in
+  TODO-LINK(docs/behavior/locks.md).
 - **The wake's own work.** A tick wake opens a network window if a sync is
-  due: every 10 minutes while a timer runs, hourly otherwise, never during a
-  break. It then waits up to 25 s so the render lands on the minute. A button
-  wake runs the press: B, A and C through one dispatch; D syncs on the timer
-  screen and ticks chore 3 on the checklist. A start, a resume or a D sync
-  paints as soon as NTP settles and lets MQTT finish behind the panel.
+  due: by default every 10 minutes while a timer runs and hourly otherwise
+  (`CONFIG_MAGTAG_RUNNING_SYNC_INTERVAL_MIN`,
+  `CONFIG_MAGTAG_IDLE_SYNC_INTERVAL_MIN`), never during a break. It then
+  waits up to 25 s so the render lands on the minute. A button wake runs the
+  press: B, A and C through one dispatch; D syncs on the timer screen and
+  ticks chore 3 on the checklist. A start, a resume or a D sync paints as
+  soon as NTP settles and lets MQTT finish behind the panel.
 - **Render.** `wake_policy_render()` picks a partial refresh, a full one, or
   the expiry alert ([display.md](display.md)).
 - **Latched presses.** A press made while the device was awake is acted on
@@ -63,18 +74,7 @@ day rollover ─▶ lock gates ─▶ break-end drain ─▶ the wake's own work
 
 Either handler starts a screen break, before or after its render, once the
 exposure balance has crossed its interval. It paints the break screen and
-sleeps at once, skipping the rest of the wake. A button still held from a sleep that ended up to 2 s ago is a
-continuation, not a press, and goes straight back to sleep (S24).
-
-## Where the locks sit
-
-There are four locks, and each owns its wake's screen and its sleep. The
-charge gate runs in `app_main` before the decode; the other three run inside
-both handlers right after the rollover, because they need the day settled.
-Which sleep wins when several hold is fixed: charge, then Bed Time, then
-config error, with no-clock sharing the config-error sleep (S20). What each
-lock means to the family, and what clears it, is in
-TODO-LINK(docs/behavior/locks.md).
+sleeps at once, skipping the rest of the wake.
 
 ## The break-end edge
 
@@ -88,20 +88,20 @@ before sleep, so no tick can lose the edge and none can chime it twice (S10).
 
 ## Choosing the next wake
 
-`enter_deep_sleep()` gathers seven side-effect-free timer readings and passes
-them to the planner in `main/sleep_plan.c`, which is pure and host-tested:
+`enter_deep_sleep()` gathers the timer readings into one struct and passes it
+to the planner in `main/sleep_plan.c`, which is pure and host-tested:
 
-| State | Wakes on | Typical nap |
-|-------|----------|-------------|
-| Idle, paused, expired | the next wall-clock minute, so the header clock flips on time | 5–64 s |
-| Running, or Screen on its break | the countdown's own minute grid, so the display reads round minutes | 5–64 s |
+| State | Wakes on |
+|-------|----------|
+| Idle, paused, expired | the next wall-clock minute, so the header clock flips on time |
+| Running, or Screen on its break | the countdown's own minute grid, so the display reads round minutes |
 
-Running wakes come 20 s early when a sync is due. Any wake is pulled in to
-land about 70 s before an expiry or a break end. A break running behind
-another timer counts as a second event only when its end will chime, because
-a silent end needs no wake of its own. A lock replaces the plan with a fixed
-interval: 600 s for charge, 7200 s for Bed Time, 1800 s for config error and
-no-clock.
+Either way the nap is 5–64 s. Running wakes come 20 s early when a sync is
+due. Any wake is pulled in to land about 70 s before an expiry or a break
+end. A break running behind another timer counts as a second event only when
+its end will chime, because a silent end needs no wake of its own. A lock
+replaces the plan with a fixed interval: 600 s for charge, 7200 s for Bed
+Time, 1800 s for config error and no-clock.
 
 ## The sleep funnel
 

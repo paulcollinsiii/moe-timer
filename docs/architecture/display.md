@@ -9,7 +9,7 @@ before changing a screen, the refresh cadence or the driver.
 ```
 display_screens.c   builds the LVGL widgets for one screen (pure, no ESP-IDF)
        │
-LVGL 9              renders the whole 296×128 frame, 1 bit per pixel (I1)
+LVGL 9              renders the whole 296×128 frame, 1 bit per pixel
        │
 display.c           flush: rotate to the panel's 128×296, ghost-clean pass, refresh
        │
@@ -25,8 +25,9 @@ kept, and wakes it before the next one.
 
 ## Partial or full
 
-Two layers decide, and they stay separate on purpose: `display.c` holds the
-policy, and the driver holds the protection.
+Two layers decide, and they stay separate on purpose: the firmware above the
+driver (`wake_policy`, `lock_gate`, `display_layout`) holds the policy, and
+the driver holds the protection.
 
 **Policy.** `wake_policy_render()` asks for a full refresh when the timer
 state changed or a break ended; `lock_gate_promote_render()` asks for one

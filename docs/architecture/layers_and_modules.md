@@ -9,9 +9,10 @@ whether the code can be host-tested, and how.
 The layers are a testability ladder, not a call graph. Layer 1 is what a host
 test can call with nothing stubbed, layer 2 needs its effects stubbed, and
 layer 3 needs the board. Calls do not only go down: layer 2 calls both ways,
-some drivers call layer 2, and two layer-1 modules call out. Those edges are
-known and accepted; [agent_notes/layering.md](../agent_notes/layering.md)
-lists them and says how to re-scan for new ones.
+some drivers call layer 2, and two layer-1 modules, `status_led` and
+`button_actions`, call out. Those edges are known and accepted;
+[agent_notes/layering.md](../agent_notes/layering.md) lists them and says how
+to re-scan for new ones.
 
 **1. Pure policy.** Functions of their arguments only: nothing here reads the
 clock, NVS or a GPIO, and a `time_t` arrives only as a parameter. These are the

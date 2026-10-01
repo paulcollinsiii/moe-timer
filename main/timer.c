@@ -666,10 +666,10 @@ timer_reconcile_t timer_reconcile_def(int slot, const timer_def_t *old_def, cons
        reconciling, so old_def is the only place the old sign survives.
 
        I6 holds at break ENTRY only: a slot flipped to non-eligible while
-       it runs behind a BREAK keeps running. Accepted rather than
-       prevented — the re-arm below counts its exposure at the new sign,
-       and pausing a timer from inside a network window would be a far
-       larger change than the case warrants. */
+       it runs behind a BREAK keeps running. Accepted by decision: the
+       flip is a parent's edit, and no exposure goes uncounted — the
+       re-arm below accrues the rest of the run at the new sign, which
+       brings the next break forward. */
     if (running && old_def->break_eligible != new_def->break_eligible) {
         fold_run_segment_signed(now, old_def->break_eligible);
         arm_run_segment(slot, now);

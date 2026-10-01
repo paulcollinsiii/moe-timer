@@ -78,11 +78,9 @@ schema bumps) are in [agent_notes/home_assistant.md](../agent_notes/home_assista
 **Two config channels, one durable.** The retained bulk document is kept by
 the broker and reapplied whenever its `ver` differs from the stored one
 (S30). A per-entity `set/` command is cleared once applied, so it cannot
-override the document every window. A field settable from an HA entity must
-therefore also be expressible in the bulk document: otherwise it has no copy
-off the device, and whatever rebuilds NVS from the document (a defaults
-reseed, an unreadable timer table) loses it. The rule is stated at the field
-registry, `FIELDS` in `main/ha_config.c`.
+override the document every window. So a field added as an HA entity must
+also be accepted by the document; the rule lives above `FIELDS` in
+`main/ha_config.c`.
 
 **Day-scoped commands wait for a real day.** While the clock or the day in
 RAM is unset, grants and the Screen-adjust target are held on the broker

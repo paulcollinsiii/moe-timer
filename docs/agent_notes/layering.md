@@ -9,10 +9,9 @@ and says how to find new ones.
 
 No direction rule holds across the tree, not even "a driver never calls
 layer 2". This list is illustrative, not a census. Never write a count of
-edges into any doc or comment: earlier versions of this section shipped
-three consecutive wrong counts, each in a commit that claimed to fix the
-last. Before relying on an edge being absent, scan the source with comments
-stripped, because comments name functions they do not call:
+edges into any doc or comment; it goes stale silently. Before relying on an
+edge being absent, scan the source with comments stripped, because comments
+name functions they do not call:
 
 ```sh
 gcc -fpreprocessed -dD -E -P main/buttons.c \
@@ -51,14 +50,16 @@ Scanned 2026-10-01.
 Two layer-1 modules call out. Both stay in layer 1 because their tests are
 about the pure table, and the impure part is a thin application of it:
 
-- `status_led.c`: `status_led_for_state()` is a pure state-to-color table.
-  `status_led_show_timer_state()` reads `timer_get_state()` (layer 2) and
-  drives `neopixel_status_pixel()` (layer 3).
-- `button_actions.c`: the outcome map is pure, but it applies itself.
-  `button_b_apply()` calls the timer mutators (`timer_start`, `timer_pause`,
-  `timer_resume`, `timer_reload`), the start allocation reads `schedule_*` and
-  `timer_active_def`, and the chore ack reads and writes the chore record
-  through `chore_store_load_names` and `chore_store_save_ack` (layer 3).
+- `status_led.c`: `status_led_for_state()` and `chores_led_for()` are pure
+  tables. Their two wrappers drive the pixel: `status_led_show_timer_state()`
+  reads `timer_get_state()` (layer 2) and calls `neopixel_status_pixel()`,
+  and `chores_led_show()` calls `neopixel_highpri_pixel()` (both layer 3).
+- `button_actions.c`: the outcome map is pure, but it applies itself. It
+  calls timer mutators, including `timer_start`, `timer_pause`,
+  `timer_resume`, `timer_reload`, `timer_set_mode`, `timer_chore_set_acked`,
+  `timer_chore_set_released` and `timer_release_gated`; reads `schedule_*`
+  and `timer_active_def`; and reads and writes the chore record through
+  `chore_store_load_names` and `chore_store_save_ack` (layer 3).
   `test_button_actions` stubs all of these, which is layer-2 treatment for a
   layer-1 file.
 

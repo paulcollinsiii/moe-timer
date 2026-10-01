@@ -28,6 +28,7 @@ same path:
                → locks: no clock → Bed Time → config error ──engaged──▶ paint, sleep
                → break-end drain
                → tick: sync if due, wait for the minute │ button: run the press
+               → break due? ──yes──▶ paint break screen, sleep (tick asks again after render)
                → render → latched presses → final-minute / break-end watch
                → OTA download, if one was found
                      │
@@ -71,10 +72,12 @@ in [agent_notes/](agent_notes/).
 ## System invariants
 
 These hold for the running device at every instant. A change that breaks one
-is a bug, whatever its tests say. The `I`-numbers in parentheses are the names
-`test/test_timer` uses for the same rules. Rules for whoever edits the code
-(pure C, component names, golden regeneration, boot-order obligations) are
-development rules and live in `.claude/CLAUDE.md`.
+is a bug, whatever its tests say. The `I`-numbers in parentheses are the
+names the code uses for the same rules: I1–I5 in `test/test_timer`'s
+`assert_state_legal`, I6–I10 in the comments of `timer.h` and `timer.c`.
+Rules for whoever edits the code (pure C, component names, golden
+regeneration, boot-order obligations) are development rules and live in
+`.claude/CLAUDE.md`.
 
 Rows run in reading order: timer state model (S1–S5), break and exposure
 (S6–S12), day, clock and chores (S13–S18), locks and buttons (S19–S24),

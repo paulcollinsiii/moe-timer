@@ -19,9 +19,10 @@ opens:
 - nothing else does: not a tick sync, a break end or the final-minute sync.
 
 An armed check still has to pass the gates in `ota_policy`: an OTA URL is
-set, NTP succeeded in this window (TLS needs a clock), no charge lock, the
-battery is above `CONFIG_MAGTAG_OTA_MIN_BATT_PCT` (30 %), and there is enough
-free heap. The URL must be https, at config time and on every redirect (S35).
+set, NTP succeeded in this window (TLS needs a clock), no charge lock, and the
+battery is at least `CONFIG_MAGTAG_OTA_MIN_BATT_PCT` (30 %). The download asks
+all four again, since the two windows are minutes apart, and adds a free-heap
+floor. The URL must be https, at config time and on every redirect (S35).
 
 ## Two windows
 
@@ -93,12 +94,13 @@ different version, which records `rolled_back`.
 
 | Outcome | Reported |
 |---------|----------|
-| Check failed, or nothing to do | In the same window's stat payload |
+| Check failed | In the same window's stat payload |
+| Nothing to do, or no check ran | Nothing: `ota_result` keeps the last outcome (S39) |
 | Download failed | Saved to NVS and published in the next window, since MQTT is closed by then |
 | Success | The device reboots; the new version appears as `fw` and on the panel |
 | Rolled back | `rolled_back`, in the first stat payload after the revert |
 
 The four OTA keys reach HA as a separate `ota_stat_t`, read from NVS at
 publish time, not carried in the stats snapshot, which is built before the
-check runs. A routine skip never overwrites a stored failure (S39). The HA
-entities are listed in TODO-LINK(docs/home_assistant/reference.md).
+check runs. The HA entities are listed in
+TODO-LINK(docs/home_assistant/reference.md).

@@ -59,10 +59,6 @@ restored: a restart comes back on the timer screen.
 So a power cycle never refunds or costs the day. A snapshot from yesterday is
 refused, and the day resets only on a genuine date change.
 
-`RTC_NOINIT_ATTR` is not a way to keep timer state across a reboot: the state
-has to cross into a separately linked image, and only the snapshot can be
-validated and refused when it does not fit.
-
 ## Timer state is absolute
 
 A running slot stores the wall time it expires at (`expiry_wall_time`), not a
