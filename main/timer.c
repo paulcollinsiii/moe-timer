@@ -663,7 +663,13 @@ timer_reconcile_t timer_reconcile_def(int slot, const timer_def_t *old_def, cons
        point (I10): the segment so far must land at the old sign before
        the new def takes effect, or the whole in-flight run is
        retroactively re-signed. net_apply reinstalls the defs table before
-       reconciling, so old_def is the only place the old sign survives. */
+       reconciling, so old_def is the only place the old sign survives.
+
+       I6 holds at break ENTRY only: a slot flipped to non-eligible while
+       it runs behind a BREAK keeps running. Accepted rather than
+       prevented — the re-arm below counts its exposure at the new sign,
+       and pausing a timer from inside a network window would be a far
+       larger change than the case warrants. */
     if (running && old_def->break_eligible != new_def->break_eligible) {
         fold_run_segment_signed(now, old_def->break_eligible);
         arm_run_segment(slot, now);
