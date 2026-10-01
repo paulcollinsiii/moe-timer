@@ -77,8 +77,8 @@ schema bumps) are in [agent_notes/home_assistant.md](../agent_notes/home_assista
 
 **Two config channels, one durable.** The retained bulk document is kept by
 the broker and reapplied whenever its `ver` differs from the stored one
-(S30). A per-entity `set/` command is cleared once applied, so it cannot
-override the document every window. So a field added as an HA entity must
+(S30). A per-entity `set/` command is cleared once applied, so the document
+is the only copy that survives. A field added as an HA entity must therefore
 also be accepted by the document; the rule lives above `FIELDS` in
 `main/ha_config.c`.
 

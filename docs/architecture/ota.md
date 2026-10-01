@@ -53,7 +53,8 @@ simply found again at the next check.
   still has time to abort and drop the radio. `include/ota_timing.h` checks
   that arithmetic with a `_Static_assert` (S38). The transport is four calls
   (begin, one step, finish, abort) so the deadline can be checked between
-  steps.
+  steps. If the failsafe cannot be extended (it failed to arm at boot), the
+  attempt is declined before anything is painted or charged.
 - **The commit tail has its own budget.** After the loop, the failsafe is
   re-armed for an ordinary awake period before the commit, which runs two
   full-image SHA-256 passes and the `otadata` write. The static assert covers
@@ -67,9 +68,6 @@ simply found again at the next check.
   the transfer inside `esp_https_ota`'s header loop, one socket timeout per
   turn, until the failsafe ends the wake. The budget above is what stops that
   from repeating forever.
-
-If the failsafe cannot be extended (it failed to arm at boot), the attempt is
-declined before anything is painted or charged.
 
 ## Certify or roll back
 

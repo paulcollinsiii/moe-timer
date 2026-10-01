@@ -1,7 +1,7 @@
 # Hardware
 
 The board, what each pin does, and how the 4 MB flash is laid out. Two
-properties of the flash layout are one-way: once a device has them, no
+properties of a device's first flash are one-way: once a device has them, no
 firmware update can take them back. They are why this page matters before
 you touch `partitions.csv` or the bootloader settings.
 
@@ -59,8 +59,8 @@ the partition table. The table a device received on its first OTA-capable
 serial flash is the table it keeps, short of a cable to every device. So the
 slots stay at `0x1C0000` for good, and `nvs`, `phy_init` and `ota_0` have
 never moved. That is what lets a serial reflash over an in-service device keep
-its NVS: settings, the day's snapshot and chore records all survive. Never
-erase NVS to "clean up" after a reflash.
+its NVS: settings, the day's snapshot and chore records all survive
+([developer_setup.md](../developer_setup.md#what-a-flash-does-to-nvs)).
 
 Because the headroom cannot be renegotiated, the build guards it: the build
 fails once the image passes 85 % of the slot. [developer_setup.md](../developer_setup.md)

@@ -48,22 +48,17 @@ day rollover ─▶ lock gates ─▶ break-end drain ─▶ the wake's own work
 - **Lock gates.** Three of the four locks run here, after the rollover
   because they need the day settled; the charge lock already ran in
   `app_main`. `lock_gate_check_bedtime()` runs all three, despite its name:
-  no clock, then Bed Time, then config error. A gate that engages paints its
-  own screen and ends the wake in `enter_deep_sleep()`. A gate that releases
-  returns true; the wake then carries on, owes the panel a full refresh, and
-  treats every press made while the lock screen was up as the lock's, so none
-  of them acts. When several locks hold, the sleep is fixed: charge, then Bed
-  Time, then config error, with no-clock sharing the config-error sleep
-  (S20). What each lock means to the family is in
-  TODO-LINK(docs/behavior/locks.md).
+  no clock, then Bed Time, then config error.
+- **Break-end drain.** Settles a break that ended since it was last looked
+  at ([below](#the-break-end-edge)).
 - **The wake's own work.** A tick wake opens a network window if a sync is
   due: by default every 10 minutes while a timer runs and hourly otherwise
   (`CONFIG_MAGTAG_RUNNING_SYNC_INTERVAL_MIN`,
   `CONFIG_MAGTAG_IDLE_SYNC_INTERVAL_MIN`), never during a break. It then
   waits up to 25 s so the render lands on the minute. A button wake runs the
   press: B, A and C through one dispatch; D syncs on the timer screen and
-  ticks chore 3 on the checklist. A start, a resume or a D sync paints as
-  soon as NTP settles and lets MQTT finish behind the panel.
+  ticks chore 3 on the checklist. A start, a resume or a D sync paints
+  early ([network_and_ha.md](network_and_ha.md#one-window-in-order)).
 - **Render.** `wake_policy_render()` picks a partial refresh, a full one, or
   the expiry alert ([display.md](display.md)).
 - **Latched presses.** A press made while the device was awake is acted on
@@ -72,9 +67,16 @@ day rollover ─▶ lock gates ─▶ break-end drain ─▶ the wake's own work
   wake stays up and fires the event within a second of its wall time instead
   of sleeping through it.
 
-Either handler starts a screen break, before or after its render, once the
-exposure balance has crossed its interval. It paints the break screen and
-sleeps at once, skipping the rest of the wake.
+A lock gate that engages paints its own screen and ends the wake in
+`enter_deep_sleep()`. One that releases lets the wake carry on, owes the
+panel a full refresh, and treats every press made while the lock screen was
+up as the lock's, so none of them acts. When several locks hold, the sleep
+follows the precedence in [S20](../architecture.md#system-invariants). What
+each lock means to the family is in TODO-LINK(docs/behavior/locks.md).
+
+Off this path: either handler starts a screen break, before or after its
+render, once the exposure balance has crossed its interval. It paints the
+break screen and sleeps at once, skipping the rest of the wake.
 
 ## The break-end edge
 

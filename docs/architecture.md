@@ -28,7 +28,7 @@ same path:
                → locks: no clock → Bed Time → config error ──engaged──▶ paint, sleep
                → break-end drain
                → tick: sync if due, wait for the minute │ button: run the press
-               → break due? ──yes──▶ paint break screen, sleep (tick asks again after render)
+               → break due? ──yes──▶ paint break screen, sleep
                → render → latched presses → final-minute / break-end watch
                → OTA download, if one was found
                      │

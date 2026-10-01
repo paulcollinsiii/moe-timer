@@ -36,14 +36,6 @@ other paint goes through the cadence in `display_refresh_plan()`: every fifth
 paint is full, and the counter lives in RTC memory so the cadence runs
 across sleeps. After the update screen, the next paint is full too.
 
-**Ghost cleaning.** Every partial is two passes. The first writes the new
-frame with each changed column-band segment inverted, and the second writes
-the true frame. A changed pixel is driven once, as in a single partial; the
-unchanged pixels around it are driven away and back, which clears the
-residue a run of partials leaves. Pass two starts as soon as BUSY releases.
-The cost on the glass is estimated at about 0.8 s, not measured. The pass is
-skipped when nothing changed and when there is no valid previous frame.
-
 **Protection.** The SSD1680 driver enforces three rules whatever the policy
 asks (S25, S26):
 - no refresh within 1 s of the last one, timed across deep sleep;
@@ -51,6 +43,16 @@ asks (S25, S26):
 - a partial with no valid previous frame in controller RAM, such as after a
   power-on or an OTA reboot, is promoted to full, because a partial diffs
   against that RAM.
+
+## Ghost cleaning
+
+Every partial `display.c` flushes is two passes. The first writes the new
+frame with each changed column-band segment inverted, and the second writes
+the true frame. A changed pixel is driven once, as in a single partial; the
+unchanged pixels around it are driven away and back, which clears the
+residue a run of partials leaves. Pass two starts as soon as BUSY releases.
+The cost on the glass is estimated at about 0.8 s, not measured. The pass is
+skipped when nothing changed and when there is no valid previous frame.
 
 ## Golden tests
 
