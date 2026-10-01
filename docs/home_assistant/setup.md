@@ -7,7 +7,7 @@ step says what to do and links to the page that explains it.
 all the time and talks to HA only during a brief network window: every 10
 minutes while a timer runs, hourly while idle, and whenever you press D on
 the timer screen
-([when it syncs](TODO-LINK(docs/behavior/power_and_sync.md)) has the full
+([when it syncs](../behavior/power_and_sync.md#syncing) has the full
 list). So everything between the two is a **retained** MQTT message. HA
 publishes whenever it likes, the broker holds the message, and the device
 picks it up at its next window. An edit you make in HA takes effect then, not

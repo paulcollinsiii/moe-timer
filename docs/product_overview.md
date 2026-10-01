@@ -23,7 +23,7 @@ watches it from Home Assistant.
 | Chore checklist | Up to three chores that unlock the rest of the day's screen time when they are ticked | [Chores](behavior/chores.md) |
 | Locks | Full-screen stops for a flat battery, bed time, an unset clock and a broken setting | [Locks](behavior/locks.md) |
 | Sleep, sync and updates | Minute-by-minute deep sleep, clock and Home Assistant sync, the battery display, and firmware updates | [Power and sync](behavior/power_and_sync.md) |
-| Home Assistant | Settings, time adjustments, the chore list, the dashboard, and "Find my timer" | [Home Assistant setup](TODO-LINK(docs/home_assistant/setup.md)) |
+| Home Assistant | Settings, time adjustments, the chore list, the dashboard, and "Find my timer" | [Home Assistant setup](home_assistant/setup.md) |
 
 ## The device at a glance
 
@@ -98,9 +98,9 @@ chore LEDs, because a tick means somebody is awake and pressing buttons.
 
 ## Further reading
 
-- [Home Assistant setup](TODO-LINK(docs/home_assistant/setup.md)): connecting the
+- [Home Assistant setup](home_assistant/setup.md): connecting the
   device, the dashboard and the configuration automation.
 - [Developer setup](developer_setup.md): building, configuring and flashing the
   firmware.
 - [Architecture](architecture.md): how the firmware is built, and the hardware
-  ([hardware](TODO-LINK(docs/architecture/hardware.md))).
+  ([hardware](architecture/hardware.md)).

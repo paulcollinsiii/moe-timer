@@ -1326,7 +1326,7 @@ display_state_t app_state_display(const app_state_in_t *in, int32_t remaining, t
    modelled it as free — which made an entire class of defect invisible
    here. A refresh holds the CPU with nothing polling: a partial with
    display.c's ghost-clean pass is two partial waveforms back to back, ~0.8 s
-   at ProductOverview's ~0.4 s each (an estimate, not a board measurement),
+   at ~0.4 s each (an estimate, not a board measurement),
    and a full refresh is ~3 s. Design §2.5's "~1.9 s" predates c321ffc,
    which removed a fixed 1.1 s wait between the two passes.
    A press made in that stretch goes into the button latch, and whether

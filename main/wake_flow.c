@@ -431,7 +431,7 @@ static bool wake_flow_chore_acked_this_wake(void) {
 
    ONE PLACE IS THE WHOLE OF ROW C17. §2.5's power discipline paragraph
    says the pixels light on a BUTTON wake and on no other, because chore
-   mode otherwise lights four LEDs every 55 seconds for nobody, on
+   mode otherwise lights four LEDs on every minute wake for nobody, on
    battery — and that failure is invisible: the screen looks identical
    either way and only a current meter or a flat cell ever says so. Keyed
    on the wake CAUSE and not on the mode, so a tick wake that paints the
@@ -2758,7 +2758,8 @@ void wake_flow_handle_button_wake(void) {
     time_t now = hal_time_now();
     wake_flow_handle_day_rollover(&now);
     /* IDLE overnight: the threshold crossing may first be observed on a
-       button press (idle wakes are up to an hour apart). The press is
+       button press (one that lands before that minute's tick wake; idle
+       wakes are a minute apart, only idle syncs are hourly). The press is
        swallowed and the transition is silent per the alert rules. */
     if (lock_gate_check_bedtime(now)) { /* may not return */
         /* A LOCK LET GO THIS WAKE, AND THE PRESS WAS THE LOCK'S. On a

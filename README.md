@@ -61,7 +61,9 @@ time for kids. Some of the major features:
   show up, press D (force sync) to run another window.
 
 ## Home Assistant Configuration
-Once your device is auto-discovered in HA:
+The full runbook, step by step, is
+[Home Assistant setup](./docs/home_assistant/setup.md). In short, once your
+device is auto-discovered in HA:
 
 * Create a calendar called `School Schedule` and use AI to generate an .ics
   file of `No School: REASON` days based on your school district. Make each
@@ -77,6 +79,9 @@ Once your device is auto-discovered in HA:
     `CONFIG_MAGTAG_MQTT_PASS="..."`.
 * Create the To-do lists with the `MagTag XXXXXX chores` name initially. You
   can change the name afterwards.
+* Install the config-publishing automation and paste the dashboard from
+  `ha_setup.txt` (steps 4 and 7 of the
+  [runbook](./docs/home_assistant/setup.md)).
 
 Once you have the dashboard set up, here are some recommendations:
 * Set the alert volume to around 150%, so it's loud enough to hear but not so
@@ -87,13 +92,21 @@ Once you have the dashboard set up, here are some recommendations:
 
 
 ## Deep Dive docs
-* [Architecture Overview](./docs/architecture.md)
+* [Product Overview](./docs/product_overview.md) - what the timer does, with
+  one [behavior doc](./docs/behavior) per feature.
+* [Architecture Overview](./docs/architecture.md) - how the firmware is built,
+  with one [page per subsystem](./docs/architecture).
 * [Developer Setup](./docs/developer_setup.md)
-* [Home Assistant](./docs/home_assistant.md) - setup, the dashboard and
-  configuring the timer from HA.
+* [Home Assistant](./docs/home_assistant/setup.md) - setup, then the
+  [dashboard](./docs/home_assistant/dashboard.md),
+  [configuring](./docs/home_assistant/configuring.md) the timer from HA, the
+  [reference](./docs/home_assistant/reference.md) and
+  [troubleshooting](./docs/home_assistant/troubleshooting.md).
 * [OTA Setup](./docs/ota_manifest.md) - pushing custom firmware to multiple
   MOE Timers is much easier this way.
-* [Product Overview](./docs/ProductOverview.md)
+* [Hardware Checklist](./docs/hardware_checklist.md) - the checks only a real
+  MagTag can answer.
+* [Agent Notes](./docs/agent_notes/README.md) - for AI agents editing the code.
 * [Vibe Coding AI planning docs](./docs/planning) - folder with various plans
 
 ## Other Notes

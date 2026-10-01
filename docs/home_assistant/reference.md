@@ -82,7 +82,7 @@ whose table gives each key, plus `screen_bonus` (Screen adjust (min) today).
 | `active_timer` | Active timer | The timer the panel is showing. |
 | `day_type` | Day type | Weekday, weekend, holiday or summer. |
 | `break_remaining` | Screen break remaining | Minutes left in the current break. |
-| `screen_exposure` | Screen exposure | The screen-exposure balance, in minutes, that decides when the next break fires ([screen breaks](TODO-LINK(docs/behavior/screen_breaks.md))). |
+| `screen_exposure` | Screen exposure | The screen-exposure balance, in minutes, that decides when the next break fires ([screen breaks](../behavior/screen_breaks.md#when-a-break-comes-due)). |
 | `remaining_N`, `limit_N` | `<timer>` remaining / limit | Each extra timer's minutes left and its limit, per slot. Time used today = limit − remaining. |
 | `completions_N` | `<timer>` runs | Each extra timer's completed runs today. |
 | `chores_done` | Chores done | Chores ticked today. Has long-term statistics. |
@@ -105,7 +105,7 @@ sync. A charge-locked device stops reporting too, which is why Charge lock
 makes a better trigger than unavailability. The summary sensors, Config
 warning, Last reset and the update and panic sensors never expire. How often
 the device reports is under
-[when it syncs](TODO-LINK(docs/behavior/power_and_sync.md)).
+[when it syncs](../behavior/power_and_sync.md#syncing).
 
 In the window that delivers a Screen adjust, `screen_limit` and
 `screen_remaining` still show the figures from before it. They catch up at
@@ -117,7 +117,7 @@ updates optimistically, as soon as you edit it.
 ### Chores
 
 The chore entities are read-only: only the device can tick a chore
-([chores](TODO-LINK(docs/behavior/chores.md))).
+([chores](../behavior/chores.md#ticking-a-chore)).
 
 - **The done flags are positional.** `chore_1` is whatever is first on the
   list today, named from it ("Homework done"). Renaming or reordering chores

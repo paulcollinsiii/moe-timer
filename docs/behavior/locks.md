@@ -82,7 +82,7 @@ day, the day starts fresh
 
 Home Assistant time adjustments wait until the clock is set. How that shows in
 Home Assistant is covered in
-[troubleshooting](TODO-LINK(docs/home_assistant/troubleshooting.md)).
+[troubleshooting](../home_assistant/troubleshooting.md#the-device-shows-no-clock).
 
 ## Config Error
 
@@ -109,4 +109,4 @@ pair is valid.
 
 A broken pair for another day type does not lock today. Home Assistant reports
 it in the **Config warning** sensor, and the steps for fixing it from Home
-Assistant are in [troubleshooting](TODO-LINK(docs/home_assistant/troubleshooting.md)).
+Assistant are in [troubleshooting](../home_assistant/troubleshooting.md#the-device-shows-config-error).

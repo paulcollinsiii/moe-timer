@@ -88,7 +88,7 @@ ls /dev/ttyUSB*   # a UART adapter, if you use one
   only when `credentials.local.h` leaves a key undefined, and anything typed
   there ends up in `sdkconfig`. (The dashboard generator takes its broker
   from a separate file, not from here:
-  TODO-LINK(docs/home_assistant/dashboard.md).)
+  [From the broker](home_assistant/dashboard.md#from-the-broker---mqtt).)
 
 ### What a flash does to NVS
 
@@ -166,7 +166,7 @@ LVGL and esp-mqtt, into `managed_components/`. cJSON is vendored in
 Every build runs `tools/check_slot_size.py`. It fails the build once the app
 image passes 85 % of the 0x1C0000 app slot, and a passing build prints the
 headroom left. The slot size can never change on a device that takes OTA
-updates (see TODO-LINK(docs/architecture/hardware.md)), so headroom is
+updates (see [the two one-way constraints](architecture/hardware.md#the-two-one-way-constraints)), so headroom is
 one-way. To raise the limit, edit `set(MAGTAG_MAX_SLOT_PCT 85)` in the root
 `CMakeLists.txt` in its own commit, and say in the message what the bytes
 bought. `-D MAGTAG_MAX_SLOT_PCT=…` is refused, and nothing above 100 is
@@ -293,9 +293,9 @@ fix formatting, run `clang-format -i <file>`.
 | `tools/flash_assets.sh` | Write or erase the custom alert WAV in the `assets` partition. |
 | `tools/push_firmware.sh` | Publish a built image, its ELF and the OTA manifest. |
 | `tools/check_slot_size.py` | The build-size guard. Every build runs it. |
-| `tools/gen_ha_dashboard.py` | Print the HA setup steps, the config-publishing automation and the dashboard YAML. Run with `uv run`. Usage: TODO-LINK(docs/home_assistant/dashboard.md). |
+| `tools/gen_ha_dashboard.py` | Print the HA setup steps, the config-publishing automation and the dashboard YAML. Run with `uv run`. Usage: [Running it](home_assistant/dashboard.md#running-it). |
 | `tools/ha_devices.example.yaml` | Template for `tools/ha_devices.yaml` (gitignored), the device list `gen_ha_dashboard.py` reads. |
-| `tools/ha/magtag_publish_config.yaml` | The HA automation that publishes each device's config document. Install: TODO-LINK(docs/home_assistant/setup.md). |
+| `tools/ha/magtag_publish_config.yaml` | The HA automation that publishes each device's config document. Install: [Setup step 4](home_assistant/setup.md#4-install-the-config-publishing-automation). |
 
 ## Project layout
 

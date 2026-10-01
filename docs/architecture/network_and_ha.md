@@ -71,7 +71,7 @@ reaches it first takes it: the paint that waited for NTP, or
    (`cmd_apply`), and the per-entity `set/<key>` edits (`ha_config`).
 
 HA mechanics from the parent's side, including why everything is retained, are
-in TODO-LINK(docs/home_assistant/setup.md). The firmware-side details an
+in [Home Assistant setup](../home_assistant/setup.md). The firmware-side details an
 agent needs before editing this code (buffer ceilings, the field registry,
 schema bumps) are in [agent_notes/home_assistant.md](../agent_notes/home_assistant.md).
 

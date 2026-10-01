@@ -107,7 +107,7 @@ allocation.
 
 Fix the pair from HA: lower that day's chore-free number, raise its
 allocation, or publish a corrected document with a new `ver`. Then press
-**D** on the device. [Locks](TODO-LINK(docs/behavior/locks.md)) covers the
+**D** on the device. [Locks](../behavior/locks.md#config-error) covers the
 lock itself, including how it clears without a press.
 
 **Config warning** can still name the day type for one more window after the
@@ -117,7 +117,7 @@ clears at the next window.
 ## The device shows No Clock
 
 The device cannot date the day until it reaches a time server, usually after
-a power loss. [Locks](TODO-LINK(docs/behavior/locks.md)) covers the lock
+a power loss. [Locks](../behavior/locks.md#no-clock) covers the lock
 itself, including why it can last. What HA sees, if WiFi and the broker work:
 
 - **Timer state** reads `NO_CLOCK`, and every timer's remaining time and limit
@@ -144,7 +144,7 @@ the device is locked.
 - **It is a new day.** Midnight resets Screen adjust to 0.
 - **Screen had already run out.** A deduction then does nothing: there is
   no time left to take
-  ([adjusting from HA](TODO-LINK(docs/behavior/timers_and_schedule.md))).
+  ([adjusting from HA](../behavior/timers_and_schedule.md#adjusting-from-home-assistant)).
 
 ## A grant or Find my timer did nothing
 

@@ -238,8 +238,9 @@ static const cfg_field_t FIELDS[] = {
     /* OTA. Empty URL = updates disabled, which is why config_is_ota_url
        accepts "" — it is the only off switch HA has for the endpoint.
        Both fields are also parsed from the bulk config document
-       (config_apply.c) and documented in docs/home_assistant.md; all
-       three are required or an applied document silently clears them. */
+       (config_apply.c) and documented in docs/home_assistant/configuring.md
+       ("The bulk config document"); all three are required or an applied
+       document silently clears them. */
     TEXT_V("ota_url", "OTA manifest URL", CFG_BOUND_OTA_URL_MAX, nvs_config_set_ota_url, nvs_config_get_ota_url,
            config_is_ota_url),
     BOOL_SWITCH("ota_on_sync", "OTA check on sync", nvs_config_set_ota_on_sync, nvs_config_get_ota_on_sync),

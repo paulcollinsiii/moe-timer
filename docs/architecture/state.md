@@ -34,7 +34,7 @@ deep-sleep wake ([invariant S47](../architecture.md#system-invariants)). The
 wall clock outlives a software reset because it is kept in RTC timer
 registers, not RTC data (`CONFIG_ESP_TIME_FUNCS_USE_RTC_TIMER`). A power-on
 has no clock at all, which is what the no-clock lock is for
-(TODO-LINK(docs/behavior/locks.md)).
+([No Clock](../behavior/locks.md#no-clock)).
 
 ## The NVS snapshot bridges a reboot
 

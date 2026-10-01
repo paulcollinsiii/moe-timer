@@ -101,4 +101,4 @@ different version, which records `rolled_back`.
 The four OTA keys reach HA as a separate `ota_stat_t`, read from NVS at
 publish time, not carried in the stats snapshot, which is built before the
 check runs. The HA entities are listed in
-TODO-LINK(docs/home_assistant/reference.md).
+[the HA reference](../home_assistant/reference.md#entities).

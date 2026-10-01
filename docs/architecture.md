@@ -5,7 +5,7 @@ developer about to change it, and the invariants no change may break. The
 pages under [architecture/](architecture/) go one level deeper, one subsystem
 each. Setup and build commands are in [developer_setup.md](developer_setup.md);
 what the device does from the family's side is in
-TODO-LINK(docs/product_overview.md).
+[product_overview.md](product_overview.md).
 
 ## One wake, end to end
 

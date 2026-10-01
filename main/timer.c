@@ -31,8 +31,9 @@ bool timer_rtc_state_guard(void) {
     return true;
 }
 
-/* Slot definitions live in rodata, not RTC memory — re-injected every boot
-   (timer_defs.c on firmware, the test table on host). */
+/* Slot definitions are not in RTC memory — re-injected every boot
+   (timer_defs.c on firmware, from the NVS timer table with the Kconfig
+   table as fallback; the test table on host). */
 static const timer_def_t *s_defs;
 static int s_defs_count;
 
@@ -707,8 +708,8 @@ timer_reconcile_t timer_reconcile_def(int slot, const timer_def_t *old_def, cons
 int32_t timer_tick(time_t now) {
     /* A break runs on slot 0 whichever slot is selected, so end it here
        too — no path (a tick while Piano is active, a wake that skipped the
-       edge handler) may strand one. Silent by design: callers that need
-       the edge call timer_break_tick() first. */
+       edge handler) may strand one. The edge is latched, not lost: callers
+       that need it drain timer_break_take_ended(), before or after this. */
     timer_break_tick(now);
 
     timer_slot_state_t *sl = active();

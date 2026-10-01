@@ -66,7 +66,8 @@ CONFIG_ESP_SYSTEM_PANIC_REBOOT_DELAY_SECONDS=3
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=7168
 
 # 4 MB flash; custom table: two 1.75 MB (0x1C0000) OTA app slots + a raw
-# 440 KB "assets" partition for the alert WAV. Grown from this project's
+# 376 KB "assets" partition for the alert WAV, then a 64 KB coredump
+# partition. Grown from this project's
 # previous custom table (0x180000 slots, otadata at 0x310000); nvs/phy/ota_0
 # keep their offsets from it so reflashing keeps device config, and an empty
 # otadata still boots ota_0 at the old factory offset. The
@@ -87,7 +88,7 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # therefore a rollback opportunity — the device gets exactly one wake to mark
 # the image good. Costs 80 B of bootloader (22,640 -> 22,720 of 28,672, so
 # 5,952 B still free) and 384 B of app; measured at HEAD against a genuine
-# rollback-off control, see docs/planning/ota.plan.md task 13. Deliberately
+# rollback-off control, see docs/planning/implemented/ota.plan.md task 13. Deliberately
 # NOT paired with CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK, which this symbol
 # merely makes visible: that one is downgrade prevention, burns efuses, and
 # is irreversible — out of scope for this feature.

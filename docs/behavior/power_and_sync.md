@@ -27,7 +27,7 @@ own, longer sleeps ([Locks](locks.md)).
 
 A **sync** is a short network session. The device turns WiFi on, sets its clock
 from a time server (it shows local time in the time zone set in Home Assistant,
-[configuring](TODO-LINK(docs/home_assistant/configuring.md))), and exchanges
+[configuring](../home_assistant/configuring.md#the-controls)), and exchanges
 news with Home Assistant: it reports its
 timers, battery and chores, and picks up new settings, time adjustments and the
 chore list. Then it turns WiFi off again. WiFi is never on at any other time.
@@ -118,5 +118,5 @@ timer screen.
 
 Publishing an update is covered in [ota_manifest.md](../ota_manifest.md). The
 Home Assistant entities that show update status are in the
-[reference](TODO-LINK(docs/home_assistant/reference.md)), and how the update
-works inside the firmware is in [OTA](TODO-LINK(docs/architecture/ota.md)).
+[reference](../home_assistant/reference.md#entities), and how the update
+works inside the firmware is in [OTA](../architecture/ota.md).

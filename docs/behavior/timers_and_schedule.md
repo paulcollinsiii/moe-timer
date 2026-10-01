@@ -23,7 +23,7 @@ minutes) in Home Assistant. The holiday list and the school-year dates compiled
 into the firmware are only what a new device starts with. Once the
 configuration automation is installed, Home Assistant keeps them current from
 its school calendar, so they never need a firmware update
-([Home Assistant setup](TODO-LINK(docs/home_assistant/setup.md))).
+([Home Assistant setup](../home_assistant/setup.md#4-install-the-config-publishing-automation)).
 
 When a chore list is configured, part of the day's allowance can be held back
 until the chores are done ([Chores](chores.md)).
@@ -34,7 +34,7 @@ until the chores are done ([Chores](chores.md)).
 four **extra timers** for things like Piano practice or Laundry folding. Each
 one has a name, a fixed duration and two switches, *reloadable* and *break
 eligible*. They are set in Home Assistant
-([configuring](TODO-LINK(docs/home_assistant/configuring.md))), and a timer with
+([configuring](../home_assistant/configuring.md#extra-timers)), and a timer with
 an empty name does not exist. An extra timer works like Screen and shares its
 alarm, lights, sync and power-loss protection, with these differences:
 
@@ -157,7 +157,7 @@ sleep.
 
 A parent adds or takes away Screen time with **Screen adjust (min) today**, a
 number from −240 to +240. It sets today's total, so moving it back to 0 gives
-the time back ([configuring](TODO-LINK(docs/home_assistant/configuring.md))).
+the time back ([configuring](../home_assistant/configuring.md#screen-adjust-and-find-my-timer)).
 The device applies it at its next sync, and pressing D makes that happen now.
 What it does depends on Screen's state:
 
@@ -174,8 +174,8 @@ bar keeps the day's normal scale. If an extra timer is selected when the
 adjustment arrives, the panel does not repaint for it, and the new figure appears
 when you switch back to Screen. Midnight resets the adjustment to 0. Giving
 time to an extra timer, and why an adjustment can seem not to apply, are
-covered in the [reference](TODO-LINK(docs/home_assistant/reference.md)) and
-[troubleshooting](TODO-LINK(docs/home_assistant/troubleshooting.md)).
+covered in the [reference](../home_assistant/reference.md#raw-command-topic) and
+[troubleshooting](../home_assistant/troubleshooting.md#screen-adjust-did-not-seem-to-apply).
 
 ## Midnight
 

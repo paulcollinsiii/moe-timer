@@ -72,7 +72,7 @@ A lock gate that engages paints its own screen and ends the wake in
 panel a full refresh, and treats every press made while the lock screen was
 up as the lock's, so none of them acts. When several locks hold, the sleep
 follows the precedence in [S20](../architecture.md#system-invariants). What
-each lock means to the family is in TODO-LINK(docs/behavior/locks.md).
+each lock means to the family is in [locks.md](../behavior/locks.md).
 
 Off this path: either handler starts a screen break, before or after its
 render, once the exposure balance has crossed its interval. It paints the

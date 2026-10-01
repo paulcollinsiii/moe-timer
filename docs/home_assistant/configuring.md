@@ -45,7 +45,7 @@ value until the device applies the new one.
 | Break duration | `break_duration_min` | 1–120 min | |
 | Timer 1–4 name | `timer1_name` … `timer4_name` | up to 15 bytes | Blank disables the slot. |
 | Timer 1–4 minutes | `timer1_min` … | 1–1440 | |
-| Timer 1–4 reloadable / break eligible | `timer1_reload`, `timer1_break` … | on / off | Break eligible: may run during a Screen Break and counts as time away from a screen ([screen breaks](TODO-LINK(docs/behavior/screen_breaks.md))). |
+| Timer 1–4 reloadable / break eligible | `timer1_reload`, `timer1_break` … | on / off | Break eligible: may run during a Screen Break and counts as time away from a screen ([screen breaks](../behavior/screen_breaks.md#other-timers-during-a-break)). |
 | Expiry / Break / Bed time tone | `tone_expiry`, `tone_break`, `tone_bed` | Classic beep, Ding-ding, Gentle chime, Marimba arpeggio, Gran Vals, Custom WAV | Custom WAV plays the file flashed to the assets partition ([Developer setup](../developer_setup.md)). |
 | Alert volume | `alert_volume` | 0–200 % | 100 is the clean reference level. Above that adds gain that clips, for real loudness; around 150 is a good start. 0 mutes. |
 | Device name | `name` | up to 31 bytes | Blank uses the device ID (`magtag-xxxxxx`). |
@@ -116,7 +116,7 @@ nothing. The device applies it at its next window and confirms it on
 `magtag/<id>/act`, which is what the box then shows. At midnight the device
 resets it to 0, so an adjustment never carries into tomorrow. What it does in
 each timer state, and how the screen shows it, is under
-[bonus and lost time](TODO-LINK(docs/behavior/timers_and_schedule.md)). To
+[Adjusting from Home Assistant](../behavior/timers_and_schedule.md#adjusting-from-home-assistant). To
 grant time to one extra timer instead of Screen, use the
 [raw command topic](reference.md#raw-command-topic).
 
@@ -199,7 +199,7 @@ characters out of them yourself. The fields that exist only in the document:
   refused**: the device keeps the list it had. Leave `chores` out to keep the
   stored list; send `"chores": []` to turn the feature off. Any change to the
   list clears today's ticks, but a day already unlocked stays unlocked
-  ([chores](TODO-LINK(docs/behavior/chores.md))).
+  ([chores](../behavior/chores.md#the-day)).
 
 **`timers`** sets up to four slots in order. `{}` disables a slot. In an
 entry, `name` (up to 15 bytes) and `min` (1–1440) are required. A bad entry

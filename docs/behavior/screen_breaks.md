@@ -8,7 +8,7 @@ ended, and why one you expected may not have happened.
 
 A break comes due after a set amount of **screen exposure**. A parent sets that
 interval and the break's length in Home Assistant
-([configuring](TODO-LINK(docs/home_assistant/configuring.md))), and an
+([configuring](../home_assistant/configuring.md#the-controls)), and an
 interval of 0 turns breaks off.
 
 Exposure is a running balance, not a clock:

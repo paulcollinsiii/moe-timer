@@ -4,7 +4,7 @@ The buttons, the NeoPixels, the speaker and the two analog readings, seen as
 drivers: how each is read or driven, asleep and awake, and which module owns
 it. Pins are in [hardware.md](hardware.md); what each button or light means to
 the family is in the behavior docs, starting from
-TODO-LINK(docs/product_overview.md).
+[product_overview.md](../product_overview.md#the-device-at-a-glance).
 
 ## Buttons
 

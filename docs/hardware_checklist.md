@@ -10,7 +10,7 @@ The device needs working WiFi credentials
 ([Configuration and credentials](developer_setup.md#configuration-and-credentials));
 without them, a power-on stops at the No Clock screen and only D wakes it.
 Items marked **HA** also need a broker with the device set up in Home
-Assistant (TODO-LINK(docs/home_assistant/setup.md)). Items marked **meter**
+Assistant ([Home Assistant setup](home_assistant/setup.md)). Items marked **meter**
 or **cell** need a current meter or a LiPo cell.
 
 Flash the build and watch the log with `tools/monitor.sh`
@@ -61,9 +61,11 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
   10 min.
 - [ ] **Status LEDs.** Watch the LEDs through a start, a pause, a chore tick
   and a timer's final 15 s. → Each pixel shows the color and position
-  described in TODO-LINK(docs/behavior/timers_and_schedule.md) and
-  TODO-LINK(docs/behavior/chores.md), and the final 15 s count down in
-  binary in the documented order. During quiet hours the status pixels stay
+  described in [Timers](behavior/timers_and_schedule.md#buttons-on-the-timer-screen)
+  and [Chores](behavior/chores.md#ticking-a-chore), and the final 15 s count
+  down in binary in the
+  [documented order](behavior/timers_and_schedule.md#the-final-minute-and-times-up).
+  During quiet hours the status pixels stay
   dark, but alert pulses still show.
 
 ## Power

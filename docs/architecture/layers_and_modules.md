@@ -28,7 +28,7 @@ step further: every device effect arrives through an ops table
 run the real sequence against counters instead of a radio and a panel.
 
 **3. Device drivers.** Touch silicon or FreeRTOS, and are verified on
-hardware (TODO-LINK(docs/hardware_checklist.md)). There are three kinds of
+hardware ([hardware_checklist.md](../hardware_checklist.md)). There are three kinds of
 exception:
 - `nvs_config` and `chore_store` reach flash only through `hal_nvs`, so they
   are host-tested against `test/mocks/mock_hal_nvs.c`.

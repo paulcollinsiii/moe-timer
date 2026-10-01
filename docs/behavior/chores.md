@@ -9,7 +9,7 @@ and its lights behave, and what Home Assistant can see.
 A parent sets up to three chores, such as "Dishes away", "Trash out" and
 "Homework", in a To-do list in Home Assistant. The configuration automation
 sends that list to the device, and the device's dashboard tab shows it
-([configuring](TODO-LINK(docs/home_assistant/configuring.md))). It is the only
+([configuring](../home_assistant/configuring.md#the-config-publishing-automation)). It is the only
 way to set the list. **With no list, the feature does not exist:** nothing is
 held back, the checklist cannot be opened, and button A does nothing.
 
@@ -138,7 +138,7 @@ the tick at the device's next sync. That is often when the unlocked Screen time
 is started, otherwise the next scheduled sync, which is hourly while nothing is
 running. Pressing D on the timer screen syncs at once. So "Homework done at
 16:04" means the device reported it by 16:04. The entities are listed in the
-[reference](TODO-LINK(docs/home_assistant/reference.md)).
+[reference](../home_assistant/reference.md#chores).
 
 ## Trust
 
