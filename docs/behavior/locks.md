@@ -33,8 +33,8 @@ minutes it rechecks the battery and nothing else; it does not sync, so "Find my
 timer" cannot reach a device in this state. When the battery is back above 15 %,
 the next wake repaints the normal screen.
 
-The badge shown between 10 % and 15 % is covered in
-[Power and sync](power_and_sync.md#battery).
+Between 10 % and 15 %, the device keeps working and shows a `Charge Me!!!`
+badge on the bar ([Power and sync](power_and_sync.md#battery)).
 
 ## Bed Time
 
@@ -81,12 +81,8 @@ day, the day starts fresh
 ([Power and sync](power_and_sync.md#when-the-power-goes)).
 
 Home Assistant time adjustments wait until the clock is set. How that shows in
-Home Assistant, and why to send one grant at a time, is covered in
+Home Assistant is covered in
 [troubleshooting](TODO-LINK(docs/home_assistant/troubleshooting.md)).
-
-A known gap with little harm: the wake that clears the lock does not check for a
-firmware update, so it waits for the next check
-([Power and sync](power_and_sync.md#firmware-updates)).
 
 ## Config Error
 
@@ -106,9 +102,8 @@ Fix in Home Assistant, press D
 
 Only D works. To clear the lock, fix the pair in Home Assistant by lowering the
 chore-free number or raising the allowance, then press D. That wake syncs,
-picks up the fix, and returns to the normal screen. The press does nothing else.
-It does not tick chore 3 or start a second sync, and any button pressed while
-`Config Error` was on the panel is ignored. Without a press, the lock clears at
+picks up the fix, and returns to the normal screen. The press does nothing else,
+and any button pressed while `Config Error` was on the panel is ignored. Without a press, the lock clears at
 the next 30-minute wake. It also clears when the day type changes to one whose
 pair is valid.
 

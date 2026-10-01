@@ -66,7 +66,7 @@ whichever timer you are looking at.
 | RUNNING | Counting down. |
 | PAUSED | Stopped with time left. B resumes it. |
 | TIME'S UP | Ran out. Screen stays here until midnight unless a parent adds time or the chores unlock the rest of the day. |
-| BREAK | An eye-rest break holds Screen, which happens to Screen only ([Screen breaks](screen_breaks.md)). |
+| BREAK | Screen is held by an eye-rest break. Only Screen has this state ([Screen breaks](screen_breaks.md)). |
 
 ## The timer screen
 
@@ -95,11 +95,11 @@ whichever timer you are looking at.
   shows the timer's name and duration instead: `Piano - 10 min`.
 - **State:** `IDLE`, `RUNNING`, `PAUSED` or `TIME'S UP`.
 
-**When it repaints.** The device wakes about once a minute. In the IDLE, PAUSED
-and TIME'S UP states it wakes on the minute, so the clock changes when a real
-clock does. While a timer runs, it wakes when the countdown reaches a whole
-minute, so a fresh start shows one exact figure and then `01:12:00`, `01:11:00`,
-and so on. Most repaints are quiet partial updates. A change of state, and every
+**When it repaints.** About once a minute. In IDLE, PAUSED and TIME'S UP the
+clock changes on the minute, like a real clock. While a timer runs, the
+countdown steps by whole minutes: a fresh start shows one exact figure and then
+`01:12:00`, `01:11:00`, and so on
+([Power and sync](power_and_sync.md#sleeping-between-minutes)). Most repaints are quiet partial updates. A change of state, and every
 fifth update, is a full refresh, which makes the panel flash.
 
 ### Buttons on the timer screen
@@ -107,9 +107,21 @@ fifth update, is a full refresh, which makes the panel flash.
 | Button | Label | What a press does |
 |--------|-------|-------------------|
 | A | `Chores` | Opens the chore checklist ([Chores](chores.md)). Only works when a chore list is configured and nothing is running. Otherwise the label is blank and the press does not even wake the device. |
-| B | ▶, ⏸, `Reload` or blank | **Start or resume** an IDLE or PAUSED timer. The countdown begins at once, the device then checks the clock, and the panel repaints when the check is done. **Pause** a RUNNING timer, at once. **Reload** a reloadable timer that has run out, even during a break; another B starts it. The label is blank, and the press does nothing, on Screen once it has run out, on a timer that is not reloadable once it has run out, and during a break on an IDLE or PAUSED timer that is not break eligible ([Screen breaks](screen_breaks.md)). B always wakes the device, even when it will do nothing. |
+| B | ▶, ⏸, `Reload` or blank | Start, pause or reload; see the list below the table. B always wakes the device, even when it will do nothing. |
 | C | → | **Next timer**, cycling Screen → extra timers → Screen. Only works when extra timers exist and nothing is running. A break does not block it. |
 | D | ⟳ | **Sync now:** set the clock, exchange news with Home Assistant, and repaint the whole panel ([Power and sync](power_and_sync.md#d-sync-now)). Under the Config Error and No Clock locks, D is the only button that works ([Locks](locks.md)). |
+
+What B does:
+
+- **Start or resume** an IDLE or PAUSED timer. The countdown begins at once,
+  the device then checks the clock, and the panel repaints when the check is
+  done.
+- **Pause** a RUNNING timer, at once.
+- **Reload** a reloadable timer that has run out, even during a break. Another
+  B starts it.
+- **Nothing**, with a blank label, on Screen or a timer that is not reloadable
+  once it has run out, and during a break on an IDLE or PAUSED timer that is
+  not break eligible ([Screen breaks](screen_breaks.md)).
 
 **The state light.** While the device is awake after a press, the LED above D
 shows the selected timer's state: white for IDLE, green for RUNNING, amber for
@@ -160,19 +172,14 @@ What it does depends on Screen's state:
 The day line shows the adjustment, `Weekday - 60 min (+15 min today)`, while the
 bar keeps the day's normal scale. If an extra timer is selected when the
 adjustment arrives, the panel does not repaint for it, and the new figure appears
-when you switch back to Screen. Midnight resets the adjustment to 0. To give time
-to a particular extra timer, use the raw command described in the
-[reference](TODO-LINK(docs/home_assistant/reference.md)). Why an adjustment can
-appear not to apply is covered in
+when you switch back to Screen. Midnight resets the adjustment to 0. Giving
+time to an extra timer, and why an adjustment can seem not to apply, are
+covered in the [reference](TODO-LINK(docs/home_assistant/reference.md)) and
 [troubleshooting](TODO-LINK(docs/home_assistant/troubleshooting.md)).
 
 ## Midnight
 
-The first wake after local midnight starts the new day. Normally that is within
-a minute, but if the device is in Bed Time it is the lock's next two-hourly
-check, which under the default 22:00 bed time can be up to 2 hours after
-midnight. Under the Charge Me! lock it waits until the lock clears. On that
-wake:
+The first wake after local midnight starts the new day:
 
 - every timer goes back to IDLE, Screen with the new day's allowance, and a
   timer that was running at midnight simply stops;
@@ -183,6 +190,10 @@ wake:
 - the Home Assistant adjustment goes back to 0;
 - the device syncs, sends yesterday's totals to Home Assistant, and checks for a
   firmware update ([Power and sync](power_and_sync.md#firmware-updates)).
+
+That wake is normally within a minute. Under Bed Time it is the lock's next
+two-hourly check, up to 2 hours after midnight with the default 22:00 bed time,
+and under Charge Me! it waits until the lock clears.
 
 Only a real change of date starts a new day. A restart or a power loss during
 the day does not give the day's time back

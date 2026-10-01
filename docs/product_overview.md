@@ -65,16 +65,15 @@ timer, that spot shows an inverted `BREAK 12:34` chip instead
   dead button costs no battery and no refresh. B and D are the exceptions: they
   always wake it, so the main controls never seem dead. The locks narrow this
   further ([Locks](behavior/locks.md)).
-- **A press made while the device is busy is usually not lost.** The panel takes a
-  second or more to repaint, and a sync takes a few seconds. A press made in
-  that time is held and acted on when the device is free. When several presses
-  pile up, only one is acted on, chosen in the order B, C, D, A, so a start or a
-  pause always wins. The exception is D: unless the chore checklist is up, a D
-  held this way is dropped, so press it again once the panel settles.
-- **On a wake that a button caused, a second press is dropped** if it comes
-  while the first is still being handled, so a double tap does not undo itself.
-  There are two exceptions. B still pauses during the sync that follows a start,
-  and chore ticks are all counted ([Chores](behavior/chores.md#ticking-a-chore)).
+- **When the device is busy on its own**, with its minute repaint or a
+  scheduled sync, a press is held and acted on once it is free. If several pile
+  up, one is acted on, in the order B, C, D, A, so a start or a pause wins. D is
+  the exception: it is dropped unless the chore checklist is up.
+- **When your press woke it**, further presses are dropped until it has
+  answered, so a double tap does not undo itself. B still pauses during the
+  sync that follows a start, and chore ticks all count
+  ([Chores](behavior/chores.md#ticking-a-chore)). A press made during the
+  wake-up itself is not seen at all ([below](#known-limitations)).
 - **Holding a button does not repeat it.**
 - **Any press silences an alarm**, and that press does nothing else.
 
@@ -88,10 +87,10 @@ chore LEDs, because a tick means somebody is awake and pressing buttons.
 
 ## Known limitations
 
-- **A second button pressed while the device is still waking up from the first
-  is not seen.** Deep sleep records only the button that woke the device. Wait
-  until the device answers the first press, on the LEDs or, in quiet
-  hours, on the panel.
+- **A press made while the device is still waking up from another is not
+  seen.** Deep sleep records only the button that woke the device. Wait until
+  the device answers the first press, on the LEDs or, in quiet hours, on the
+  panel.
 - **The device cannot see the room.** A ticked chore or a running Violin timer
   is taken on trust. [Chores](behavior/chores.md#trust) and
   [Screen breaks](behavior/screen_breaks.md#setting-up-timers-for-breaks)

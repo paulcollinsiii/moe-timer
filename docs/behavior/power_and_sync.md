@@ -11,8 +11,7 @@ The device spends almost all of its time in deep sleep, with the WiFi radio
 off and every LED dark. Between wakes it sleeps for 5 to 64 seconds, as long as
 it takes to reach the next whole minute:
 
-- in IDLE, PAUSED and TIME'S UP it wakes on the minute of the clock, so the
-  header time changes when a real clock does;
+- in IDLE, PAUSED and TIME'S UP it wakes on the minute of the clock;
 - while a timer runs, or during a break, it wakes when the countdown reaches a
   whole minute. When a sync is due it wakes 20 seconds earlier, so the sync is
   finished before the countdown is repainted.
@@ -27,7 +26,9 @@ own, longer sleeps ([Locks](locks.md)).
 ## Syncing
 
 A **sync** is a short network session. The device turns WiFi on, sets its clock
-from a time server, and exchanges news with Home Assistant: it reports its
+from a time server (it shows local time in the time zone set in Home Assistant,
+[configuring](TODO-LINK(docs/home_assistant/configuring.md))), and exchanges
+news with Home Assistant: it reports its
 timers, battery and chores, and picks up new settings, time adjustments and the
 chore list. Then it turns WiFi off again. WiFi is never on at any other time.
 
@@ -52,9 +53,6 @@ The sync light shows red each minute outside quiet hours, and the battery
 drains faster. The countdown stays right as a length of time, and only the
 displayed clock may drift until a sync succeeds. The header's `Last sync` shows
 when the clock was last set.
-
-The clock shows local time in the time zone set in Home Assistant
-([configuring](TODO-LINK(docs/home_assistant/configuring.md))).
 
 ### D: sync now
 
@@ -83,9 +81,8 @@ everything else keeps working. At **10 % or lower**, the device stops on the
 Charge Me! lock until the battery is back above 15 %
 ([Locks](locks.md#charge-me)).
 
-USB-C is the main power source, and the LiPo battery is the fallback. Deep
-sleep with the radio off is what makes battery power workable. The sleep current
-target is under 1 mA.
+USB-C is the main power source. The LiPo battery covers the time it is
+unplugged.
 
 ## When the power goes
 

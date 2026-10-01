@@ -93,8 +93,9 @@ normal timer screen with an inverted `BREAK 12:34` chip in the header where
 
 The device stays awake for the last stretch, so the break ends within about a
 second of its end time. A short double "ding" then plays once. It is a fixed
-sound, whatever the alarm tones are set to. The selection goes back to the timer the break
-interrupted, and Screen returns to the state the break found it in. If Screen
+sound, whatever the alarm tones are set to. The selection goes back to the
+timer the break interrupted, and Screen returns to the state the break found
+it in. If Screen
 was running, it is now paused and the child presses B to resume.
 
 A break ends **silently** in two cases:
@@ -122,5 +123,4 @@ the same end time.
 - **Trust is the design.** A child can leave Violin running without touching
   the violin, and the device cannot see the room. It is self-policing, though:
   at one minute for one minute, dodging a 30-minute break costs 30 real minutes
-  away from the TV, which is what the break wanted anyway. Do not try to harden
-  it.
+  away from the TV, which is what the break wanted anyway.
