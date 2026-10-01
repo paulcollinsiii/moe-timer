@@ -1,9 +1,9 @@
 # Power and sync
 
-This document covers how the device sleeps, syncs and updates itself, and what
-the battery indicators mean. It explains how often the device wakes and talks
-to the network, what D does on the timer screen, what happens without WiFi or
-power, and when a firmware update installs.
+The device sleeps between minutes and turns WiFi on only for short syncs, which
+is what lets it run on a battery. This is how often it wakes and syncs, what the
+battery and sync lights mean, what survives a power cut, and when a firmware
+update installs.
 
 ## Sleeping between minutes
 
@@ -17,7 +17,7 @@ it takes to reach the next whole minute:
   whole minute. When a sync is due it wakes 20 seconds earlier, so the sync is
   finished before the countdown is repainted.
 
-About 75 seconds before a running timer ends, or before a break ends with its
+About 70 seconds before a running timer ends, or before a break ends with its
 ding, the device stays awake and watches the end itself. That way the alarm or
 the ding comes within about a second of the real time
 ([Timers and schedule](timers_and_schedule.md#the-final-minute-and-times-up)).
@@ -40,15 +40,18 @@ A sync happens:
 | Every hour while nothing runs | Keeps the clock right and Home Assistant up to date. No sync happens during a break with Screen selected. |
 | At midnight | Starts the new day ([Timers and schedule](timers_and_schedule.md#midnight)). |
 | D on the timer screen | On request ([below](#d-sync-now)). |
+| After a failed sync | Retried at every wake, about once a minute, until one succeeds. There is no back-off. |
 | During some locks | Bed Time, No Clock and Config Error sync at each of their wakes ([Locks](locks.md)). |
 
 **A sync never gives or takes time.** The countdown is measured against a fixed
 end time, so correcting the clock corrects only the drift. A timer started on a
 clock that was slightly off keeps its full length after the correction.
 
-**Without WiFi, the timer keeps working.** The countdown stays right as a
-length of time, and only the displayed clock may drift until a sync succeeds.
-The header's `Last sync` shows when the clock was last set.
+**Without WiFi, the timer keeps working, but it tries to sync every minute.**
+The sync light shows red each minute outside quiet hours, and the battery
+drains faster. The countdown stays right as a length of time, and only the
+displayed clock may drift until a sync succeeds. The header's `Last sync` shows
+when the clock was last set.
 
 The clock shows local time in the time zone set in Home Assistant
 ([configuring](TODO-LINK(docs/home_assistant/configuring.md))).
@@ -67,8 +70,10 @@ for a firmware update. On the chore checklist D ticks chore 3 instead
 The LED above A lights blue while a sync is starting. It turns green when the
 clock has been set, or red when the sync failed. It goes dark when the sync
 ends. It stays dark during quiet hours
-([product overview](../product_overview.md#quiet-hours)), and on the chore
-checklist, where that LED belongs to the chores.
+([product overview](../product_overview.md#quiet-hours)). On the chore checklist
+that LED is the chore gate, so the sync light stays dark while someone is
+pressing buttons, but a routine sync while the checklist is up can still light
+it ([Chores](chores.md#ticking-a-chore)).
 
 ## Battery
 
@@ -87,10 +92,10 @@ target is under 1 mA.
 A power cut, a crash or a press of the reset button does not give the day's
 time back. The device saves its timers whenever they change, and when it comes
 back on the same day it restores them. A timer that was running kept counting
-down in real time while the power was off, so it may come back with less time,
-or already run out. A break keeps its original end time. If the device comes
-back on with no network, it cannot tell what day it is and shows the No Clock
-lock until it can sync ([Locks](locks.md#no-clock)).
+down in real time while the power was off, and through any No Clock lock that
+followed, so it may come back with less time, or already run out. If the power
+was lost and the device comes back with no network, it cannot tell what day it
+is and shows the No Clock lock until it can sync ([Locks](locks.md#no-clock)).
 
 ## Firmware updates
 
@@ -98,7 +103,7 @@ The device checks for a firmware update at midnight, and also on a D press if
 the OTA check on sync switch is on. A check needs an update address, which is
 set in Home Assistant or built into the firmware. With no address the device
 never checks. A check also needs at least 30 % battery and no charge lock, and
-when either is missing the check waits for the next midnight.
+when either is missing it waits for the next check.
 
 When an update is available, the device first finishes its normal repaint. It
 then shows **Updating Firmware** with the current and new versions and

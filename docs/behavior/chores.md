@@ -1,9 +1,8 @@
 # Chores
 
-This document covers the chore checklist from the child's side. It explains how
-chores unlock screen time, how the child ticks a chore and undoes a mis-press,
-what the bar and the LEDs show, what resets the ticks and what survives, and
-what Home Assistant can and cannot do with them.
+Chores let a parent hold back part of the day's Screen time until the child has
+ticked off up to three jobs on the device. This is how the gate, the checklist
+and its lights behave, and what Home Assistant can see.
 
 ## Where the list comes from
 
@@ -102,9 +101,12 @@ press is answered on the LEDs:
   until the last chore is ticked;
 - an LED above a button with no chore stays dark.
 
-The chore LEDs light only when someone is pressing buttons. A minute wake that
-repaints the checklist leaves them dark. They do light during quiet hours,
-because a tick means somebody is awake at the device. There is no sound.
+The chore LEDs light only when someone is pressing buttons, and they light
+during quiet hours too, because a tick means somebody is awake at the device.
+There is no sound. A minute wake that repaints the checklist leaves them dark,
+but if that wake syncs, the LED above A briefly shows the sync light: blue,
+then green or red. That green is not the gate
+([Power and sync](power_and_sync.md#the-sync-light)).
 
 **Several ticks cost one repaint.** After a tick, the panel waits until no
 button has been pressed for 1.2 seconds, within an 8-second limit, before it

@@ -1,15 +1,13 @@
 # Screen breaks
 
-This document covers how eye-rest breaks are earned, enforced and ended. It
-explains when a break comes due, what the child can and cannot do during one,
-which timers count as time away from a screen, how a break ends and when it ends
-silently, and why a break you expected did not happen.
+By default, every 30 minutes of screen exposure earns a 15-minute eye-rest
+break that Screen cannot skip. This is how a break is earned, enforced and
+ended, and why one you expected may not have happened.
 
 ## When a break comes due
 
-A break comes due after a set amount of **screen exposure**, which is 30 minutes
-by default. The break then lasts 15 minutes by default. A parent sets both in
-Home Assistant
+A break comes due after a set amount of **screen exposure**. A parent sets that
+interval and the break's length in Home Assistant
 ([configuring](TODO-LINK(docs/home_assistant/configuring.md))), and an
 interval of 0 turns breaks off.
 
@@ -24,7 +22,7 @@ Exposure is a running balance, not a clock:
 - The balance never goes below zero, so hours of violin cannot bank hours of TV.
 - Only two things reset it: a break starting, and midnight.
 
-So a child who folds laundry for 15 minutes, practises violin for 15, and then
+So a child who folds laundry for 15 minutes, practices violin for 15, and then
 sits down to watch TV does not go straight into a break, because they really
 were off screens. A child who folds laundry with the TV on for the whole
 interval gets a break even if Screen was never started, because the eyes do not
@@ -40,8 +38,8 @@ Bed Time at once, with the bed-time alarm ([Locks](locks.md#bed-time)).
 
 ## When a break starts
 
-The device checks for a due break at each minute wake while a timer runs. When
-one is due:
+The device checks for a due break at every minute wake and right after each
+button press. When one is due:
 
 - whatever is running is paused, and Screen is selected;
 - the chore checklist closes if it was open;
@@ -73,22 +71,23 @@ countdown and a bar that drains as the break runs:
 | D | ⟳ | Sync now, as on the timer screen. |
 
 Without a chore list, cell A shows the frozen Screen time (`Screen 1:30`) in
-place of `Chores`. When there are neither break-eligible extra timers nor a
-chore list, the screen has no button row at all. It ends with
-`Timer paused - 1:30:00 left` instead, but C and D still work.
+place of `Chores`. That is information only: A does nothing. When there are
+neither break-eligible extra timers nor a chore list, the screen has no button
+row at all. It ends with `Timer paused - 01:30:00 left` instead, but C and D
+still work.
 
 ## Other timers during a break
 
 The break holds Screen, not the whole device: a child on a 15-minute eye rest
-can go and practise piano. With an extra timer selected, the panel shows the
+can go and practice piano. With an extra timer selected, the panel shows the
 normal timer screen with an inverted `BREAK 12:34` chip in the header where
 `Last sync` normally sits:
 
 - a **break eligible** timer starts, pauses, runs out and sounds its alarm as
   usual;
 - a timer that is **not** break eligible can be selected and viewed, but B will
-  not start it, and no ▶ label is shown. A chore done with the TV on is not a
-  break.
+  not start or resume it, and no ▶ label is shown. A chore done with the TV on
+  is not a break. If it has run out and is reloadable, B still reloads it.
 
 ## When a break ends
 

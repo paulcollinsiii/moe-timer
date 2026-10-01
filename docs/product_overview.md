@@ -1,11 +1,7 @@
 # MagTag Screen Timer: product overview
 
-This page covers what the timer is for and what it can do, with a link to the
-document for each feature. It also covers the few things that every feature
-shares: the buttons and lights, the header on the timer screen, and how the
-device treats a press. To know what happens when your child presses B, read the
-feature document. To know how the firmware does it, read
-[architecture.md](architecture.md).
+Start here. This page is the map: what the timer is for, which document
+describes each feature, and the few things every feature shares.
 
 ## What it is for
 
@@ -33,8 +29,8 @@ watches it from Home Assistant.
 
 **Buttons.** Four buttons run along the bottom edge: A on the left, then B, C,
 and D on the right. The bottom row of the panel puts a label above each button
-that shows what a press does right now. A blank label means the press would be
-refused. Each button's job depends on the screen, so each feature document
+that usually shows what a press does right now. A blank label means the press
+would be refused. Each button's job depends on the screen, so each feature document
 describes the buttons for its own screens.
 
 **Lights.** Four LEDs sit along the bottom edge, one above each button. On the
@@ -69,11 +65,12 @@ timer, that spot shows an inverted `BREAK 12:34` chip instead
   dead button costs no battery and no refresh. B and D are the exceptions: they
   always wake it, so the main controls never seem dead. The locks narrow this
   further ([Locks](behavior/locks.md)).
-- **A press made while the device is busy is not lost.** The panel takes a
+- **A press made while the device is busy is usually not lost.** The panel takes a
   second or more to repaint, and a sync takes a few seconds. A press made in
   that time is held and acted on when the device is free. When several presses
   pile up, only one is acted on, chosen in the order B, C, D, A, so a start or a
-  pause always wins.
+  pause always wins. The exception is D: unless the chore checklist is up, a D
+  held this way is dropped, so press it again once the panel settles.
 - **On a wake that a button caused, a second press is dropped** if it comes
   while the first is still being handled, so a double tap does not undo itself.
   There are two exceptions. B still pauses during the sync that follows a start,
@@ -93,7 +90,8 @@ chore LEDs, because a tick means somebody is awake and pressing buttons.
 
 - **A second button pressed while the device is still waking up from the first
   is not seen.** Deep sleep records only the button that woke the device. Wait
-  until the first press's LED changes, which shows the device is listening.
+  until the device answers the first press, on the LEDs or, in quiet
+  hours, on the panel.
 - **The device cannot see the room.** A ticked chore or a running Violin timer
   is taken on trust. [Chores](behavior/chores.md#trust) and
   [Screen breaks](behavior/screen_breaks.md#setting-up-timers-for-breaks)

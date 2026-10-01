@@ -1,10 +1,8 @@
 # Locks
 
-This document covers the device's four locks. A lock is a full-screen stop
-that the device sleeps behind until its cause goes away. For each lock it
-explains what triggers it, what it blocks, which button still works, how often
-the device checks again, and how the lock clears. It also explains which lock
-wins when more than one applies.
+A lock is a full-screen stop that the device sleeps behind until its cause goes
+away: a flat battery, bed time, an unset clock or a broken setting. This is how
+to recognize each one and how to get out of it.
 
 ## The four locks at a glance
 
@@ -78,18 +76,17 @@ tell which day it is. It retries every 30 minutes, and at once when D is
 pressed. It never gives up. A network where WiFi works but time sync (NTP, UDP
 port 123) is blocked keeps the device locked indefinitely.
 
-The wake that sets the clock restores the day as it was before the power cut,
-so the power cut does not hand out a fresh allowance. A timer that was running
-kept counting down in real time through the outage and the lock, so it may come
-back with less time, or already run out. If the lock clears on a later day, that
-day starts fresh.
+The wake that sets the clock restores the day as it stood; if that is a later
+day, the day starts fresh
+([Power and sync](power_and_sync.md#when-the-power-goes)).
 
 Home Assistant time adjustments wait until the clock is set. How that shows in
 Home Assistant, and why to send one grant at a time, is covered in
 [troubleshooting](TODO-LINK(docs/home_assistant/troubleshooting.md)).
 
 A known gap with little harm: the wake that clears the lock does not check for a
-firmware update, so the check moves to the next midnight.
+firmware update, so it waits for the next check
+([Power and sync](power_and_sync.md#firmware-updates)).
 
 ## Config Error
 

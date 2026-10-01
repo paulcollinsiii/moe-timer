@@ -1,11 +1,9 @@
 # Timers and the daily schedule
 
-This document covers how the day's screen time and the extra timers work, as
-the child and the parent see them. It explains how much time today allows and
-why, what each button does on the timer screen, what the screen shows, what
-happens when time runs out and at midnight, and how an adjustment from Home
-Assistant appears on the device. Breaks, chores and locks have their own
-documents, linked where they come up.
+Screen time is a daily allowance that the child starts and pauses with B, and
+the extra timers are fixed-length countdowns beside it. This is how both behave
+on the device, from the day's allowance to TIME'S UP and midnight. Breaks,
+chores and locks have their own documents.
 
 ## How much time today
 
@@ -47,7 +45,8 @@ alarm, lights, sync and power-loss protection, with these differences:
   time away from a screen
   ([Screen breaks](screen_breaks.md#when-a-break-comes-due)).
 - **A reloadable timer can run again.** After it runs out, B refills it to its
-  full duration, and the day line counts the runs that reached zero:
+  full duration, ready to start with another B, and the day line counts the
+  runs that reached zero:
   `Meditation (x2) - 10 min`. A timer that is not reloadable stays empty until
   midnight and shows no counter. B never refills a paused timer, because B
   resumes it. Screen is never reloadable, so the child cannot reset it. A parent
@@ -63,10 +62,10 @@ whichever timer you are looking at.
 
 | State | Meaning |
 |-------|---------|
-| IDLE | Not started today. The bar is full and the time shown is today's allowance. |
+| IDLE | Not started today. The time shown is what a start would give. |
 | RUNNING | Counting down. |
 | PAUSED | Stopped with time left. B resumes it. |
-| TIME'S UP | Ran out. Screen stays here until midnight unless a parent adds time. |
+| TIME'S UP | Ran out. Screen stays here until midnight unless a parent adds time or the chores unlock the rest of the day. |
 | BREAK | An eye-rest break holds Screen, which happens to Screen only ([Screen breaks](screen_breaks.md)). |
 
 ## The timer screen
@@ -99,7 +98,7 @@ whichever timer you are looking at.
 **When it repaints.** The device wakes about once a minute. In the IDLE, PAUSED
 and TIME'S UP states it wakes on the minute, so the clock changes when a real
 clock does. While a timer runs, it wakes when the countdown reaches a whole
-minute, so a fresh start shows one exact figure and then `1:12:00`, `1:11:00`,
+minute, so a fresh start shows one exact figure and then `01:12:00`, `01:11:00`,
 and so on. Most repaints are quiet partial updates. A change of state, and every
 fifth update, is a full refresh, which makes the panel flash.
 
@@ -108,7 +107,7 @@ fifth update, is a full refresh, which makes the panel flash.
 | Button | Label | What a press does |
 |--------|-------|-------------------|
 | A | `Chores` | Opens the chore checklist ([Chores](chores.md)). Only works when a chore list is configured and nothing is running. Otherwise the label is blank and the press does not even wake the device. |
-| B | ▶, ⏸, `Reload` or blank | **Start or resume** an IDLE or PAUSED timer. The countdown begins at once, the device then checks the clock, and the panel repaints when the check is done. **Pause** a RUNNING timer, at once. **Reload** a reloadable timer that has run out. The label is blank, and the press does nothing, on Screen once it has run out, on a timer that is not reloadable once it has run out, and during a break on any timer that is not break eligible ([Screen breaks](screen_breaks.md)). B always wakes the device, even when it will do nothing. |
+| B | ▶, ⏸, `Reload` or blank | **Start or resume** an IDLE or PAUSED timer. The countdown begins at once, the device then checks the clock, and the panel repaints when the check is done. **Pause** a RUNNING timer, at once. **Reload** a reloadable timer that has run out, even during a break; another B starts it. The label is blank, and the press does nothing, on Screen once it has run out, on a timer that is not reloadable once it has run out, and during a break on an IDLE or PAUSED timer that is not break eligible ([Screen breaks](screen_breaks.md)). B always wakes the device, even when it will do nothing. |
 | C | → | **Next timer**, cycling Screen → extra timers → Screen. Only works when extra timers exist and nothing is running. A break does not block it. |
 | D | ⟳ | **Sync now:** set the clock, exchange news with Home Assistant, and repaint the whole panel ([Power and sync](power_and_sync.md#d-sync-now)). Under the Config Error and No Clock locks, D is the only button that works ([Locks](locks.md)). |
 
@@ -116,19 +115,23 @@ fifth update, is a full refresh, which makes the panel flash.
 shows the selected timer's state: white for IDLE, green for RUNNING, amber for
 PAUSED, red for TIME'S UP and cyan for BREAK. On a start, the old color stays
 for about 0.4 s before it turns green, so the change itself acknowledges the
-press. The light is dark during sleep and during routine minute wakes, and in
-quiet hours ([product overview](../product_overview.md#quiet-hours)). The LED
-above A is the sync light ([Power and sync](power_and_sync.md#the-sync-light)).
+press. It also lights while the device watches a timer's final minute or a
+break's end. It is dark during sleep, during routine minute wakes, and in quiet
+hours ([product overview](../product_overview.md#quiet-hours)). The LED above A
+is the sync light: blue while a sync runs, then green when the clock is set or
+red when the sync failed
+([Power and sync](power_and_sync.md#the-sync-light)).
 
 ## The final minute and TIME'S UP
 
-About 75 seconds before a running timer ends, the device stops sleeping and
+About 70 seconds before a running timer ends, the device stops sleeping and
 watches the end itself:
 
 - The panel updates at 60, 45, 30 and 15 seconds left.
 - The last 15 seconds are counted in binary on the four LEDs in light green,
   with the most significant bit above D. These lights stay dark in quiet hours.
-- B still pauses, which cancels the ending.
+- Only B works: it still pauses, which cancels the ending. The other buttons
+  do nothing.
 
 When the time reaches zero, which happens within about a second of the real
 end, the panel shows **TIME'S UP** with an empty bar. The expiry tone plays five
@@ -141,11 +144,10 @@ sleep.
 ## Adjusting from Home Assistant
 
 A parent adds or takes away Screen time with **Screen adjust (min) today**, a
-number from −240 to +240. It sets the day's *total* adjustment rather than
-adding to it each time. Setting it to −45 takes 45 minutes off once, however
-often the device syncs, and moving it back to 0 gives the time back. The device
-applies it at its next sync. Pressing D makes that happen now. What it does
-depends on Screen's state:
+number from −240 to +240. It sets today's total, so moving it back to 0 gives
+the time back ([configuring](TODO-LINK(docs/home_assistant/configuring.md))).
+The device applies it at its next sync, and pressing D makes that happen now.
+What it does depends on Screen's state:
 
 | Screen is | A grant (+) | A deduction (−) |
 |-----------|-------------|-----------------|
@@ -166,8 +168,11 @@ appear not to apply is covered in
 
 ## Midnight
 
-The first wake after local midnight starts the new day, and that wake comes
-within a minute or so. On it:
+The first wake after local midnight starts the new day. Normally that is within
+a minute, but if the device is in Bed Time it is the lock's next two-hourly
+check, which under the default 22:00 bed time can be up to 2 hours after
+midnight. Under the Charge Me! lock it waits until the lock clears. On that
+wake:
 
 - every timer goes back to IDLE, Screen with the new day's allowance, and a
   timer that was running at midnight simply stops;
