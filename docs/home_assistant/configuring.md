@@ -29,11 +29,11 @@ that. A control that snaps back was refused;
 find out why. Most settings take effect in the window that delivers them.
 The timezone takes effect at the next wake.
 
-Numbers, selects and switches update **optimistically**: the control shows your edit
-at once, and the device's next report confirms or corrects it. HA draws an
-optimistic switch as two lightning-bolt buttons instead of a toggle. Text
-controls have no optimistic mode, so they briefly show the old value until
-the device applies the new one.
+Numbers, selects and switches update **optimistically**: the control shows
+your edit at once, and the device's next report confirms or corrects it. HA
+draws an optimistic switch as two lightning-bolt buttons instead of a
+toggle. Text controls have no optimistic mode, so they briefly show the old
+value until the device applies the new one.
 
 | Control | Key | Accepts | Notes |
 |---------|-----|---------|-------|
@@ -55,9 +55,9 @@ the device applies the new one.
 
 The key is also the entity ID's last part
 ([Reference](reference.md#entity-ids)) and, except for the timers, the
-field's name in the [bulk document](#the-bulk-config-document). A control refuses a text value
-that contains `"`, `\` or a control character. The setting numbers accept any
-whole value in their range.
+field's name in the [bulk document](#the-bulk-config-document). A control
+refuses a text value that contains `"`, `\` or a control character. The
+setting numbers accept any whole value in their range.
 
 **Blanking a text control** needs firmware on discovery schema v24 or later.
 HA would otherwise send a blank as an empty retained message, which MQTT
@@ -182,11 +182,9 @@ or shorten it (the holiday list is usually the reason).
 }
 ```
 
-Each control has a field with the same key and range (see
-[the table above](#the-controls)). The timer controls are the exception:
-they are written through `timers`. The document checks only the length of
-`name`, `tz` and a timer's `name`, so keep `"`, `\` and control characters
-out of them yourself. The fields that exist only in the document:
+The document uses the same ranges as the controls, but checks only the
+length of `name`, `tz` and a timer's `name`, so keep `"`, `\` and control
+characters out of them yourself. The fields that exist only in the document:
 
 - **`holidays`**: `YYYY-MM-DD` dates. The list replaces the stored one. The
   device keeps at most **46**; dates past the 46th are dropped without a word
@@ -234,7 +232,8 @@ pair the same way, with no document involved.
 
 ## The config-publishing automation
 
-`tools/ha/magtag_publish_config.yaml` ([installed in Setup](setup.md#4-install-the-config-publishing-automation))
+`tools/ha/magtag_publish_config.yaml`
+([installed in Setup](setup.md#4-install-the-config-publishing-automation))
 is the one publisher of every device's document. It publishes only the
 fields that have no control: `chores`, `holidays`, `summer_start`,
 `school_start` and `school_end`. Its header comments are its full contract.

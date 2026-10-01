@@ -110,8 +110,9 @@ the device reports is under
 In the window that delivers a Screen adjust, `screen_limit` and
 `screen_remaining` still show the figures from before it. They catch up at
 the next window. The `act` topic carries the applied target at once, so key
-an automation that must react to it on an MQTT trigger on `magtag/<id>/act` (its
-`screen_bonus` field), not on the number: the number updates optimistically, as soon as you edit it.
+an automation that must react to it on an MQTT trigger on
+`magtag/<id>/act` (its `screen_bonus` field), not on the number: the number
+updates optimistically, as soon as you edit it.
 
 ### Chores
 
@@ -161,7 +162,7 @@ time to **one extra timer**, which Screen adjust cannot do:
 An applied command is acknowledged on `magtag/<id>/event`, for example
 `{"id":"piano-2026-10-01","ok":true,"grant":10}`, and then cleared from
 `cmd`. A **refused** command (unknown timer, `min` out of range, no `id`)
-gets no event at all and stays retained. The one exception is a command over
-255 bytes, which gets a `"err":"too_long"` event. If no event arrives, check the
-timer's name. While the device shows No Clock, a grant waits on the broker
+gets no event at all and stays retained. The one exception is a command
+over 255 bytes, which gets a `"err":"too_long"` event. If no event arrives,
+check the timer's name. While the device shows No Clock, a grant waits on the broker
 ([Troubleshooting](troubleshooting.md#the-device-shows-no-clock)).

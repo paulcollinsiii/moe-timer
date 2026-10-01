@@ -7,7 +7,7 @@ what it shows, including the figures it cannot show.
 It prints everything that goes with the dashboard, in three parts:
 
 1. **setup**: the per-device setup steps, with each device's names filled in
-   (the same steps as [Setup](setup.md#6-set-up-each-device));
+   (the same steps as [Setup](setup.md#5-set-up-each-device));
 2. **automation**: the config-publishing automation, verbatim from
    `tools/ha/magtag_publish_config.yaml`, headed by its install notes;
 3. **dashboard**: the dashboard YAML to paste into HA.
@@ -20,7 +20,9 @@ paste what it prints. [Setup](setup.md#7-paste-the-dashboard) says where.
 - **Home Assistant 2025.11 or newer.** The cards name entities with
   `name: {type: entity}`, which first appeared in the 2025.11 frontend.
 - **Devices on current firmware, with `magtag_<node>` entity IDs.** A device
-  still on name-derived IDs needs [re-registering](setup.md#re-registering-a-device-on-old-entity-ids) first.
+  still on name-derived IDs needs
+  [re-registering](setup.md#re-registering-a-device-on-old-entity-ids)
+  first.
 - **[uv](https://docs.astral.sh/uv/).** The script declares its own Python
   dependencies, and `uv run` supplies them. The first run needs network
   access to fetch them.
@@ -184,9 +186,9 @@ uptime.
 
 It does show timer state changes, the charge lock, screen break, each extra
 timer's runs, each chore's done flag (the day-by-day chore record), Config
-warning, Panic count and phase, and the other unit-less diagnostics. Every **control** (number,
-select, switch, text) is logged whatever its unit, so a settings change
-always shows.
+warning, Panic count and phase, and the other unit-less diagnostics. Every
+**control** (number, select, switch, text) is logged whatever its unit, so a
+settings change always shows.
 
 The current values of the hidden sensors are on Status or Diagnostics, and
 the graphs show the history of the ones they plot. Hovering over the battery
