@@ -1489,8 +1489,11 @@ bool wake_flow_dispatch_button_action(button_id_t btn, time_t *now, timer_state_
                        replaced logged its refusal, and because the
                        refusal is otherwise completely silent: Screen
                        expiring at the end of the day is the common case,
-                       and hardware_smoke_test.md case 20 reads this
-                       exact line off the monitor. */
+                       and this line is its only trace on the monitor. The
+                       refusal itself is pinned on the host by
+                       test_button_actions:test_expired_screen_never_reloads
+                       and test_wake_flow:
+                       test_button_b_on_a_non_reloadable_expired_slot_is_refused_by_the_map. */
                     ESP_LOGI(TAG, "button B unavailable (state %d)", (int)before);
                     return false;
             }

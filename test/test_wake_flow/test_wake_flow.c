@@ -6463,7 +6463,8 @@ void test_a_tick_wake_always_ends_in_deep_sleep_under_the_gates_mode(void) {
 
    120569f: EXT1 ANY_LOW is level-triggered, so a button still held when
    the 3 s release-wait times out re-wakes the chip instantly and replayed
-   its action (smoke test case 15, holding A+D).
+   its action (found holding A+D; the "Held-button dismissal" check in
+   docs/hardware_checklist.md).
 
    The guard is three ANDed operands, and every case below flips exactly
    one of them while proving the wake really was decoded — the "nothing
