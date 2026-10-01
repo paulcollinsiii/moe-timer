@@ -71,23 +71,6 @@ ls /dev/ttyUSB*   # a UART adapter, if you use one
   usbipd attach --wsl --busid <ID>
   ```
 
-## Pre-commit hooks
-
-Install both hook types once, inside the container:
-
-```bash
-pre-commit install
-pre-commit install --hook-type commit-msg
-```
-
-The second one enables the commit-message check. Messages follow
-`<type>[(<scope>)][!]: <description>`, where the type is one of `feat`, `fix`,
-`docs`, `refactor`, `test`, `chore`, `perf`, `style`, `ci`, `build` or
-`revert`. The other hooks run `clang-format --dry-run --Werror` and `cppcheck`
-on `.c`/`.h` files, plus the repo's own checks in `scripts/`. They also block
-commits to `main`. The vendored `test/unity/` and `lib/cJSON/` are exempt. To
-fix formatting, run `clang-format -i <file>`.
-
 ---
 
 ## Configuration and credentials
@@ -103,10 +86,9 @@ fix formatting, run `clang-format -i <file>`.
   and so on. Home Assistant overrides most of them once the device is in HA.
   The menu also has MQTT and OTA URL fields. Leave them empty. They are used
   only when `credentials.local.h` leaves a key undefined, and anything typed
-  there ends up in `sdkconfig`. For now, `gen_ha_dashboard.py --mqtt` cannot
-  read `credentials.local.h`, so give it the broker in a three-line file of
-  your own outside the repo, passed with `--sdkconfig FILE`
-  (TODO-LINK(docs/home_assistant/dashboard.md)).
+  there ends up in `sdkconfig`. (The dashboard generator takes its broker
+  from a separate file, not from here:
+  TODO-LINK(docs/home_assistant/dashboard.md).)
 
 ### What a flash does to NVS
 
@@ -132,23 +114,27 @@ has one, set it from HA (see [ota_manifest.md](ota_manifest.md)).
 Without it, every credential falls back to `""` (or to a menuconfig field you
 filled in), and nothing warns you. An image built before you created the
 file ships empty credentials, and an incremental build does not notice the
-new file. If that happens, run
-`idf.py fullclean`, then build and flash again. The new fingerprint reseeds
-NVS.
+new file. If that happens, run `idf.py fullclean`, then build and flash
+again. The new fingerprint reseeds NVS.
 
 ### `sdkconfig` holds your hand-set values
 
 `idf.py menuconfig` writes to `sdkconfig`, which is gitignored.
 `sdkconfig.defaults` is committed, and it holds only a few of the options. So
 any value you set in menuconfig exists only in your `sdkconfig`, and
-deleting or regenerating the file silently drops it. A plain `idf.py build`
-regenerates it once Kconfig or the defaults change, so copy it before you
-pull changes to `main/Kconfig.projbuild` or `sdkconfig.defaults`, and before
-any `idf.py reconfigure`:
+deleting or regenerating the file silently drops it.
+
+Copy it before you pull changes to `main/Kconfig.projbuild` or
+`sdkconfig.defaults`:
 
 ```bash
 cp sdkconfig sdkconfig.bak   # gitignored
 ```
+
+After the pull, run `idf.py reconfigure` before `idf.py build`, because a
+plain build can compile a new option's `#else` fallback without warning.
+Then diff `sdkconfig` against your copy: it should only have gained the new
+lines.
 
 To pick up one changed default, change that one value in menuconfig. Don't
 delete the file. Whether an existing `sdkconfig` or a changed
@@ -161,13 +147,6 @@ idf.py -B /tmp/build.probe -D SDKCONFIG=/tmp/sdkconfig.probe reconfigure
 ```
 
 What was actually compiled is in `build/config/sdkconfig.h`.
-
-### After pulling a new Kconfig symbol
-
-Run `idf.py reconfigure` before `idf.py build`. A plain build can skip the
-config step and silently compile the code's `#else` fallback instead of the
-new option. Then diff `sdkconfig` against your copy. It should only have
-gained the new lines.
 
 ---
 
@@ -285,6 +264,23 @@ the rules devices follow.
 the owner's setup: namespace `firmware`, selector `app=firmware`, destination
 `/srv/firmware`. Override these with `-n`/`-l`/`-d`. For any other HTTPS
 host, copy the same three files under the same names.
+
+## Pre-commit hooks
+
+Install both hook types once, inside the container:
+
+```bash
+pre-commit install
+pre-commit install --hook-type commit-msg
+```
+
+The second one enables the commit-message check. Messages follow
+`<type>[(<scope>)][!]: <description>`, where the type is one of `feat`, `fix`,
+`docs`, `refactor`, `test`, `chore`, `perf`, `style`, `ci`, `build` or
+`revert`. The other hooks run `clang-format --dry-run --Werror` and `cppcheck`
+on `.c`/`.h` files, plus the repo's own checks in `scripts/`. They also block
+commits to `main`. The vendored `test/unity/` and `lib/cJSON/` are exempt. To
+fix formatting, run `clang-format -i <file>`.
 
 ---
 

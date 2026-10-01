@@ -50,13 +50,15 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
 
 ## Sound and lights
 
-- [ ] **Speaker and alerts (HA).** Let a timer expire, let a break start
-  and end, and turn on **Find my timer** in HA, then press D on the timer
-  screen so a network window picks it up. → Expiry, the break start and
-  locate each sound from the speaker with their LED pulse (red, cyan, red),
-  and any button silences them. With no extra timer running, the break end
-  plays a short chime. Locate keeps sounding past the 180 s awake limit,
-  until a button press or about 10 min.
+- [ ] **Expiry alarm.** Let a timer expire. → The speaker sounds with a red
+  LED pulse, and any button silences it.
+- [ ] **Break alerts.** Let a break start, then end. → The start sounds with
+  a cyan LED pulse, and any button silences it. With no extra timer running,
+  the end plays a short chime.
+- [ ] **Locate (HA).** Turn on **Find my timer** in HA, then press D on the
+  timer screen so a network window picks it up. → The speaker sounds with a
+  red LED pulse, past the 180 s awake limit, until a button press or about
+  10 min.
 - [ ] **Status LEDs.** Watch the LEDs through a start, a pause, a chore tick
   and a timer's final 15 s. → Each pixel shows the color and position
   described in TODO-LINK(docs/behavior/timers_and_schedule.md) and
@@ -68,13 +70,15 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
 
 - [ ] **Deep-sleep current (meter).** Measure the current while it sleeps.
   → Under 1 mA.
-- [ ] **Reset and power loss.** Press Reset with a timer running, then
-  power-cycle during a break, then power on with WiFi unreachable. → After
-  the reset, the countdown continues and the allocation is not refunded
-  (log: `Timer state restored from NVS snapshot`). After the power cycle,
-  the break resumes with its original end time. With no WiFi, the No Clock
-  screen shows and only D wakes it. Bring WiFi back and press D, and the
-  timer screen returns with the day's used time intact.
+- [ ] **Reset.** Press Reset with a timer running. → The countdown
+  continues and the allocation is not refunded (log:
+  `Timer state restored from NVS snapshot`).
+- [ ] **Power cycle.** Power-cycle it during a break. → The break resumes
+  with its original end time.
+- [ ] **Power-on without WiFi.** Power on with WiFi unreachable. → The No
+  Clock screen shows, and only D wakes it.
+- [ ] **WiFi back.** Then bring WiFi back and press D. → The timer screen
+  returns with the day's used time intact.
 - [ ] **Battery reading (HA).** Check the header battery icon and HA's
   **Battery voltage** on USB, then on a LiPo. → On USB about 4300 mV and
   100 %. On a LiPo 3300–4200 mV, with a percentage that tracks it.
@@ -89,11 +93,15 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
 
 ## Network
 
-- [ ] **Real network (HA).** Press D on the timer screen, start a timer,
-  grant screen time from HA to an expired Screen timer, and let a day roll
-  over. Then repeat a start with WiFi unreachable. → D syncs the clock (the
-  WiFi pixel is blue during the sync), the log shows `published N messages`,
-  and the device appears in HA as `magtag-xxxxxx`. The grant shows as
-  PAUSED with the granted time, and the TIME'S UP alarm does not fire
-  again. The day's summary reaches HA. Without WiFi, the timer still starts,
-  and the WiFi pixel turns red instead of green.
+- [ ] **Sync (HA).** Press D on the timer screen. → The WiFi pixel is blue
+  during the sync, then green. The log shows `published N messages`, and
+  the device appears in HA as `magtag-xxxxxx`.
+- [ ] **Start.** Start a timer. → It counts down at once, without waiting
+  for the sync.
+- [ ] **Grant (HA).** Grant screen time from HA to an expired Screen timer.
+  → It shows as PAUSED with the granted time, and the TIME'S UP alarm does
+  not fire again.
+- [ ] **Day rollover (HA).** Let a day roll over. → The day's summary
+  reaches HA.
+- [ ] **Start without WiFi.** Start a timer with WiFi unreachable. → The
+  timer still starts, and the WiFi pixel turns red instead of green.
