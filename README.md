@@ -70,6 +70,12 @@ device is auto-discovered in HA:
   summer break one all-day `No School: Summer` event spanning the break, and
   include next summer as well as this one: the automation needs both to date
   the school year.
+* Install the config-publishing automation,
+  `tools/ha/magtag_publish_config.yaml` (step 4 of the
+  [runbook](./docs/home_assistant/setup.md)).
+* Create the To-do lists with the `MagTag XXXXXX chores` name initially. You
+  can change the name afterwards. Check the entity IDs before the next step
+  (step 5 of the runbook).
 * Run
   `uv run ./tools/gen_ha_dashboard.py --mqtt --sdkconfig ~/magtag-mqtt.cfg > ha_setup.txt`
   to generate the dashboard and automation config for your MOE Timer(s).
@@ -77,11 +83,7 @@ device is auto-discovered in HA:
     broker from a small file kept outside the repo, with three lines:
     `CONFIG_MAGTAG_MQTT_URI="mqtt://..."`, `CONFIG_MAGTAG_MQTT_USER="..."` and
     `CONFIG_MAGTAG_MQTT_PASS="..."`.
-* Create the To-do lists with the `MagTag XXXXXX chores` name initially. You
-  can change the name afterwards.
-* Install the config-publishing automation and paste the dashboard from
-  `ha_setup.txt` (steps 4 and 7 of the
-  [runbook](./docs/home_assistant/setup.md)).
+* Paste the dashboard from `ha_setup.txt` (step 7 of the runbook).
 
 Once you have the dashboard set up, here are some recommendations:
 * Set the alert volume to around 150%, so it's loud enough to hear but not so

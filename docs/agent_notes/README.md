@@ -26,5 +26,6 @@ no note for it here. Read these where they are:
   two-event sleep): `include/wake_flow.h`, `button_latch_pick()` in
   `main/button_latch.c`, `main/buttons.c`, `main/buttons_policy.c` and
   `include/sleep_plan.h`.
-- **What `main.c` may contain**: the header comment of `main/main.c` is the
-  residency ledger, listing every symbol and the reason it is allowed there.
+- **What `main.c` may contain**: the header comment of `main/main.c` states
+  the rule and its four numbered reasons, and each symbol below it that
+  executes anything names the reason that admits it.

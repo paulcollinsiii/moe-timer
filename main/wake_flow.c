@@ -2759,7 +2759,7 @@ void wake_flow_handle_button_wake(void) {
     wake_flow_handle_day_rollover(&now);
     /* IDLE overnight: the threshold crossing may first be observed on a
        button press (one that lands before that minute's tick wake; idle
-       wakes are a minute apart, only idle syncs are hourly). The press is
+       wakes are a minute apart, idle syncs are hourly by default). The press is
        swallowed and the transition is silent per the alert rules. */
     if (lock_gate_check_bedtime(now)) { /* may not return */
         /* A LOCK LET GO THIS WAKE, AND THE PRESS WAS THE LOCK'S. On a

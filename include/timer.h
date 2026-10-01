@@ -46,8 +46,9 @@ typedef enum {
    Every break helper therefore reads slot 0 explicitly, never the active
    slot. timer_tick() also ends an elapsed break, so no path can strand
    one. The break-end EDGE (chime, snap back to Screen) is latched, not
-   returned: callers that need it drain timer_break_take_ended(), and the
-   order relative to timer_tick() does not matter (see timer_break_tick).
+   returned: a tick never consumes it, and callers drain it with
+   timer_break_take_ended() after whichever tick ended the break (see
+   timer_break_tick).
 
    To add capacity: bump TIMER_EXTRA_SLOTS, add the matching Kconfig block
    and X-macro line in main/timer_defs.c. */

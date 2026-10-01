@@ -708,8 +708,9 @@ timer_reconcile_t timer_reconcile_def(int slot, const timer_def_t *old_def, cons
 int32_t timer_tick(time_t now) {
     /* A break runs on slot 0 whichever slot is selected, so end it here
        too — no path (a tick while Piano is active, a wake that skipped the
-       edge handler) may strand one. The edge is latched, not lost: callers
-       that need it drain timer_break_take_ended(), before or after this. */
+       edge handler) may strand one. The edge is latched, not lost: a tick
+       never consumes it, and callers drain it with
+       timer_break_take_ended() after whichever tick ended the break. */
     timer_break_tick(now);
 
     timer_slot_state_t *sl = active();
