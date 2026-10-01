@@ -59,11 +59,15 @@ ls /dev/ttyUSB*   # a UART adapter, if you use one
 
 - **Linux:** works as is. On a permissions error, add your host user to
   `dialout` (`sudo usermod -aG dialout $USER`), then log out and back in.
-- **Windows (WSL2):** attach the board to WSL2 from an elevated PowerShell
-  before opening the container. It then shows up as `/dev/ttyACM0`.
+- **Windows (WSL2):** share the board once from an elevated PowerShell, then
+  attach it to WSL2 before opening the container, and it shows up as
+  `/dev/ttyACM0`. Sharing survives reboots, but attaching does not: attach
+  again whenever the board drops out of `/dev` (a reboot, a replug or a
+  reset).
 
   ```powershell
   usbipd list                          # find the MagTag's bus ID
+  usbipd bind --busid <ID>             # once, as administrator
   usbipd attach --wsl --busid <ID>
   ```
 
@@ -99,7 +103,10 @@ fix formatting, run `clang-format -i <file>`.
   and so on. Home Assistant overrides most of them once the device is in HA.
   The menu also has MQTT and OTA URL fields. Leave them empty. They are used
   only when `credentials.local.h` leaves a key undefined, and anything typed
-  there ends up in `sdkconfig`.
+  there ends up in `sdkconfig`. For now, `gen_ha_dashboard.py --mqtt` cannot
+  read `credentials.local.h`, so give it the broker in a three-line file of
+  your own outside the repo, passed with `--sdkconfig FILE`
+  (TODO-LINK(docs/home_assistant/dashboard.md)).
 
 ### What a flash does to NVS
 
@@ -122,9 +129,10 @@ has one, set it from HA (see [ota_manifest.md](ota_manifest.md)).
 ### Build only after the credentials exist
 
 `include/nvs_defaults.h` includes `credentials.local.h` only if it exists.
-Without it, every credential falls back to `""`, and nothing warns you. An
-image built before you created the file ships empty credentials, and an
-incremental build does not notice the new file. If that happens, run
+Without it, every credential falls back to `""` (or to a menuconfig field you
+filled in), and nothing warns you. An image built before you created the
+file ships empty credentials, and an incremental build does not notice the
+new file. If that happens, run
 `idf.py fullclean`, then build and flash again. The new fingerprint reseeds
 NVS.
 
@@ -133,8 +141,10 @@ NVS.
 `idf.py menuconfig` writes to `sdkconfig`, which is gitignored.
 `sdkconfig.defaults` is committed, and it holds only a few of the options. So
 any value you set in menuconfig exists only in your `sdkconfig`, and
-deleting or regenerating the file silently drops it. Before any step that
-regenerates it, take a copy:
+deleting or regenerating the file silently drops it. A plain `idf.py build`
+regenerates it once Kconfig or the defaults change, so copy it before you
+pull changes to `main/Kconfig.projbuild` or `sdkconfig.defaults`, and before
+any `idf.py reconfigure`:
 
 ```bash
 cp sdkconfig sdkconfig.bak   # gitignored
@@ -143,9 +153,14 @@ cp sdkconfig sdkconfig.bak   # gitignored
 To pick up one changed default, change that one value in menuconfig. Don't
 delete the file. Whether an existing `sdkconfig` or a changed
 `sdkconfig.defaults` line wins depends on the symbol. To find out for a
-given symbol, run the probe in the `sdkconfig.defaults` comment above
-`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` on a copy. What was actually compiled
-is in `build/config/sdkconfig.h`.
+given symbol, reconfigure a copy and read the symbol back from it:
+
+```bash
+cp sdkconfig /tmp/sdkconfig.probe
+idf.py -B /tmp/build.probe -D SDKCONFIG=/tmp/sdkconfig.probe reconfigure
+```
+
+What was actually compiled is in `build/config/sdkconfig.h`.
 
 ### After pulling a new Kconfig symbol
 
@@ -208,7 +223,7 @@ complete boot log, use a UART adapter on the debug pads.
 To check a build on real hardware, work through the
 [hardware checklist](hardware_checklist.md).
 
-### Custom alert WAV
+## Custom alert WAV
 
 The `assets` partition can hold a WAV that HA offers as the **Custom WAV**
 alert tone. The file must be 16-bit mono PCM at 8–22.05 kHz, and it must fit
@@ -228,21 +243,20 @@ WAV behind at the old offset.
 
 ## Running host tests
 
-The host tests build with plain gcc and CMake, with no ESP-IDF needed. The
-display golden-render suite compiles the real LVGL from
-`managed_components/`, though, so run one `idf.py build` or
-`idf.py reconfigure` first to fetch it.
+The host tests build with plain gcc and CMake. They do need LVGL's source in
+`managed_components/`, which only `idf.py` fetches, so run one `idf.py build`
+(or `idf.py reconfigure`) before the first `cmake -S test`.
 
 ```bash
 cmake -S test -B test/build
 cmake --build test/build
 ctest --test-dir test/build --output-on-failure
-ctest --test-dir test/build -R test_timer    # one suite
+ctest --test-dir test/build -R '^test_timer$'    # one suite
 ```
 
-Each `test/test_*/` suite is a single-file Unity program. It `#include`s the
-module under test and the mocks from `test/mocks/`. Unity is vendored at
-`test/unity/`. The Python tools' suites run in the same sweep, and
+Each C suite in `test/test_*/` is a single-file Unity program. It
+`#include`s the module under test and the mocks from `test/mocks/`. Unity is
+vendored at `test/unity/`. The Python tools' suites run in the same sweep, and
 `test_gen_ha_dashboard` runs under `uv`.
 
 ## Releasing firmware (OTA)
@@ -251,13 +265,15 @@ Devices poll an OTA manifest, a static JSON file that names the version each
 device should run. [ota_manifest.md](ota_manifest.md) covers its format and
 the rules devices follow.
 
-1. **Tag the release.** There is no `version.txt`, so the image's version is
+1. **Tag the release.** The image's version is
    `git describe --always --tags --dirty`, and the manifest must name that
    exact string. Build from a clean, tagged commit, so the version reads
    `1.5.6` and not `1.5.6-dirty` or `1.5.5-3-g1a2b3c4`.
 2. **Build:** `idf.py build`.
-3. **Update the manifest.** Set the entry's `version` to the new version and
-   its `url` to `…/magtag_timer-<version>.bin`.
+3. **Update your manifest file** (by default `moes-timer.json` in the
+   current directory; `-m` points elsewhere). Set `version` to the new
+   version and `url` to `…/magtag_timer-<version>.bin`, on the `default`
+   entry, or on one device's entry for a staged rollout.
 4. **Publish** with `tools/push_firmware.sh`, dry run (`-N`) first. The script
    reads the version out of the built image and uploads
    `magtag_timer-<version>.bin` and `.elf`, then the manifest under its own
@@ -266,10 +282,9 @@ the rules devices follow.
    that doesn't match the image (`-f` overrides).
 
 `push_firmware.sh` targets a Kubernetes pod through `kubectl`. It defaults to
-the owner's setup: manifest `moes-timer.json`, namespace `firmware`, selector
-`app=firmware`, destination `/srv/firmware`. Override these with
-`-m`/`-n`/`-l`/`-d`. For any other HTTPS host, copy the same three files under
-the same names.
+the owner's setup: namespace `firmware`, selector `app=firmware`, destination
+`/srv/firmware`. Override these with `-n`/`-l`/`-d`. For any other HTTPS
+host, copy the same three files under the same names.
 
 ---
 
