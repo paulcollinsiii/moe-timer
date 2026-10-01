@@ -262,8 +262,10 @@ the rules devices follow.
 
 `push_firmware.sh` targets a Kubernetes pod through `kubectl`. It defaults to
 the owner's setup: namespace `firmware`, selector `app=firmware`, destination
-`/srv/firmware`. Override these with `-n`/`-l`/`-d`. For any other HTTPS
-host, copy the same three files under the same names.
+`/srv/firmware`. Override these with `-n`/`-l`/`-d`. Any other HTTPS host
+works too: copy the same three files there under the same names. The device
+must trust the host's certificate, which means its root CA is the one built
+into the image ([OTA Setup](ota_manifest.md)).
 
 ## Pre-commit hooks
 

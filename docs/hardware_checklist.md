@@ -10,8 +10,8 @@ The device needs working WiFi credentials
 ([Configuration and credentials](developer_setup.md#configuration-and-credentials));
 without them, a power-on stops at the No Clock screen and only D wakes it.
 Items marked **HA** also need a broker with the device set up in Home
-Assistant ([Home Assistant setup](home_assistant/setup.md)). Items marked **meter**
-or **cell** need a current meter or a LiPo cell.
+Assistant ([Home Assistant setup](home_assistant/setup.md)). Items marked
+**cell** need a LiPo cell.
 
 Flash the build and watch the log with `tools/monitor.sh`
 ([Flashing and monitoring](developer_setup.md#flashing-and-monitoring)).
@@ -70,8 +70,6 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
 
 ## Power
 
-- [ ] **Deep-sleep current (meter).** Measure the current while it sleeps.
-  → Under 1 mA.
 - [ ] **Reset.** Press Reset with a timer running. → The countdown
   continues and the allocation is not refunded (log:
   `Timer state restored from NVS snapshot`).
