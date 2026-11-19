@@ -116,6 +116,7 @@ on hardware only.
 |--------|-----|-----------|
 | `display` | LVGL flush to the panel, refresh cadence, ghost cleaning | no (policy half: `display_layout`) |
 | `components/ssd1680` | SSD1680 SPI driver: init, full and partial refresh, BUSY wait, 1 s rate guard, panel sleep | `ssd1680_guard.c` only: `test_ssd1680` |
+| `components/usb_cdc_descr_fix` | Startup hook (CORE 109, before app_main) that re-points the S2 ROM USB descriptor table away from bootloader RAM the heap reuses; works around an IDF v6.0.3 bug that panics in the USB ISR with a host attached | no (one ROM call; checked on the ELF) |
 | `buttons` | EXT1 wake setup and decode, the awake ISR, pad level samples | no |
 | `neopixel` | RMT LED driver behind its own task; the only owner of the power gate | no |
 | `audio` | DAC playback of rendered tones or the streamed WAV | no |

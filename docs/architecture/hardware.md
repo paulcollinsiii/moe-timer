@@ -48,7 +48,7 @@ offsets got where they are. In outline:
 | `ota_0`, `ota_1` | Two app slots of 1.75 MB (`0x1C0000`) each. OTA writes the one not running. |
 | `otadata` | Which slot boots, and its verify state |
 | `assets` | The optional custom alert WAV (376 KB, about 12 s at 16 kHz), written by `tools/flash_assets.sh` |
-| `coredump` | 64 KB at the end of flash. Unused unless `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH` is turned on, which `sdkconfig.defaults` does not do. |
+| `coredump` | 64 KB at the end of flash. Unused unless `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH` is turned on, which `sdkconfig.defaults` does not do. When it is on, read the dump while the device is awake with `esptool --chip esp32s2 -p /dev/ttyACM0 --before default-reset --after hard-reset read-flash 0x3F0000 0x10000 core.bin`. |
 
 After any partition-table change, re-run `tools/flash_assets.sh` on a device
 with a custom WAV ([developer_setup.md](../developer_setup.md#custom-alert-wav)).
