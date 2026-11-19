@@ -259,7 +259,7 @@ void display_format_chore_count(char *buf, size_t len, uint8_t acked, uint8_t co
     snprintf(buf, len, "%u of %u", (unsigned)chore_acked_count(acked, count), cfg);
 }
 
-/* The break screen's prompt (§2.6). "Chores 2 of 3" while there is
+/* The break screen's prompt (§2.6). "Chores 2/3" while there is
    anything to do, "Chores" and a tick once there is not.
 
    THE SAME acked/count PAIR AS THE HEADER ABOVE, and the same derived
@@ -271,14 +271,14 @@ void display_format_chore_count(char *buf, size_t len, uint8_t acked, uint8_t co
    choice is pinned by exact strings in both display suites rather than
    left to a pixel compare.
 
-   "n of m" RATHER THAN "(n/m)", and that is a measurement and not a
-   preference. '(' ')' and '/' all ascend two rows above this font's cap
-   height and descend two or three below its baseline: "Chores (2/3)"
-   paints 17 ink rows where "Chores 2 of 3" paints 12, and the band the
-   break screen opens for this line is 12 (see display_screens.c, which
-   has the arithmetic). Letters and digits alone stay inside it. The
-   wording it lands on is also the checklist header's own, which is what
-   the two screens had to agree on in the first place.
+   "n/m" RATHER THAN "n of m", and that is a measurement and not a
+   preference. The break screen's chore line shares the right column
+   (192 px, beside the break art) with the frozen screen time, and
+   "Chores 0 of 3" (104 px) plus "Screen 20:00" (96 px) does not fit;
+   "Chores 0/3" is the shorter form the layout plan named for exactly this
+   case (see display_screens.c, which has the arithmetic, and the cap that
+   keeps even longer frozen times, up to the 7-day snapshot horizon, off
+   the prompt). The checklist header still says "n of 3".
 
    THE TICK IS LAST. Leading, it would shove "Chores" rightwards the
    moment the list was finished, and a word that moves on e-ink reads as
@@ -306,7 +306,7 @@ void display_format_chore_prompt(char *buf, size_t len, uint8_t acked, uint8_t c
     if (count > 0 && done == cfg) {
         snprintf(buf, len, "Chores " DISPLAY_CHORE_TICK);
     } else {
-        snprintf(buf, len, "Chores %u of %u", done, cfg);
+        snprintf(buf, len, "Chores %u/%u", done, cfg);
     }
 }
 
@@ -326,8 +326,8 @@ void display_format_chore_prompt(char *buf, size_t len, uint8_t acked, uint8_t c
    rather than to be unreachable, because "0/3 - 60 min" on a block that
    is the whole bar still states two numbers the day has.
 
-   " - " and not the design's "·": the built-in Montserrat faces carry
-   ASCII, and display_format_mode_line already spells the same separator
+   " - " and not the design's "·": the UI faces carry printable
+   ASCII, the degree sign and the bullet, and display_format_mode_line already spells the same separator
    this way on the row below. A middle dot would render as a missing
    glyph on the one screen the family reads every day.
 
@@ -420,15 +420,39 @@ void display_format_remaining(char *buf, size_t len, int32_t remaining_sec) {
              (long)(remaining_sec % 60));
 }
 
+void display_format_countdown(char *buf, size_t len, int32_t remaining_sec) {
+    if (remaining_sec < 0)
+        remaining_sec = 0;
+    const long h = (long)(remaining_sec / 3600);
+    const long m = (long)((remaining_sec / 60) % 60);
+    const long s = (long)(remaining_sec % 60);
+    if (h > 0)
+        snprintf(buf, len, "%ld:%02ld:%02ld", h, m, s);
+    else
+        snprintf(buf, len, "%ld:%02ld", m, s);
+}
+
 /* ---- refresh cadence and ghost cleaning (design §2.5) ------------------- */
 
 display_refresh_plan_t display_refresh_plan(uint8_t *partial_count) {
+    return display_refresh_plan_every(partial_count, DISPLAY_FULL_REFRESH_EVERY_N);
+}
+
+display_refresh_plan_t display_refresh_plan_every(uint8_t *partial_count, uint8_t every_n) {
     display_refresh_plan_t plan = {.full = false, .ghost_clean = false};
 
-    /* `>=` and not `==` so a counter that came back from RTC memory above
-       the threshold still lands here instead of wrapping. */
-    (*partial_count)++;
-    if (*partial_count >= DISPLAY_FULL_REFRESH_EVERY_N) {
+    /* `>=` and not `==` so a counter that came back from RTC memory at or
+       above the threshold still lands here instead of wrapping. The
+       increment saturates: a uint8_t already at 255 would wrap to 0, which
+       starts a fresh N-paint cycle and skips the full that was due.
+
+       255 IS UNREACHABLE ON THE DEVICE. The counter is only ever zeroed or
+       stepped by this function, and it is zeroed whenever it reaches N, so it
+       stays at or below N - 1 (99 at most); a reflash zeroes RTC memory. The
+       saturation is defensive totality, not a fix for a live path. */
+    if (*partial_count < UINT8_MAX)
+        (*partial_count)++;
+    if (*partial_count >= every_n) {
         *partial_count = 0;
         plan.full = true;
         return plan; /* a full refresh drives every pixel; no double pass */
@@ -467,4 +491,35 @@ display_refresh_plan_t display_refresh_plan(uint8_t *partial_count) {
        every-Nth full refresh above is unchanged. */
     plan.ghost_clean = true;
     return plan;
+}
+
+/* ---- what a paint does to display.c's two RTC bytes --------------------- */
+
+display_refresh_plan_t display_refresh_decide(display_paint_t kind, uint8_t *partial_count, bool *takeover_on_panel) {
+    return display_refresh_decide_every(kind, partial_count, takeover_on_panel, DISPLAY_FULL_REFRESH_EVERY_N);
+}
+
+display_refresh_plan_t display_refresh_decide_every(display_paint_t kind, uint8_t *partial_count,
+                                                    bool *takeover_on_panel, uint8_t every_n) {
+    const display_refresh_plan_t full_no_clean = {.full = true, .ghost_clean = false};
+
+    switch (kind) {
+        case DISPLAY_PAINT_FORCED_FULL:
+            *takeover_on_panel = false; /* this paint is already the full one */
+            *partial_count = 0;
+            return full_no_clean;
+        case DISPLAY_PAINT_TAKEOVER:
+            *partial_count = 0; /* the flag is deliberately left as it was */
+            return full_no_clean;
+        case DISPLAY_PAINT_CADENCE:
+            break;
+    }
+    /* A takeover screen is still on the glass: a full refresh over a 28 pt
+       headline is not something the cadence gets a say in. */
+    if (*takeover_on_panel) {
+        *takeover_on_panel = false;
+        *partial_count = 0;
+        return full_no_clean;
+    }
+    return display_refresh_plan_every(partial_count, every_n);
 }

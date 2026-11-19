@@ -27,8 +27,9 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
   upright, not mirrored, not inverted, not shifted, at full contrast. If
   not, see the bring-up comment above `ROT_FLIP_X` in `main/display.c`.
 - [ ] **Sleep cadence.** Leave it idle for a few minutes. → It wakes on each
-  minute and updates with a partial refresh (no flash). Every 5th paint is a
-  visible full refresh.
+  minute and updates with a partial refresh (no flash). Every 10th paint
+  (the default `CONFIG_MAGTAG_FULL_REFRESH_EVERY_N`) is a visible full
+  refresh.
 - [ ] **Panel protection.** Mash the buttons. → No crash. Refreshes
   serialize, and the log shows `refresh rejected` for any refresh less than
   1 s after the last.
@@ -41,6 +42,29 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
   it only when it can swap timers (extra timers configured, none running)
   or tick chore 2 on the checklist. Where A or C should not wake it, press
   B from the same state as a control.
+- [ ] **Counted clicks on C (needs two or more extra timers).** From sleep on
+  the timer screen with nothing running, with Screen selected, tap C once. →
+  The second LED from the left lights magenta (the count is in binary with the
+  least significant bit on the leftmost LED, and Screen is 1, so the next timer
+  is 2, which is the second LED and not the leftmost), and about 1 s later
+  the panel repaints once on the next timer. Then tap C three to four times at
+  a natural pace (150-250 ms apart). **Start counting once the strip lights:**
+  taps made while the device is still booting are not counted, and neither is a
+  second tap in the first 120 ms after the buttons arm. → Each tap advances the
+  binary count (3 is the two leftmost LEDs, 4 is the third from the left), the
+  panel repaints once, 1 s after the last tap, on the timer you counted to.
+  Tap C once per timer to go all the way round. → No selection change and no
+  repaint, and the LEDs go back to the state pixel only. Twenty single taps,
+  each held 150-250 ms: none may skip two timers (this is where the 120 ms
+  window and 30 ms settle are settled; see `button_latch.h`). Then a rapid run:
+  every tap should count.
+- [ ] **Counted clicks, C pressed while the device is already awake.** Wait
+  for a minute wake with nothing running, and tap C while its render is
+  happening (or, on a sync wake, during the sync). → When the wake finishes its
+  repaint the strip lights magenta with the count and counting starts there:
+  further taps are added, and the panel repaints once at the end. Taps you made
+  before the strip lit are a single press, however many there were. A C pressed
+  during a break's last seconds still moves exactly one timer.
 - [ ] **Held-button dismissal.** Dismiss a sounding alarm with one button
   and keep holding it past the next sleep. Repeat with two buttons held
   together. → The held button's action never fires. The log shows
@@ -52,10 +76,14 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
 
 ## Sound and lights
 
-- [ ] **Expiry alarm.** Let a timer expire. → The speaker sounds with a red
-  LED pulse, and any button silences it.
+- [ ] **Expiry alarm.** Let a timer expire. → The panel shows the time's-up art at
+  the left, flush with the bottom edge (the shipped template's alarm clock is
+  cropped by it), and TIME'S UP! at the right. The speaker sounds with a red LED pulse, and any button silences it.
 - [ ] **Break alerts.** Let a break start, then end. → The start sounds with
-  a cyan LED pulse, and any button silences it. With no extra timer running,
+  a cyan LED pulse, and any button silences it. The panel is white on black
+  with the break art at the left and the countdown, bar and (with a
+  chore list) `Chores n/m` line in the column beside it; after a partial
+  refresh the countdown shows no ghost digits. With no extra timer running,
   the end plays a short chime.
 - [ ] **Locate (HA).** Turn on **Find my timer** in HA, then press D on the
   timer screen so a network window picks it up. → The speaker sounds with a
@@ -86,7 +114,8 @@ or quiet hours from HA instead of rebuilding. Never erase NVS.
   100 %. On a LiPo 3300–4200 mV, with a percentage that tracks it.
 - [ ] **Low battery (cell, HA).** Run a cell down past 15 % and then 10 %,
   then charge it. → At 15 % the bar shows a **Charge Me!!!** badge. At 10 %
-  the panel shows only **Charge Me!**, a running timer pauses, the buttons
+  the panel shows only the charge art, **Charge me!** on two lines and a
+  nearly-empty battery, a running timer pauses, the buttons
   do nothing, and HA's **Charge lock** turns on. Once charged above 15 %,
   the normal screen returns within 10 min.
 - [ ] **Light sensor (HA).** Cover the sensor, then shine a light on it. →

@@ -110,7 +110,7 @@ void test_render_selection_change_across_the_break_screen_is_full(void) {
     /* Button C during a break is the feature's headline interaction, and
        both directions cross the full-screen inversion. A partial diff
        across it ghosts the whole panel; display_update only promotes
-       every 5th, so four presses in five would ghost. */
+       every Nth, so most presses would ghost. */
     TEST_ASSERT_EQUAL(WAKE_RENDER_FULL, wake_policy_render(TIMER_BREAK, TIMER_IDLE, true, false, true));
     TEST_ASSERT_EQUAL(WAKE_RENDER_FULL, wake_policy_render(TIMER_IDLE, TIMER_BREAK, true, false, true));
     /* Onto an EXPIRED slot: alert suppressed AND still a full refresh */
@@ -137,6 +137,39 @@ void test_render_break_ended_does_not_outrank_the_expiry_alert(void) {
        TIME'S UP is louder than a repaint. */
     TEST_ASSERT_EQUAL(WAKE_RENDER_EXPIRY_ALERT, wake_policy_render(TIMER_RUNNING, TIMER_EXPIRED, false, true, false));
     TEST_ASSERT_EQUAL(WAKE_RENDER_EXPIRY_ALERT, wake_policy_render(TIMER_RUNNING, TIMER_EXPIRED, true, true, false));
+}
+
+/* A break that ends on an EXPIRED slot 0 hands the slot back in the state
+   it went in with (timer.c I7). That is a restore, not a RUNNING->EXPIRED
+   transition: the alarm was heard when the timer actually ran out (or was
+   swallowed by this very break, which played its own). Playing TIME'S UP at
+   the break's end would be a second alarm for one expiry. */
+void test_render_a_break_ending_on_an_expired_slot_never_alerts(void) {
+    for (int button = 0; button <= 1; button++) {
+        for (int ended = 0; ended <= 1; ended++) {
+            TEST_ASSERT_NOT_EQUAL(WAKE_RENDER_EXPIRY_ALERT,
+                                  wake_policy_render(TIMER_BREAK, TIMER_EXPIRED, button, ended, false));
+        }
+    }
+    /* and the panel did change (the inverted layout is gone): full */
+    TEST_ASSERT_EQUAL(WAKE_RENDER_FULL, wake_policy_render(TIMER_BREAK, TIMER_EXPIRED, false, true, false));
+    TEST_ASSERT_EQUAL(WAKE_RENDER_FULL, wake_policy_render(TIMER_BREAK, TIMER_EXPIRED, false, false, false));
+}
+
+/* A SHAPE CHECK, NOT THE PIN FOR N-INDEPENDENCE. wake_policy_render takes two
+   timer states and three flags: no counter and no cadence, so if a count were
+   threaded in here this stops compiling and the decision needs re-reading.
+   That a forced full really is full at every N and from every counter is
+   pinned behaviourally by display_refresh_decide's cases in test_display
+   (test_a_forced_full_is_full_zeroes_the_count_and_clears_the_flag_at_any_n);
+   the forced fulls above this function in wake_flow.c (mode toggle,
+   screen-kind change, lock screen on the glass, Button D) are pinned in
+   test_wake_flow by name. */
+void test_render_decision_takes_no_cadence_input(void) {
+    _Static_assert(_Generic(&wake_policy_render, wake_render_t(*)(timer_state_t, timer_state_t, bool, bool, bool) : 1,
+                            default : 0),
+                   "wake_policy_render must not see the refresh counter or N");
+    TEST_PASS();
 }
 
 void test_render_without_break_ended_is_unchanged(void) {
@@ -266,9 +299,35 @@ void test_first_countdown_step_none_left_inside_led_window(void) {
     TEST_ASSERT_EQUAL_INT(WAKE_COUNTDOWN_STEPS, wake_policy_first_countdown_step(0));
 }
 
+/* ---- the panel after Button C's counted-clicks gesture ---- */
+
+/* A gesture that COMMITTED always paints: the selection moved. */
+void test_a_committed_swap_always_paints(void) {
+    TEST_ASSERT_TRUE(wake_policy_swap_paint_owed(false, false, false));
+}
+
+/* One that landed back where it started paints nothing — unless something
+   else this wake already owes the glass a paint. */
+void test_a_full_lap_with_nothing_else_owed_paints_nothing(void) {
+    TEST_ASSERT_FALSE(wake_policy_swap_paint_owed(true, false, false));
+}
+
+void test_a_full_lap_still_paints_a_break_end_the_glass_has_not_seen(void) {
+    TEST_ASSERT_TRUE(wake_policy_swap_paint_owed(true, true, false));
+}
+
+void test_a_full_lap_still_paints_a_day_that_rolled_over(void) {
+    TEST_ASSERT_TRUE(wake_policy_swap_paint_owed(true, false, true));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_committed_swap_always_paints);
+    RUN_TEST(test_a_full_lap_with_nothing_else_owed_paints_nothing);
+    RUN_TEST(test_a_full_lap_still_paints_a_break_end_the_glass_has_not_seen);
+    RUN_TEST(test_a_full_lap_still_paints_a_day_that_rolled_over);
     RUN_TEST(test_render_expiry_transition_fires_alert);
+    RUN_TEST(test_render_a_break_ending_on_an_expired_slot_never_alerts);
     RUN_TEST(test_render_already_expired_never_refires_alert);
     RUN_TEST(test_render_tick_state_change_promotes_to_full);
     RUN_TEST(test_render_button_wake_is_partial_within_main_layout);
@@ -282,6 +341,7 @@ int main(void) {
     RUN_TEST(test_render_selection_change_suppresses_the_expiry_alert);
     RUN_TEST(test_render_selection_change_across_the_break_screen_is_full);
     RUN_TEST(test_render_break_ended_promotes_partial_to_full);
+    RUN_TEST(test_render_decision_takes_no_cadence_input);
     RUN_TEST(test_render_break_ended_does_not_outrank_the_expiry_alert);
     RUN_TEST(test_render_without_break_ended_is_unchanged);
     RUN_TEST(test_snap_absorbs_positive_jitter);

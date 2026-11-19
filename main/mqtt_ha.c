@@ -33,9 +33,10 @@ static const char *TAG = "mqtt_ha";
    was here until v18 and nothing else changed about how it is used. */
 #define DISC_SCHEMA_VER STATS_JSON_DISC_SCHEMA_VER
 
-#define CONNECT_TIMEOUT_MS 5000
-#define PUBLISH_DRAIN_TIMEOUT_MS 3000
-#define RETAINED_RX_TIMEOUT_MS 1500 /* config/cmd usually land right after subscribe */
+/* mqtt_ha.h: wake_flow.c's awake budgets read all three. */
+#define CONNECT_TIMEOUT_MS MQTT_HA_CONNECT_TIMEOUT_MS
+#define PUBLISH_DRAIN_TIMEOUT_MS MQTT_HA_PUBLISH_DRAIN_TIMEOUT_MS
+#define RETAINED_RX_TIMEOUT_MS MQTT_HA_RETAINED_RX_TIMEOUT_MS /* config/cmd usually land right after subscribe */
 
 static EventGroupHandle_t s_eg;
 #define EG_CONNECTED BIT0
@@ -887,7 +888,7 @@ void mqtt_ha_window(const stats_snapshot_t *snap) {
        buffer.size, which would silently double this allocation. Outgoing
        messages do not need it: esp_mqtt_client_publish fragments a payload
        larger than the buffer itself and sends the remainder from the
-       caller's memory, which is how the 1164 B worst-case cfg_state already
+       caller's memory, which is how the 1193 B worst-case cfg_state already
        goes out through a 1024 B buffer. */
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = uri,

@@ -50,7 +50,9 @@ setup route ─▶ day rollover ─▶ lock gates ─▶ break-end drain ─▶ 
 - **Day rollover.** On a new local date: queue yesterday's summary, arm the
   daily update check, open a network window, then restore today's snapshot
   or reset the day. The window comes first so the date is judged on a
-  corrected clock.
+  corrected clock. If the corrected clock is still on the stored date (the
+  clock ran fast in deep sleep and woke "at midnight" early), the day is kept,
+  and the real midnight sends that date's summary again with final counts.
 - **Lock gates.** Three of the four locks run here, after the rollover
   because they need the day settled; the charge lock already ran in
   `app_main`. `lock_gate_check_bedtime()` runs all three, despite its name:
@@ -62,16 +64,33 @@ setup route ─▶ day rollover ─▶ lock gates ─▶ break-end drain ─▶ 
   (`CONFIG_MAGTAG_RUNNING_SYNC_INTERVAL_MIN`,
   `CONFIG_MAGTAG_IDLE_SYNC_INTERVAL_MIN`), never during a break. It then
   waits up to 25 s so the render lands on the minute. A button wake runs the
-  press: B, A and C through one dispatch; D syncs on the timer screen and
-  ticks chore 3 on the checklist. A start, a resume or a D sync paints
-  early ([network_and_ha.md](network_and_ha.md#one-window-in-order)).
+  press: B, A and C through one dispatch, except that C on the timer screen
+  opens the counted-clicks gesture instead (a count of presses, one commit, one
+  paint; [timers](../behavior/timers_and_schedule.md#switching-timers-with-c));
+  D syncs on the timer screen and ticks chore 3 on the checklist. A start, a resume or a D sync paints
+  early ([network_and_ha.md](network_and_ha.md#one-window-in-order)). A
+  pause, an expiry and the chore-release edge each owe HA a window of their
+  own, opened after the paint and after any audio
+  ([network_and_ha.md](network_and_ha.md#timer-events-publish-too)).
 - **Render.** `wake_policy_render()` picks a partial refresh, a full one, or
   the expiry alert ([display.md](display.md)).
 - **Latched presses.** A press made while the device was awake is acted on
   now, through the same rules as a wake press ([peripherals.md](peripherals.md)).
+  A latched C on the timer screen opens the same counted-clicks gesture
+  (`wake_flow_counted_swap()`, the one entry both wakes use); the break tail's
+  press poll keeps a single swap.
 - **Awake watch.** With 75 s or less to an expiry or a chiming break end, the
   wake stays up and fires the event within a second of its wall time instead
-  of sleeping through it.
+  of sleeping through it. A break that falls due at the expiry instant takes
+  the alarm: every site that finds a transition into EXPIRED asks
+  `wake_flow_maybe_start_break()` first (`wake_flow_expire_or_break()`) and
+  plays the expiry alarm only if it declines. The gates that run before the
+  tick (the fast path, the post-action gate) meet such a slot still RUNNING
+  past its wall: `timer_start_break()` expires it at the wall and reports it,
+  and `wake_flow_maybe_start_break()` owes the expiry publish. The break's end restores
+  EXPIRED, which `wake_policy_render()` does not read as a transition. The
+  `net_apply` expiry hook keeps the plain alarm: it also runs inside the lock
+  gates' windows, where a break must not start.
 
 A lock gate that engages paints its own screen and ends the wake in
 `enter_deep_sleep()`. One that releases lets the wake carry on, owes the

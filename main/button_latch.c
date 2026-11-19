@@ -27,11 +27,26 @@ static bool s_released_seen[BUTTON_LATCH_COUNT];
    contact is still chattering; anchoring here rejects the falling edge that
    follows it a millisecond later, which the press-edge anchor above cannot
    (it is a whole hold duration away by then). Its window is
-   BUTTON_LATCH_RELEASE_SETTLE_US and NOT the chatter window — see
-   button_latch.h, where reusing the chatter window is written up as the
-   defect that cost a real press for every one it saved. Zero means "no
+   the button's settle (s_settle_us below: BUTTON_LATCH_RELEASE_SETTLE_US
+   unless button_latch_set_settle changed it), kept short on purpose — see
+   button_latch.h for the press a wider one would cost. Zero means "no
    observation to anchor on", exactly as it does for s_last_edge_us. */
 static int64_t s_released_us[BUTTON_LATCH_COUNT];
+/* THE PER-BUTTON REFRACTORY WINDOW, two arrays because they answer two
+   questions. s_cfg_window_us is what button_latch_set_refractory last
+   asked for: the window the NEXT accepted press will open. s_window_us is
+   the window the LAST accepted press opened, stamped at acceptance, which is
+   the figure button_latch_record compares against. Stamping is what keeps a
+   change from reaching into a window already running, and it is what lets a
+   SEEDED press (below) open the default window whatever the setter says.
+   button_latch_restamp_running is the one call that reaches in, on purpose. */
+static int64_t s_cfg_window_us[BUTTON_LATCH_COUNT];
+static int64_t s_window_us[BUTTON_LATCH_COUNT];
+/* THE PER-BUTTON SETTLE, the same two-array shape for the same reasons: the
+   figure button_latch_set_settle last asked for, and the figure the last
+   accepted press stamped, which is what the release anchor is judged against. */
+static int64_t s_cfg_settle_us[BUTTON_LATCH_COUNT];
+static int64_t s_settle_us[BUTTON_LATCH_COUNT];
 
 void button_latch_reset(void) {
     s_mask = 0;
@@ -39,7 +54,60 @@ void button_latch_reset(void) {
     memset(s_released_us, 0, sizeof(s_released_us));
     for (int i = 0; i < BUTTON_LATCH_COUNT; i++) {
         s_released_seen[i] = true;
+        s_cfg_window_us[i] = BUTTON_LATCH_REFRACTORY_US;
+        s_window_us[i] = BUTTON_LATCH_REFRACTORY_US;
+        s_cfg_settle_us[i] = BUTTON_LATCH_RELEASE_SETTLE_US;
+        s_settle_us[i] = BUTTON_LATCH_RELEASE_SETTLE_US;
     }
+}
+
+void button_latch_set_settle(int btn, int64_t us) {
+    /* Zero or less would switch the release anchor off, re-admitting the
+       bounce edge the gate's anchor exists to reject; ignore it. */
+    if (btn < 0 || btn >= BUTTON_LATCH_COUNT || us <= 0)
+        return;
+    s_cfg_settle_us[btn] = us;
+}
+
+void button_latch_set_refractory(int btn, int64_t us) {
+    /* Zero or less would switch the guard off for that button, which is the
+       phantom-toggle defect this window exists to close; ignore it. */
+    if (btn < 0 || btn >= BUTTON_LATCH_COUNT || us <= 0)
+        return;
+    s_cfg_window_us[btn] = us;
+}
+
+void button_latch_seed_press(int btn, int64_t t_us) {
+    if (btn < 0 || btn >= BUTTON_LATCH_COUNT)
+        return;
+    /* Zero is the "no anchor" sentinel; a seed at exactly 0 would be no seed. */
+    s_last_edge_us[btn] = t_us != 0 ? t_us : 1;
+    s_released_seen[btn] = false;
+    s_released_us[btn] = 0;
+    /* The default window, never the configured one: nothing has configured
+       this wake yet. A caller that later knows better (the counted-clicks
+       gesture) restamps it with button_latch_restamp_running. */
+    s_window_us[btn] = BUTTON_LATCH_REFRACTORY_US;
+    s_settle_us[btn] = BUTTON_LATCH_RELEASE_SETTLE_US;
+}
+
+void button_latch_restamp_running(int btn) {
+    if (btn < 0 || btn >= BUTTON_LATCH_COUNT)
+        return;
+    /* The anchors and the gate stay as they are: only the figures they are
+       judged by change. */
+    s_window_us[btn] = s_cfg_window_us[btn];
+    s_settle_us[btn] = s_cfg_settle_us[btn];
+}
+
+void button_latch_begin(int wake_btn, uint8_t held_mask, int64_t t_us) {
+    /* The order is the contract: the seed closes the wake button's gate, and
+       the sample that follows either keeps it closed (pad still down) or
+       opens it and anchors the settle window (pad already up). Sampling first
+       would let the seed close a gate no later sample reopens. */
+    button_latch_reset();
+    button_latch_seed_press(wake_btn, t_us);
+    button_latch_note_levels(held_mask, t_us);
 }
 
 void button_latch_record(int btn, int64_t t_us) {
@@ -49,11 +117,15 @@ void button_latch_record(int btn, int64_t t_us) {
        press already counted — not a new one. */
     if (!s_released_seen[btn])
         return;
-    if (s_last_edge_us[btn] != 0 && t_us - s_last_edge_us[btn] < BUTTON_LATCH_DEBOUNCE_US)
+    /* The same-button refractory window, measured from the last accepted
+       press; it also rejects any chatter on the press itself. */
+    if (s_last_edge_us[btn] != 0 && t_us - s_last_edge_us[btn] < s_window_us[btn])
         return;
-    if (s_released_us[btn] != 0 && t_us - s_released_us[btn] < BUTTON_LATCH_RELEASE_SETTLE_US)
+    if (s_released_us[btn] != 0 && t_us - s_released_us[btn] < s_settle_us[btn])
         return;
     s_last_edge_us[btn] = t_us;
+    s_window_us[btn] = s_cfg_window_us[btn]; /* the window THIS press opens */
+    s_settle_us[btn] = s_cfg_settle_us[btn]; /* and the settle its release will be judged by */
     s_released_seen[btn] = false;
     s_released_us[btn] = 0;
     s_mask |= (uint8_t)(1u << btn);

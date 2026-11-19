@@ -6,6 +6,7 @@
 
 #include "display_screens.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -13,6 +14,8 @@
 #include "panic_diag.h"
 #include "qr_render.h"
 #include "sdkconfig.h"
+#include "sprite_data.h"
+#include "sprite_pick.h"
 #include "ssd1680.h"
 
 static const char *TAG = "display";
@@ -40,18 +43,40 @@ static ssd1680_refresh_mode_t s_pending_mode = SSD1680_REFRESH_FULL;
 static bool s_pending_clean;
 /* Partial/full cadence counter (policy, distinct from the driver's
    protection guard). Display-owned RTC state — the cadence survives deep
-   sleep without living in the timer module's rtc_state_t. The arithmetic
-   over it is display_refresh_plan()'s, in display_layout.c, because this
-   file is not compiled by any host suite. */
+   sleep without living in the timer module's rtc_state_t. Every read and
+   write of it is display_refresh_decide()'s, in display_layout.c, because
+   this file is not compiled by any host suite: nothing here assigns it. */
 static RTC_DATA_ATTR uint8_t s_partial_count;
+
+/* The variant picked for each lock's art episode (sprite_pick.h).
+   Display-owned RTC state, like the counter above, and for the same reason:
+   it is about what is on the panel, so it does not belong in the timer
+   module's rtc_state_t (which timer_reset memsets every midnight).
+   sprite_pick() validates it on every call, so the zeroed value esp_restart
+   leaves, another image's bytes after an OTA failsafe sleep and a variant
+   count that shrank all end in a fresh draw, never an out-of-range index.
+   An episode starts at the lock's first paint and ends only through
+   display_lock_art_end(): painting another screen does not touch it. */
+static RTC_DATA_ATTR sprite_pick_t s_sprite_pick;
+
+/* The art for the lock screen being painted: the episode's variant of the
+   slot's table. The one place that draws from esp_random(). */
+static const sprite_t *lock_art(sprite_lock_t lock, const sprite_t *const *table, unsigned count) {
+    return sprite_variant(table, count, sprite_pick(&s_sprite_pick, lock, count, esp_random));
+}
+
+void display_lock_art_end(sprite_lock_t lock) {
+    sprite_pick_end(&s_sprite_pick, lock);
+}
 
 /* "The panel is showing a full-screen takeover." Set by display_ota(),
    consumed by the next display_update().
 
-   Zeroing s_partial_count is NOT enough on its own: the next
-   display_update() increments it to 1, and 1 < DISPLAY_FULL_REFRESH_EVERY_N,
+   Zeroing s_partial_count is NOT enough on its own: for any N above 1 the
+   next display_update() steps it to 1, and 1 < DISPLAY_FULL_REFRESH_EVERY_N,
    so the paint that lands on top of a 28 pt full-panel headline is a
-   PARTIAL — the worst case for ghosting. lock_gate_promote_render()
+   PARTIAL — the worst case for ghosting. (At N = 1 every paint is full
+   anyway and the flag changes nothing.) lock_gate_promote_render()
    solves exactly this for the lock screens, one layer up; this is the
    same idea expressed where the takeover is painted, so no caller has to
    remember.
@@ -99,7 +124,7 @@ static uint32_t tick_ms(void) {
 
 /* Landscape row bands holding per-wake content. Partial refreshes drive
    them inverse->true — a localized flash — so the content does not
-   accumulate ghosting between the every-5th-wake full refreshes. Extents
+   accumulate ghosting between the every-Nth full refreshes. Extents
    are the exact widget geometry from display_screens.c (align y + font
    line_height / bar height); byte alignment then widens each edge outward
    by up to 7 rows — that slop is the packed-framebuffer format, not
@@ -125,7 +150,10 @@ static uint32_t tick_ms(void) {
    them just as the break screen's do, and display_fb_invert_dirty_rows()
    limits the flash to (column, band) segments that actually changed. The
    extents are the MAIN screen's widget geometry and always were; no
-   screen needs its own table. */
+   screen needs its own table. The break screen's figure-and-column layout
+   (display_screens.c) is mapped onto these bands element by element, and
+   test_the_break_elements_sit_inside_the_clean_bands_that_cover_them reads
+   this table's source to hold the mapping. */
 static const struct {
     int y0, y1; /* inclusive landscape rows */
 } CLEAN_BANDS[] = {
@@ -292,6 +320,15 @@ static void render(ssd1680_refresh_mode_t mode, bool ghost_clean) {
     panic_diag_exit(PANIC_PHASE_RENDER, prev);
 }
 
+/* Every painter below ends here. WHAT a paint does to the two RTC bytes
+   (counter, takeover flag) and whether it is full is display_layout.c's
+   display_refresh_decide(); this only hands it the bytes and renders the
+   answer. */
+static void paint(display_paint_t kind) {
+    const display_refresh_plan_t plan = display_refresh_decide(kind, &s_partial_count, &s_takeover_on_panel);
+    render(plan.full ? SSD1680_REFRESH_FULL : SSD1680_REFRESH_PARTIAL, plan.ghost_clean);
+}
+
 /* A plain switch over display_screen_for() and nothing else: the
    precedence between the three layouts — in particular that chore mode
    outranks the break screen, so §2.6's "A -> Chores" prompt leads
@@ -312,7 +349,8 @@ static void build_for_state(const display_state_t *st) {
             display_screens_build_chores(st);
             break;
         case DISPLAY_SCREEN_BREAK:
-            display_screens_build_break(st);
+            display_screens_build_break(st,
+                                        lock_art(SPRITE_LOCK_BREAK, SPRITE_BREAK_VARIANTS, SPRITE_BREAK_VARIANT_COUNT));
             break;
         case DISPLAY_SCREEN_MAIN:
             display_screens_build_main(st);
@@ -336,76 +374,63 @@ void display_update(const display_state_t *st) {
        failed, bedtime, the config error) fall through to the cadence
        below, so the paint after them is whatever the cadence says: a
        partial WITH the cleaning pass, as every partial now is — or a full
-       refresh, when the every-Nth count happens to land on it. */
-    if (s_takeover_on_panel) {
-        s_takeover_on_panel = false;
-        s_partial_count = 0;
-        render(SSD1680_REFRESH_FULL, false);
-        return;
-    }
-    /* Policy: full refresh every Nth partial (anti-ghosting), and which
-       partials get the ghost-cleaning double pass. Both answers come from
-       display_layout.c so they can be host-tested; the counter lives in
-       RTC memory so the cadence survives deep sleep. */
-    const display_refresh_plan_t plan = display_refresh_plan(&s_partial_count);
-    render(plan.full ? SSD1680_REFRESH_FULL : SSD1680_REFRESH_PARTIAL, plan.ghost_clean);
+       refresh, when the every-Nth count happens to land on it.
+
+       Both that promotion and the full refresh every Nth partial
+       (anti-ghosting), and which partials get the ghost-cleaning double
+       pass, are decided by display_refresh_decide() in display_layout.c so
+       they can be host-tested; the counter lives in RTC memory so the
+       cadence survives deep sleep. */
+    paint(DISPLAY_PAINT_CADENCE);
 }
 
 void display_full_refresh(const display_state_t *st) {
     if (!s_initialized)
         display_init();
-    build_for_state(st);         /* a full refresh asks the plan nothing */
-    s_takeover_on_panel = false; /* this paint is already the full one */
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    build_for_state(st); /* a full refresh asks the cadence nothing */
+    paint(DISPLAY_PAINT_FORCED_FULL);
 }
 
 void display_timesup(void) {
     if (!s_initialized)
         display_init();
-    display_screens_build_timesup();
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    display_screens_build_timesup(lock_art(SPRITE_LOCK_TIMESUP, SPRITE_TIMESUP_VARIANTS, SPRITE_TIMESUP_VARIANT_COUNT));
+    paint(DISPLAY_PAINT_TAKEOVER);
 }
 
 void display_charge_me(void) {
     if (!s_initialized)
         display_init();
-    display_screens_build_charge_me();
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    display_screens_build_charge_me(lock_art(SPRITE_LOCK_CHARGE, SPRITE_CHARGE_VARIANTS, SPRITE_CHARGE_VARIANT_COUNT));
+    paint(DISPLAY_PAINT_TAKEOVER);
 }
 
 void display_sync_failed(void) {
     if (!s_initialized)
         display_init();
     display_screens_build_sync_failed();
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    paint(DISPLAY_PAINT_TAKEOVER);
 }
 
 void display_no_clock(void) {
     if (!s_initialized)
         display_init();
     display_screens_build_no_clock();
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    paint(DISPLAY_PAINT_TAKEOVER);
 }
 
 void display_bedtime(void) {
     if (!s_initialized)
         display_init();
-    display_screens_build_bedtime();
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    display_screens_build_bedtime(lock_art(SPRITE_LOCK_BEDTIME, SPRITE_BEDTIME_VARIANTS, SPRITE_BEDTIME_VARIANT_COUNT));
+    paint(DISPLAY_PAINT_TAKEOVER);
 }
 
 void display_config_error(day_type_t day_type, uint16_t chore_free_min, uint16_t alloc_min) {
     if (!s_initialized)
         display_init();
     display_screens_build_config_error(day_type, chore_free_min, alloc_min);
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    paint(DISPLAY_PAINT_TAKEOVER);
 }
 
 /* Painted between the OTA check window and the download window, with the
@@ -416,12 +441,11 @@ void display_ota(const char *from_version, const char *to_version) {
     if (!s_initialized)
         display_init();
     display_screens_build_ota(from_version, to_version);
+    paint(DISPLAY_PAINT_TAKEOVER);
     /* Whatever paints next — the failure-path repaint, or the first paint
        of the new firmware after the reboot — must be full, not a partial
        over a full-panel 28 pt headline. See s_takeover_on_panel. */
     s_takeover_on_panel = true;
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
 }
 
 /* WiFi + MQTT provisioning plan: the setup screens. Each is a one-shot
@@ -438,8 +462,7 @@ void display_setup(const char *ap_ssid, const char *ap_password, const char *qr_
     if (!s_initialized)
         display_init();
     display_screens_build_setup(ap_ssid, ap_password, qr_payload, page_host);
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    paint(DISPLAY_PAINT_TAKEOVER);
     /* The draw callback (display_screens.c's qr_draw_cb) reads the QR
        buffer synchronously inside render() above — lv_refr_now() runs the
        whole layout-and-draw pass before returning, and nothing else
@@ -452,14 +475,12 @@ void display_setup_release(void) {
     if (!s_initialized)
         display_init();
     display_screens_build_setup_release();
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    paint(DISPLAY_PAINT_TAKEOVER);
 }
 
 void display_setup_end(display_setup_end_t kind, bool has_wifi_ssid) {
     if (!s_initialized)
         display_init();
     display_screens_build_setup_end(kind, has_wifi_ssid);
-    s_partial_count = 0;
-    render(SSD1680_REFRESH_FULL, false);
+    paint(DISPLAY_PAINT_TAKEOVER);
 }

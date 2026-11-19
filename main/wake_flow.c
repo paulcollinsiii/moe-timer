@@ -22,6 +22,7 @@
 #include "neopixel.h"
 #include "net_apply.h"
 #include "net_window.h"
+#include "ntp.h" /* NTP_SYNC_TIMEOUT_MS: the event window's bound */
 #include "nvs_config.h"
 #include "nvs_defaults.h"
 #include "ota_flow.h"
@@ -34,7 +35,9 @@
 #include "time_util.h"
 #include "timer.h"
 #include "timer_persist.h"
+#include "tones.h" /* REWARD_TONE_MAX_MS: the chime blocks inside the gesture */
 #include "wake_policy.h"
+#include "wifi_session.h" /* WIFI_SESSION_CONNECT_TIMEOUT_MS: the event window's bound */
 
 #ifndef NATIVE
 #include "esp_app_desc.h" /* esp_app_get_description(), for the stat snapshot */
@@ -99,7 +102,7 @@ typedef enum {
    BIT(ESP_SLEEP_WAKEUP_EXT1) from the same enum as the decode, so drift
    moves both sides of the comparison together and every wake-cause test
    keeps passing while asserting the inverse of what the silicon does.
-   Values are esp_sleep.h's as of IDF 6.0.1. If IDF ever renumbers, the
+   Values are esp_sleep.h's as of IDF 6.0.3. If IDF ever renumbers, the
    firmware build is where you want to find out. */
 _Static_assert(ESP_SLEEP_WAKEUP_EXT1 == 3, "wake-cause decode assumes IDF's numbering; host fallback mirrors it");
 _Static_assert(ESP_SLEEP_WAKEUP_TIMER == 4, "wake-cause decode assumes IDF's numbering; host fallback mirrors it");
@@ -123,12 +126,179 @@ static const char *TAG = "wake_flow";
    reaches it after a dispatched press, and the tail in turn calls the
    expiry alert and the break-end drain that are declared further down.
    Returns the screen kind it built the frame for, which only the post-join
-   re-render reads (finish_action_and_render says why); the _as form is the
+   re-render reads (finish_action_and_render_painting says why); the _as form is the
    chore tail's, which alone can know that a break end is already on the
    glass (wake_flow_repaint_chore_acks_until_quiet says why). */
 static display_screen_t render_action_result(button_id_t btn, timer_state_t before, time_t now, bool selection_changed);
 static display_screen_t render_action_result_as(button_id_t btn, timer_state_t before, time_t now,
                                                 bool selection_changed, bool break_end_on_glass);
+
+/* The post-join repaint, shared by finish_action_and_render_painting and the owed
+   publish window (both defined below). `shown` is the screen the paint
+   before the join built its frame for, meaningful only when `have_shown`. */
+static void wake_flow_repaint_after_join(timer_state_t painted, net_finish_t nf, bool have_shown,
+                                         display_screen_t shown, bool force_full);
+static bool wake_flow_mode_toggled_this_wake(void);
+
+/* ---- one stats publish per timer event ---------------------------------
+
+   (docs/planning/20261016.stats-publish-events.plan.md) The HA burndown
+   charts move on pause, expiry, the chore-release edge and every start, and
+   a publish is a network window whose stats snapshot is posted after the
+   paint. The start and resume arm always opened such a window (before the
+   paint, so the render has the corrected clock); everything else used to
+   leave HA on its last sync, up to an hour stale.
+
+   An event does not open a window where it happens. It marks the wake as
+   OWING one, and a consumer opens it where that is safe: after the paint
+   (radio TX must never overlap an e-ink refresh) and after any audio the
+   event played (nor the amp — the expiry alert and the reward chime both
+   block until the amp is off, and both run before the event is marked
+   or before its consumer). A pause is therefore painted at once and
+   published after.
+
+   ONE EVENT, ONE WINDOW. The flag is a bool and not a count: two events
+   in one wake (a pause and a release) share the first window that serves
+   them, and a window that is ALREADY open when the consumer runs (the start
+   arm's, a D-sync) is the publish — its snapshot is posted after the paint
+   by the tail that opened it. Every consumer clears the flag before it
+   looks at anything else, so a refusal cannot leave it owing into a later
+   path of the same wake.
+
+   REFUSALS STAND. A locked device (lock_gate_sleep_mode() != NORMAL) buys
+   no event window — the lock gate owns the network there — and a spawn the
+   platform refuses is fail-open exactly as the start arm's always was. */
+static bool s_event_publish_owed;
+
+static void wake_flow_owe_publish(void) {
+    s_event_publish_owed = true;
+}
+
+/* The chore-release edge on a BUTTON wake is held back until the gesture's
+   repaint-until-quiet loop has finished (wake_flow_repaint_chore_acks_until_quiet
+   hands it over), so the release's window sits after the LAST paint of the
+   gesture instead of between the first and the acks that follow it. Set by
+   the button-wake handler only; every other wake owes the release at once. */
+static bool s_gesture_defers_release_publish;
+static bool s_release_publish_deferred;
+
+/* End the deferral and owe what it held. Called by the gesture's last act
+   and by the one path that sleeps before reaching it (the break branch of
+   finish_or_break_painting). */
+static void wake_flow_release_deferred_publish(void) {
+    s_gesture_defers_release_publish = false;
+    if (s_release_publish_deferred) {
+        s_release_publish_deferred = false;
+        wake_flow_owe_publish();
+    }
+}
+
+/* THE COST OF ONE EVENT WINDOW, derived from the constants that bound it
+   rather than restated: a working AP with SNTP unreachable spends the whole
+   wifi connect and the whole SNTP wait (the NTP wait a release or start of
+   a RUNNING timer blocks on is INSIDE this, not on top of it: both end when
+   the task's sync settles), then the MQTT session: connect, the publish
+   drain, the final drain, and the retained-message wait. At the shipped
+   values that is 15 + 15 + 5 + 3 + 3 + 1.5 = 42.5 s. A dead AP costs
+   WIFI_SESSION_CONNECT_TIMEOUT_MS and then nothing (the window ends there),
+   which is why the figure above is the worst case and not wifi-down. */
+#define WAKE_FLOW_EVENT_WINDOW_MS                                                             \
+    ((uint32_t)WIFI_SESSION_CONNECT_TIMEOUT_MS + (uint32_t)NTP_SYNC_TIMEOUT_MS +              \
+     (uint32_t)MQTT_HA_CONNECT_TIMEOUT_MS + 2u * (uint32_t)MQTT_HA_PUBLISH_DRAIN_TIMEOUT_MS + \
+     (uint32_t)MQTT_HA_RETAINED_RX_TIMEOUT_MS)
+/* A full refresh (~3 s, estimate) + the driver's 1 s minimum interval. */
+#define WAKE_FLOW_WORST_PAINT_MS 4000u
+/* The render-grid wait's bound (wake_flow_wait_for_render_grid's caller). */
+#define WAKE_FLOW_GRID_WAIT_MAX_SEC 25
+/* Windows one consumer may serve for one batch of debt: the window the event
+   owes, plus ONE follow-up for what its own join raised (a B press in the
+   join poll, an expiry alert the reconcile fired). Debt past that is left
+   for the next sync. */
+#define WAKE_FLOW_OWED_WINDOWS_MAX 2
+
+/* When this wake began, so a follow-up window can ask whether the awake
+   failsafe leaves it room (the first window is held to the budget asserts
+   below; a follow-up is on top of them and admitted by headroom instead). */
+static uint32_t s_wake_start_ms;
+
+static bool wake_flow_headroom_for_window(void) {
+    const uint32_t elapsed_ms = hal_time_now_ms() - s_wake_start_ms;
+    return elapsed_ms + WAKE_FLOW_EVENT_WINDOW_MS + WAKE_FLOW_WORST_PAINT_MS <=
+           (uint32_t)CONFIG_MAGTAG_MAX_AWAKE_SEC * 1000u;
+}
+
+/* Open the window an event owes and, for a RUNNING timer, do what the
+   start arm has always done once it is open: wait for the sync (seconds)
+   and apply the measured step to the expiry, or leave the step for the
+   finish when the sync settles late. A pause or an expiry has no countdown
+   to correct and does not wait on NTP at all; ANY owed publish served while
+   a timer is RUNNING (a chore release or a reload made next to a running
+   extra, say) DOES wait, up to the sync's wifi + SNTP bound inside
+   WAKE_FLOW_EVENT_WINDOW_MS, and shifts that timer's expiry.
+   Shared by the start arm and by every owed publish, which is why a
+   start's window and a start gap's window are the same code. */
+static bool wake_flow_open_event_window(void) {
+    if (!net_apply_open()) {
+        return false;
+    }
+    if (timer_get_state() == TIMER_RUNNING) {
+        if (net_window_wait_ntp()) {
+            timer_shift_expiry(net_window_take_clock_step());
+        } else {
+            net_apply_note_start_unsynced();
+        }
+    }
+    return true;
+}
+
+/* For a tail that posts the snapshot itself (finish_action_and_render_painting,
+   the break-start branch of finish_or_break_painting): open the owed window, if any, so
+   the tail's own post_stats / join serve it. */
+static void wake_flow_open_owed_window(void) {
+    if (!s_event_publish_owed) {
+        return;
+    }
+    s_event_publish_owed = false;
+    if (lock_gate_sleep_mode() != WAKE_SLEEP_NORMAL || net_window_active()) {
+        return; /* a lock refuses; an open window is already the publish */
+    }
+    (void)wake_flow_open_event_window();
+}
+
+/* For a path with no tail of its own after the event: open, post, join —
+   and then do what the tail does with the join's outcome, because the join
+   runs the join poll and applies a config document, and both move the
+   timer AFTER the paint this window followed. A B press in the poll or a
+   config edit leaves the panel (and the LEDs) showing the old state, and
+   the press raised a publish debt of its own that no consumer is left to
+   serve. So: repaint when the state moved or the join says CHANGED (an
+   ALERTED join already repainted, and must not fire twice), and serve the
+   debt the join raised with a FOLLOW-UP window, at most
+   WAKE_FLOW_OWED_WINDOWS_MAX - 1 of them and only while the awake failsafe
+   leaves room. Debt left over (the cap, no headroom, a refused spawn or a
+   lock) is not retried: it is cleared like every refusal, and the next
+   sync's snapshot carries the state. */
+static void wake_flow_publish_owed_window(void) {
+    for (unsigned served = 0; served < WAKE_FLOW_OWED_WINDOWS_MAX; served++) {
+        if (!s_event_publish_owed) {
+            return;
+        }
+        s_event_publish_owed = false;
+        if (served > 0 && !wake_flow_headroom_for_window()) {
+            return;
+        }
+        if (lock_gate_sleep_mode() != WAKE_SLEEP_NORMAL || net_window_active()) {
+            return;
+        }
+        if (!wake_flow_open_event_window()) {
+            return;
+        }
+        wake_flow_post_stats_snapshot();
+        const timer_state_t painted = timer_get_state();
+        const net_finish_t nf = net_apply_finish();
+        wake_flow_repaint_after_join(painted, nf, false, DISPLAY_SCREEN_MAIN, wake_flow_mode_toggled_this_wake());
+    }
+}
 
 /* The NVS read is treated as "has one" on failure: a transient read error
    must not throw a provisioned device into a SoftAP session. Declared this
@@ -394,6 +564,14 @@ bool wake_flow_break_ended_this_wake(void) {
     return s_break_ended;
 }
 
+/* The day rolled over (or a same-day snapshot replaced the day) in THIS
+   wake's prologue, so the timers under the glass are not the ones it was
+   painted from. Only the counted-swap gesture reads it, to know that a
+   lap which commits nothing still owes the panel a paint
+   (wake_policy_swap_paint_owed). Set in wake_flow_handle_day_rollover, a
+   plain static for the same reason as s_break_ended. */
+static bool s_day_rolled;
+
 /* The Timers/Chores toggle landed this wake, so the panel is about to swap
    one FULL-SCREEN LAYOUT for another (display_screen_for, display.h).
 
@@ -549,8 +727,8 @@ static void wake_flow_paint_chore_strip(void) {
    chore mode" arguments is not, and those arguments rot. The grep is a
    pre-commit hook (scripts/check-status-led-wrapper.py), so the claim in
    the sentence above is enforced rather than merely made: reverting any
-   one of the twelve call sites to a raw call fails the commit. Before that
-   hook existed ten of the twelve were unpinned — the wrapper was correct
+   one of the thirteen call sites to a raw call fails the commit. Before that
+   hook existed ten of the twelve then in the file were unpinned — the wrapper was correct
    and nothing would have noticed it becoming incorrect.
 
    It exists because THE TWO PAINTERS COLLIDE ON PIXEL 0. status_led.c
@@ -634,7 +812,8 @@ static void wake_flow_show_status_leds(void) {
    buttons — the one caller with no prologue, and the one design 2.6 cares
    about — is fully protected. */
 static bool wake_flow_apply_chore_ack(uint8_t idx, time_t now) {
-    if (button_chore_ack_apply(idx, now) == BTN_ACK_NONE) {
+    const btn_ack_action_t ack = button_chore_ack_apply(idx, now);
+    if (ack == BTN_ACK_NONE) {
         /* Before the drain, so a refused ack leaves the break-end edge
            exactly where a refused A leaves it — latched, for a later
            consumer or the sleep safety net. A refusal must not consume an
@@ -642,12 +821,6 @@ static bool wake_flow_apply_chore_ack(uint8_t idx, time_t now) {
         ESP_LOGI(TAG, "chore ack %u refused", (unsigned)idx);
         return false;
     }
-    /* Read BEFORE the flag is set, because it is the flag: "an ack has
-       already landed this wake" is exactly "the pre-press state has
-       already been seen". Reusing s_chore_acked rather than adding a
-       second flag is deliberate — two records of the same fact can
-       disagree, and this one is already wake-sticky and already set here. */
-    const bool first_ack_this_wake = !s_chore_acked;
     s_chore_acked = true;
     (void)wake_flow_break_end();
     timer_set_mode(APP_MODE_CHORES);
@@ -661,29 +834,53 @@ static bool wake_flow_apply_chore_ack(uint8_t idx, time_t now) {
        which is the latency the pixels are here to cover, so this must stay AHEAD
        of the caller's render tail and not be folded into it.
 
-       Below the log line on purpose: the hold is real time, and the
-       serial record of the press should not wait for it.
+       THERE IS NO PRE-PRESS HOLD: the flip is the frame straight after the
+       apply, for every ack alike. The wake button's release bounce is
+       rejected by BUTTON_LATCH_REFRACTORY_US (button_latch.h), which is why
+       this path may poll for the next press at once.
 
-       THE HOLD IS PAID ONCE PER WAKE. §2.5: "subsequent presses in the
-       same awake window flip instantly — no pre-state pause. You already
-       saw the starting state." Two chores ticked in one go ("no homework
-       today, and I just did the dishes") is the case it names, and a
-       second pause there is dead time in front of an ack nobody is
-       waiting to interpret.
-
-       AND ONLY WHEN THE STRIP IS OURS. Row C17: a latched ack drained on
-       an RTC-alarm wake applies, repaints the panel, and lights nothing —
-       the wake was not a press, there is nobody in the room, and the
-       hold would be STATUS_LED_ACK_HOLD_MS of dead wake spent for them.
-       Named rather than spelled as a duration on purpose: this read "a
-       quarter-second" while the knob said 250, and stayed saying it after
-       a board raised the knob to 400. Both halves matter: without the
-       guard this would also pay the delay. */
+       ONLY WHEN THE STRIP IS OURS. Row C17: a latched ack drained on an
+       RTC-alarm wake applies, repaints the panel, and lights nothing — the
+       wake was not a press and there is nobody in the room to show it to. */
     if (s_chore_strip_lit) {
-        if (first_ack_this_wake) {
-            hal_delay_ms(STATUS_LED_ACK_HOLD_MS);
-        }
         wake_flow_paint_chore_strip();
+    }
+
+    /* THE REWARD CHIME (docs/planning/20261015.chore-reward-chime.plan.md):
+       the press that ticked the LAST chore. BTN_ACK_RELEASED is the edge
+       and the only trigger, which is what makes every property below hold
+       without a flag of its own:
+         - once per day: `released` is latched, so un-ticking and re-ticking
+           the last chore answers TOGGLED and never replays it;
+         - on a day where chore_free already covers the allocation: the
+           edge still fires (with a zero-second grant) — the reward is for
+           the list, not the seconds;
+         - never from a rollover, a config apply, a list change or a
+           restore: none of them reach this function;
+         - whether or not the strip is lit: a latched ack drained on a
+           non-button wake still releases the day and the release is never
+           replayed, so gating this on s_chore_strip_lit would lose the
+           reward for good. Hence it sits OUTSIDE the guard above.
+       AFTER the paint, so the pixels cover the panel's latency and the
+       sound follows them. It is not gated on quiet hours or bed time, like
+       the alarms (quiet hours dim only the pixels; design 9, decided
+       2026-09-22): do not add a quiet-hours check. Off (the default) and volume 0 return
+       inside the audio module. */
+    if (ack == BTN_ACK_RELEASED) {
+        audio_chores_done_chime();
+        /* The release moves screen_remaining (the withheld block comes
+           back), so HA is owed a publish. MARKED here, AFTER the chime
+           (which blocks until the amp is off) and not opened here: the
+           panel has not painted this ack yet, and the window must come
+           after that paint too. See "one stats publish per timer event".
+           On a button wake the mark is HELD until the whole gesture has
+           painted (s_gesture_defers_release_publish), so one window serves
+           the gesture and an ack made after the release never waits on it. */
+        if (s_gesture_defers_release_publish) {
+            s_release_publish_deferred = true;
+        } else {
+            wake_flow_owe_publish();
+        }
     }
     return true;
 }
@@ -698,7 +895,7 @@ static bool wake_flow_apply_chore_ack(uint8_t idx, time_t now) {
    wake_flow_wait_for_render_grid() polls the PAUSE button,
    wake_flow_watch_break_end() returns at its own `!timer_break_active()`
    guard, and button_latch's mask is plain BSS that deep sleep discards. So
-   a press during the pre-press hold was eaten by that bare take, and a
+   a press right after the first ack was eaten by that bare take, and a
    press during the panel refresh sat in the latch until sleep threw
    it away. Either way the box was never ticked and the child saw nothing:
    released before sleep there is no EXT1 level left to re-trigger on, and
@@ -719,18 +916,14 @@ static bool wake_flow_apply_chore_ack(uint8_t idx, time_t now) {
    every press grants another full one and the gesture ends when the
    pressing does.
 
-   IT USED TO BE STATUS_LED_ACK_HOLD_MS, and M2-T15 split them because one
-   number was doing two jobs that pull in opposite directions. The hold is
-   dead time in front of the first pixel flip and wants to be short; this
-   window is how long the panel waits for the gesture to settle and wants
-   to be long. At the shared 400 ms, a natural press-pause-press rhythm
-   outlasted the window, so the panel began painting mid-gesture and the
-   next press landed during that paint and cost a second refresh (board,
-   2026-09-23). THE NEOPIXELS ARE THE FAST CHANNEL AND THE PANEL IS THE
-   SLOW ONE: every press already gets its flip within a poll, so the panel
-   can afford to wait — it needs to be settled, not quick. What that costs
-   is stated plainly: a lone press reaches the glass one quiet window after
-   it, rather than one hold after it, and the wake is that much longer.
+   It is how long the panel waits for the gesture to settle, so it wants to
+   be long: a natural press-pause-press rhythm that outlasts it makes the panel
+   paint mid-gesture, and the next press then lands during that paint and
+   costs a second refresh (board, 2026-09-23). THE NEOPIXELS ARE THE FAST
+   CHANNEL AND THE PANEL IS THE SLOW ONE: every press already gets its flip
+   within a poll, so the panel can afford to wait — it needs to be settled,
+   not quick. What that costs is stated plainly: a lone press reaches the
+   glass one quiet window after it, and the wake is that much longer.
 
    POLLED AT THE DEBOUNCE WINDOW rather than taken once per idle window, and
    M2-T12 moved it there for two reasons that are not about feel.
@@ -794,12 +987,8 @@ static bool wake_flow_apply_chore_ack(uint8_t idx, time_t now) {
    that are not the Kconfig defaults, so a literal left at the call site
    fails the suite rather than passing every relative assertion.
 
-   THE QUIET WINDOW IS NOT STATUS_LED_ACK_HOLD_MS, and the absence of a
-   fallback is what keeps it that way: status_led.h's hold has one (it must
-   compile in suites with no sdkconfig), so a window written against the
-   hold would build everywhere and silently be the old one-knob design.
-   test_wake_flow builds the two at different values, so collapsing them
-   fails there. */
+   The quiet window has no header fallback, and that is what stops it being
+   written against some other figure. */
 #define CHORE_ACK_COALESCE_BUDGET_MS CONFIG_MAGTAG_CHORE_ACK_BURST_MS
 #define CHORE_PAINT_QUIET_MS CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS
 
@@ -820,7 +1009,7 @@ _Static_assert(CHORE_PAINT_QUIET_MS > 0, "a zero quiet window lets the tail repa
 _Static_assert(CHORE_ACK_COALESCE_POLL_MS > 0,
                "a sub-millisecond debounce makes the coalescer's poll step zero, and the quiet window never closes");
 
-/* THE WORST CASE THE THREE KNOBS ALLOW, held under the wake's failsafe.
+/* THE WORST CASE THE TWO KNOBS ALLOW, held under the wake's failsafe.
 
    Kconfig's ranges cannot say this, because the danger is a RATIO: the
    paint count grows as budget / window, and every range is legal on its own.
@@ -838,24 +1027,199 @@ _Static_assert(CHORE_ACK_COALESCE_POLL_MS > 0,
    (~3 s — an estimate, as every panel figure here is, not a board
    measurement) plus SSD1680_MIN_REFRESH_INTERVAL_SEC's 1 s, the gap the
    driver enforces between refreshes; a partial is cheaper, and the
-   every-5th cadence and a break end can each make one full, so full is the
-   figure that cannot be undercut. The hold is paid once, the budget whole.
+   every-Nth cadence and a break end can each make one full, so full is the
+   figure that cannot be undercut. The budget is charged whole. There is no
+   pre-press hold term: the strip flips straight after the apply.
 
    HALF THE FAILSAFE, not all of it: the gesture shares its wake with a
-   network window and possibly an expiry alert (~15 s), and a coalescer
-   that could spend the whole ceiling on its own leaves them none. Half is
-   a judgment, not a measurement. At the defaults (400 / 1200 / 8000) the
-   worst case is 400 + 8000 + 8 x 4000 = 40.4 s against 90 s. */
-#define CHORE_WORST_PAINT_MS 4000u /* a full refresh (~3 s, estimate) + the driver's 1 s minimum interval */
+   network window (the wake's own sync, or the rollover's) and possibly an
+   expiry alert (~15 s), and a coalescer that could spend the whole ceiling
+   on its own leaves them none. Half is a judgment, not a measurement. At
+   the defaults (window 1200 / budget 8000) the worst case is 8000 + 8 x 4000
+   + 1100 + 256 + 42500 = 83.856 s against 90 s, half the default 180 s
+   failsafe (it was 84.256 s while the 400 ms hold was charged).
+
+   The reward chime is the second-to-last term: audio_chores_done_chime()
+   BLOCKS this task while it plays, after the final paint, so it is part of
+   the gesture. REWARD_TONE_MAX_MS bounds the longest jingle's notes
+   (test_tones asserts every jingle fits) and REWARD_TONE_DRAIN_MS is
+   audio.c's DAC drain tail before the amp is cut. Charged whether or not a
+   jingle is selected: the bound must hold for the setting an operator can
+   choose.
+
+   The last term is the release's own event window (stats-publish-events
+   plan): the chime ends the amp's use, the final paint is done, and the
+   release then owes HA one wifi+MQTT window before the wake can sleep.
+   WAKE_FLOW_EVENT_WINDOW_MS is the window's WORST CASE, built from the
+   timeouts that bound it (wifi connect, SNTP, the MQTT connect, drains and
+   retained wait — see its comment): a working AP with SNTP unreachable,
+   not the ~5-10 s a healthy window takes. It is NOT NET_JOIN_TIMEOUT_MS
+   (90 s), which is the wedged-join backstop the awake failsafe exists for,
+   and which no awake budget in this file charges. Charged whether or not
+   the gesture ends in a release: the bound holds for the worst gesture
+   there is. A follow-up window (owed-window chain) is not charged: it is
+   admitted by wake_flow_headroom_for_window() instead. */
+#define CHORE_WORST_PAINT_MS WAKE_FLOW_WORST_PAINT_MS
+#define CHORE_WORST_EVENT_WINDOW_MS WAKE_FLOW_EVENT_WINDOW_MS
 #define CHORE_BUDGET_WINDOWS \
     (((uint32_t)CHORE_ACK_COALESCE_BUDGET_MS + (uint32_t)CHORE_PAINT_QUIET_MS - 1u) / (uint32_t)CHORE_PAINT_QUIET_MS)
 #define CHORE_WORST_PAINTS ((CHORE_BUDGET_WINDOWS > 2u ? CHORE_BUDGET_WINDOWS : 2u) + 1u)
-#define CHORE_WORST_GESTURE_MS                                                   \
-    ((uint32_t)STATUS_LED_ACK_HOLD_MS + (uint32_t)CHORE_ACK_COALESCE_BUDGET_MS + \
-     CHORE_WORST_PAINTS * CHORE_WORST_PAINT_MS)
+#define CHORE_WORST_GESTURE_MS                                                            \
+    ((uint32_t)CHORE_ACK_COALESCE_BUDGET_MS + CHORE_WORST_PAINTS * CHORE_WORST_PAINT_MS + \
+     (uint32_t)REWARD_TONE_MAX_MS + (uint32_t)REWARD_TONE_DRAIN_MS + CHORE_WORST_EVENT_WINDOW_MS)
 _Static_assert(CHORE_WORST_GESTURE_MS <= (uint32_t)CONFIG_MAGTAG_MAX_AWAKE_SEC * 1000u / 2u,
                "MAGTAG_CHORE_ACK_BURST_MS / MAGTAG_CHORE_PAINT_QUIET_MS allow a chore gesture whose worst case "
-               "(hold + budget + every repaint it permits, each as a full refresh) exceeds half the awake failsafe");
+               "(budget + every repaint it permits, each as a full refresh, the reward chime and the "
+               "release's event window) exceeds half the awake failsafe");
+
+/* THE FINAL-MINUTE WAKE, held under the same failsafe. It is the longest
+   legitimate wake: the planner lands it SLEEP_PLAN_EVENT_LEAD_SEC before the
+   expiry (plus the render-grid wait's bound for a late landing), the
+   countdown runs to zero, the expiry alert plays out (its own poll bound:
+   CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES * 30 + 10 iterations of 100 ms, as
+   alerts.c sets it), and the expiry then owes one event window and the
+   repaint its join may owe. Two paints are charged (the alert's own
+   repaint and the join's), each as a full refresh. A follow-up window is
+   NOT charged: at the defaults this leaves ~18 s, less than a window, so the
+   follow-up's headroom test refuses it in exactly the worst case. All
+   against the whole failsafe, not half: nothing else shares this wake.
+
+   THE ALARM-AND-PAINT TERM IS THE LONGEST OF THREE PATHS, because a break
+   due at the expiry instant takes the alarm (wake_flow_expire_or_break) and
+   wake_flow_maybe_start_break then has two ways to go:
+     expiry   - the expiry alert (CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES * 30 + 10
+                iterations of 100 ms) and its two paints;
+     break    - the break alarm (CONFIG_MAGTAG_BREAK_ALARM_CYCLES * 22 + 10)
+                and the one paint of the break screen;
+     bed time - a break that would cross bed time engages the lock instead
+                (lock_gate_bedtime_engage): two display_bedtime() paints
+                around ALERT_BEDTIME, whose bound is (BREAK_ALARM_CYCLES * 50
+                + 10) * 100 ms (alerts.c), then lock_window()'s event window,
+                which is the one window charged below.
+   All three alarm lengths are Kconfig ranges 1..20, so none is always the
+   longest. At the defaults (5 and 3 cycles) the expiry and bed-time alarms
+   are both 16.0 s (160 iterations of 100 ms), so with two paints each the
+   term is 24.0 s and the total 161.5 s of the 180 s failsafe (earlier
+   prose said 15.1 s and 160.6 s: 5 * 30 + 10 is 160 iterations, 16.0 s).
+   At 7 break cycles the bed-time path alone is 36.0 s + 8 s and the total
+   181.5 s, which the assert now refuses; charging only the expiry and break
+   alarms reads 161.5 s there (the break path is 16.4 s + one 4 s paint =
+   20.4 s, under the expiry's 24.0 s, so the term does not move) and lets it
+   through. */
+#define WAKE_FLOW_MAX_U32(a, b) ((a) > (b) ? (a) : (b))
+#define WAKE_FLOW_EXPIRY_ALERT_MS (((uint32_t)CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES * 30u + 10u) * 100u)
+#define WAKE_FLOW_BREAK_ALERT_MS (((uint32_t)CONFIG_MAGTAG_BREAK_ALARM_CYCLES * 22u + 10u) * 100u)
+#define WAKE_FLOW_BEDTIME_ALERT_MS (((uint32_t)CONFIG_MAGTAG_BREAK_ALARM_CYCLES * 50u + 10u) * 100u)
+#define WAKE_FLOW_FINAL_PATH_MS                                                                    \
+    WAKE_FLOW_MAX_U32(WAKE_FLOW_MAX_U32(WAKE_FLOW_EXPIRY_ALERT_MS + 2u * WAKE_FLOW_WORST_PAINT_MS, \
+                                        WAKE_FLOW_BREAK_ALERT_MS + 1u * WAKE_FLOW_WORST_PAINT_MS), \
+                      WAKE_FLOW_BEDTIME_ALERT_MS + 2u * WAKE_FLOW_WORST_PAINT_MS)
+#define WAKE_FLOW_FINAL_MINUTE_WORST_MS                                                                                \
+    (((uint32_t)SLEEP_PLAN_EVENT_LEAD_SEC + (uint32_t)WAKE_FLOW_GRID_WAIT_MAX_SEC) * 1000u + WAKE_FLOW_FINAL_PATH_MS + \
+     WAKE_FLOW_EVENT_WINDOW_MS)
+_Static_assert(WAKE_FLOW_FINAL_MINUTE_WORST_MS <= (uint32_t)CONFIG_MAGTAG_MAX_AWAKE_SEC * 1000u,
+               "the final-minute wake (lead + grid wait, the longest of the expiry, break and bed-time paths "
+               "with their paints, and the event window) exceeds the awake failsafe: raise MAGTAG_MAX_AWAKE_SEC "
+               "or shorten the expiry or break alarm");
+
+/* ---- Button C's counted clicks: the knobs and the worst case --------------
+
+   QUIET WINDOW AND BUDGET are Kconfig (MAGTAG_SWAP_COUNT_QUIET_MS,
+   MAGTAG_SWAP_COUNT_BUDGET_MS) with NO #ifndef fallback, exactly as the chore
+   gesture's two are: a renamed or deleted symbol then breaks the firmware
+   build instead of compiling against a figure nobody can see, and
+   test/CMakeLists.txt supplies non-default values so a literal left at a call
+   site fails test_wake_flow.
+
+   THE POLL is not a knob. 20 ms, finer than the chore coalescer's 50: the
+   release gate (button_latch.h) learns a pad came back up only from a level
+   sample, and every take is one, so the poll is the gate's resolution — a
+   press made before the sample that sees the release is LOST. Counting taps
+   at 150-250 ms cannot afford the 50 ms that costs the checklist. It is
+   cheap: one masked take (a critical section and four pad reads) per 20 ms,
+   for at most the budget. */
+#define SWAP_COUNT_POLL_MS 20u
+#define SWAP_COUNT_QUIET_MS CONFIG_MAGTAG_SWAP_COUNT_QUIET_MS
+#define SWAP_COUNT_BUDGET_MS CONFIG_MAGTAG_SWAP_COUNT_BUDGET_MS
+_Static_assert(SWAP_COUNT_QUIET_MS > 0, "a zero quiet window commits before the second press can land");
+_Static_assert(SWAP_COUNT_BUDGET_MS > 0, "a zero budget makes every swap commit without waiting for a count");
+_Static_assert(SWAP_COUNT_POLL_MS * 1000u < BUTTON_LATCH_SWAP_REFRACTORY_US,
+               "a poll as long as the short window would sample a pad less often than C may legally repeat");
+
+/* THE WORST CASE THE BUDGET ALLOWS, in two layers. Every term is a bound and
+   not an estimate of a typical wake, and the figures below are at the Kconfig
+   defaults (quiet 1000 ms, budget 9000 ms, break alarm 3 cycles, one event
+   window 42.5 s, one full paint 4 s). The test build overrides the swap knobs
+   (410 / 1750), so it exercises the arithmetic but not these figures.
+
+   LAYER ONE, THE GESTURE'S OWN COST, held under HALF the awake failsafe for the
+   reason the chore gesture's is (the wake shares its ceiling with whatever
+   came before it):
+     budget          the gesture's WAITING, summed over every quiet window; the
+                     loop leaves on whichever of window and budget comes first
+                     and never overshoots either (the step is clamped), so the
+                     last quiet window after the final press is INSIDE it;
+     paints          the commit's paint and the repaint a network join can owe,
+                     each as a FULL refresh plus the driver's 1 s gap
+                     (WAKE_FLOW_WORST_PAINT_MS, 4 s) — a partial is cheaper and
+                     full is the figure that cannot be undercut. The commit's
+                     paint is the FINAL one, so this includes it. The other
+                     shape the tail can take is the break START path, which
+                     replaces the paints with the break alarm and its one paint,
+                     so the term is the longer of the two;
+     event window    the ONE window the tail serves (WAKE_FLOW_EVENT_WINDOW_MS,
+                     the worst case of its timeouts); a swap raises no debt of
+                     its own, but a B press in an earlier join poll can have.
+   No chime term: a swap plays no sound. 9000 + 11600 + 42500 = 63.1 s against
+   the 90 s half-failsafe.
+
+   LAYER TWO, EACH ENTRY PATH WITH WHAT PRECEDES THE GESTURE ON IT, held under
+   the WHOLE failsafe (nothing is left to share it with, because the terms are
+   named):
+     the EXT1 wake press   the rollover's own network window, which runs ahead
+                           of it on the first press after midnight
+                           (wake_flow_handle_day_rollover): 42.5 + 63.1 =
+                           105.6 s;
+     a latched C on a tick wake   the rollover's window and the wake's own sync
+                           window (the rollover resets next_ntp_sync, so the
+                           sync follows it), the render-grid wait
+                           (WAKE_FLOW_GRID_WAIT_MAX_SEC) and the minute's own
+                           paint, then the gesture: 42.5 + 42.5 + 25 + 4 + 63.1
+                           = 177.1 s. This is the tightest of the three: at a
+                           180 s failsafe it admits a budget of at most 11.9 s,
+                           above the Kconfig range's 10 s ceiling.
+   WHAT NEITHER LAYER CHARGES, stated so that nobody reads more into the assert
+   than it says: the follow-up window of an owed-window chain (WAKE_FLOW_OWED_-
+   WINDOWS_MAX is 2) is admitted by wake_flow_headroom_for_window() against the
+   failsafe itself, so it cannot be the one that overruns; an expiry alert or a
+   second owed window ahead of the drain on a tick wake (a timer that expired
+   in this very tick, a B pressed in the sync's join poll), whose own worst
+   case is the final-minute assert's above; an update check or download the
+   rollover's window arms (ota_flow.c arms its own failsafe for it, ota_timing.h);
+   and the event watch that follows
+   the gesture (maybe_wait_for_event), bounded by SLEEP_PLAN_WATCH_SEC and the
+   failsafe. A tick wake that stacks all of those is over the failsafe with or
+   without a gesture — the failsafe is the arbiter there, and the gesture adds
+   only its 9 s of waiting to it. */
+#define SWAP_COUNT_WORST_TAIL_MS \
+    WAKE_FLOW_MAX_U32(2u * WAKE_FLOW_WORST_PAINT_MS, WAKE_FLOW_BREAK_ALERT_MS + 1u * WAKE_FLOW_WORST_PAINT_MS)
+#define SWAP_COUNT_WORST_GESTURE_MS \
+    ((uint32_t)SWAP_COUNT_BUDGET_MS + SWAP_COUNT_WORST_TAIL_MS + (uint32_t)WAKE_FLOW_EVENT_WINDOW_MS)
+#define SWAP_COUNT_WORST_EXT1_MS ((uint32_t)WAKE_FLOW_EVENT_WINDOW_MS + SWAP_COUNT_WORST_GESTURE_MS)
+#define SWAP_COUNT_WORST_TICK_MS                                                                \
+    (2u * (uint32_t)WAKE_FLOW_EVENT_WINDOW_MS + (uint32_t)WAKE_FLOW_GRID_WAIT_MAX_SEC * 1000u + \
+     WAKE_FLOW_WORST_PAINT_MS + SWAP_COUNT_WORST_GESTURE_MS)
+_Static_assert(SWAP_COUNT_WORST_GESTURE_MS <= (uint32_t)CONFIG_MAGTAG_MAX_AWAKE_SEC * 1000u / 2u,
+               "MAGTAG_SWAP_COUNT_BUDGET_MS allows a counted-swap gesture whose own worst case (the budget, the "
+               "commit's paint and the join's repaint or the break alarm, and one event window) exceeds half the "
+               "awake failsafe");
+_Static_assert(SWAP_COUNT_WORST_EXT1_MS <= (uint32_t)CONFIG_MAGTAG_MAX_AWAKE_SEC * 1000u,
+               "MAGTAG_SWAP_COUNT_BUDGET_MS allows a counted swap on the EXT1 wake press whose worst case (the "
+               "rollover's network window, then the gesture) exceeds the awake failsafe");
+_Static_assert(SWAP_COUNT_WORST_TICK_MS <= (uint32_t)CONFIG_MAGTAG_MAX_AWAKE_SEC * 1000u,
+               "MAGTAG_SWAP_COUNT_BUDGET_MS allows a counted swap on a tick wake whose worst case (the rollover's and "
+               "the sync's network windows, the grid wait, the minute's paint, then the gesture) exceeds the awake "
+               "failsafe");
 
 /* The three ack buttons and the rows they tick, as a table rather than as
    `btn - BTN_B`: the arithmetic happens to work today only because the
@@ -1085,13 +1449,13 @@ static void wake_flow_wait_for_chore_quiet(time_t *now, uint32_t *spent_ms) {
    below the render, where every further refresh hangs on it — is still a
    bool.
 
-   THE FIRST TAKE PAYS NO WAIT, deliberately: it collects the press made
-   during the pre-press hold, which already happened, so waiting first would
-   only delay its flip. The OTHER first take — the one that collects a press
+   THE FIRST TAKE PAYS NO WAIT, deliberately: it collects whatever was
+   latched while the apply and the strip paint ran, so waiting first would
+   only delay that press's flip. The OTHER first take — the one that collects a press
    made during the panel refresh — is wake_flow_repaint_chore_acks_until_-
    quiet()'s, below the render. */
 static void wake_flow_coalesce_chore_acks(time_t *now, uint32_t *spent_ms) {
-    (void)wake_flow_take_chore_gesture(now); /* an A made during the hold ends it here */
+    (void)wake_flow_take_chore_gesture(now); /* an A made since the apply ends it here */
     if (!wake_flow_chore_acks_are_ours()) {
         return; /* not our strip, not our wake: no window to grant */
     }
@@ -1155,7 +1519,7 @@ static void wake_flow_coalesce_chore_acks(time_t *now, uint32_t *spent_ms) {
    promotion exists to put the break end ON the glass; once a render has
    painted it, a later tick of a box is an ordinary partial. A break end
    drained BEFORE this loop has already been painted by the handler's render
-   (finish_or_break), and one drained inside it — by an ack, which re-asserts
+   (finish_or_break_painting), and one drained inside it — by an ack, which re-asserts
    chore mode — is painted by the very next render, which is still promoted.
    Scoped to this loop because it is the only caller that paints the same
    layout repeatedly in one wake; the other callers keep the wake-sticky
@@ -1176,6 +1540,145 @@ static void wake_flow_repaint_chore_acks_until_quiet(time_t *now, uint32_t *spen
             break;
         }
     }
+    /* The gesture's release, held back until now (button wakes), and any
+       made by a press that landed during a paint: the tail's window was
+       joined before this loop, so nothing downstream serves it. After the
+       last paint (the loop's last act) and after the chime (which ran
+       inside the ack that made it): ONE window for the whole gesture, so
+       no ack waits on the radio. The budget below charges that one
+       window. In chore mode the join poll refuses B and no timer runs, so
+       the join raises no debt; the one way it can (an A that toggled the
+       gesture back to Timers) gets the owed-window follow-up, which is
+       admitted by awake headroom and not charged to the budget. */
+    wake_flow_release_deferred_publish();
+    wake_flow_publish_owed_window();
+}
+
+/* ---- BUTTON C'S COUNTED CLICKS ------------------------------------------
+
+   The wake press on C, in Timers mode, opens a gesture instead of swapping
+   once. The CANDIDATE starts at the timer after the one that is selected
+   (timer_slot_after); every further C press inside a sliding quiet window
+   moves it one more, wrapping through Screen, and each step shows the
+   candidate's number on the strip in binary (status_led_swap_count_show:
+   ordinal among enabled timers, Screen = 1, least significant bit on the
+   leftmost pixel). When the window lapses — or the budget is spent — the
+   candidate is committed ONCE (timer_select_slot) and the panel paints ONCE,
+   through the render decision a single swap has always used, so the
+   promotions to a full refresh (the break layout, a screen-kind change, a
+   lock screen on the glass, the Nth paint) apply unchanged and nothing here
+   forces one. The state is two locals and a counter: nothing is written, and
+   no rtc_state_t field exists for it, until the commit.
+
+   WHAT IS DECIDED WHERE. The step, the ordinal, the commit-or-nothing
+   decision (a lap that lands home writes nothing: timer_select_slot refuses
+   it), the strip's picture and whether a no-commit lap still owes a paint are
+   all pure and tested where they live (test_timer, test_status_led,
+   test_wake_policy). This function is the loop around them and the two
+   strip/window side effects; test_wake_flow pins what the loop does.
+
+   TWO PATHS OPEN ONE, through the one wake_flow_counted_swap: the EXT1 wake
+   press, and a C latched while a tick wake was awake (a press in its sync,
+   grid wait or render), which that wake's latch drain takes. Presses made
+   before the drain are one bit in the latch and count once; the ones after it
+   are counted. A C made in the break tail's poll is still one swap through
+   wake_flow_dispatch_button_action: the tail ends its watch on the first
+   applied press by design, and what the press repaints has already been
+   joined. In Chores mode C is the second chore tick and the gesture is not
+   consulted at all.
+
+   THE SHORT REFRACTORY WINDOW belongs to the gesture and nothing else: it is
+   installed here, after the mode is final for this wake (the break-end drain
+   has run; the mode cannot change inside the gesture, because the only
+   mode button, A, is not acted on while it runs), and put back before the
+   commit on EVERY exit. The wake press that opened it was seeded into the latch
+   at the default window when the buttons armed; installing the guard restamps
+   it with the short window and the gesture's settle, so a tap 120 ms or more
+   after arming counts. Its own release bounce is still refused, by the release
+   gate and the settle exactly as for every counted tap
+   (button_latch_restamp_running says why).
+
+   WHAT HAPPENS TO OTHER BUTTONS: they are not taken here (the take is masked
+   to C), so a B, D or A pressed mid-gesture stays latched for its whole
+   length, does not end it, does not join it and does not stretch the window.
+   Afterwards the handler's stale-edge drain (buttons_take_pressed, just below
+   the dispatch) drops it, exactly as it drops a B made during any other
+   Timers-mode button wake. Nothing acts on it.
+
+   THE STRIP. The count owns all four pixels for the length of the gesture
+   (status_led.h, the sixth claimant). Nothing else can claim it meanwhile: the
+   gesture is entered only when the active timer is not RUNNING, so no
+   countdown or expiry can be live, and no window opens inside it. On EVERY
+   exit of a gesture that opened (a commit, a lap home, a spent budget) the
+   strip is released the way the countdown releases it: wipe
+   (neopixel_stop), then the state pixel through the one status wrapper.
+   test_swap4 pins the order.
+
+   ENDS ON WHICHEVER COMES FIRST of the quiet window and the budget, and the
+   step is clamped to the nearer so neither overshoots (the chore coalescer's
+   rule). The budget is waiting only, which is all that costs here: the paint
+   that follows is charged by SWAP_COUNT_WORST_GESTURE_MS. */
+typedef enum {
+    SWAP_GESTURE_REFUSED = 0, /* a swap is not allowed (RUNNING, or no extras): no gesture opened */
+    SWAP_GESTURE_COMMITTED,   /* the selection moved, once */
+    SWAP_GESTURE_HOME,        /* the count came round to the timer it started on: nothing written */
+} swap_gesture_t;
+
+/* C's press guard for the gesture: the short refractory window AND the longer
+   release settle, installed together when the gesture opens and put back
+   together on the way out (button_latch.h says what each is for). One helper
+   so the two can never be separated. Installing it also restamps the press
+   already running on C (the seeded wake press, on a button wake) so the tap
+   right after it meets the short window, not the seed's 300 ms. Putting it
+   back does not restamp: the last counted tap keeps the guard it was counted
+   under. */
+static void wake_flow_swap_press_guard(bool counting) {
+    buttons_set_refractory(BTN_C, counting ? BUTTON_LATCH_SWAP_REFRACTORY_US : BUTTON_LATCH_REFRACTORY_US);
+    buttons_set_settle(BTN_C, counting ? BUTTON_LATCH_SWAP_SETTLE_US : BUTTON_LATCH_RELEASE_SETTLE_US);
+    if (counting) {
+        buttons_restamp_running(BTN_C);
+    }
+}
+
+static swap_gesture_t wake_flow_swap_count_gesture(void) {
+    if (!timer_swap_allowed()) {
+        /* Today's refusal, with today's feedback: no strip, no wait, and the
+           handler still paints once. */
+        const timer_state_t state = timer_get_state();
+        (void)state; /* only the log reads it, and the host build's log macro drops its arguments */
+        ESP_LOGI(TAG, "button C swap unavailable (state %d)", (int)state);
+        return SWAP_GESTURE_REFUSED;
+    }
+    int candidate = timer_slot_after(timer_active_slot());
+    wake_flow_swap_press_guard(true);
+    status_led_swap_count_show((uint8_t)timer_slot_ordinal(candidate));
+
+    uint32_t idle_ms = 0;  /* since the last press counted: the sliding window */
+    uint32_t spent_ms = 0; /* all of it: the hard bound */
+    while (idle_ms < SWAP_COUNT_QUIET_MS && spent_ms < SWAP_COUNT_BUDGET_MS) {
+        uint32_t step = SWAP_COUNT_POLL_MS;
+        if (step > (uint32_t)SWAP_COUNT_QUIET_MS - idle_ms) {
+            step = (uint32_t)SWAP_COUNT_QUIET_MS - idle_ms;
+        }
+        if (step > (uint32_t)SWAP_COUNT_BUDGET_MS - spent_ms) {
+            step = (uint32_t)SWAP_COUNT_BUDGET_MS - spent_ms;
+        }
+        hal_delay_ms(step);
+        idle_ms += step;
+        spent_ms += step;
+        if (buttons_take_pressed_mask((uint8_t)(1u << BTN_C)) != 0) {
+            candidate = timer_slot_after(candidate);
+            status_led_swap_count_show((uint8_t)timer_slot_ordinal(candidate));
+            idle_ms = 0;
+        }
+    }
+
+    wake_flow_swap_press_guard(false);
+    const bool committed = timer_select_slot(candidate);
+    neopixel_stop(); /* wipe the count; pixels 1-3 have no state painter to overwrite them */
+    wake_flow_show_status_leds();
+    ESP_LOGI(TAG, "button C: counted to slot %d, %s", candidate, committed ? "selected" : "back where it started");
+    return committed ? SWAP_GESTURE_COMMITTED : SWAP_GESTURE_HOME;
 }
 
 bool wake_flow_break_end(void) {
@@ -1186,6 +1689,7 @@ bool wake_flow_break_end(void) {
         return false;
     }
     s_break_ended = true;
+    display_lock_art_end(SPRITE_LOCK_BREAK); /* the break's art episode is over */
     /* Design row C16's break-end revert, and it belongs HERE — inside the
        take, above the chime decision — for two separate reasons.
        INSIDE THE TAKE, because the take is what makes this a break END
@@ -1286,6 +1790,7 @@ bool wake_flow_report_undrained_break_end(void) {
        this function already refuses is not: a single-byte store into RTC
        memory takes no lock and allocates nothing. */
     timer_set_mode(APP_MODE_TIMERS);
+    display_lock_art_end(SPRITE_LOCK_BREAK); /* same RTC-state reasoning: the NEXT wake's paint reads it */
     ESP_LOGW(TAG, "break end reached sleep undrained (%ld s late)", (long)overdue);
     return true;
 }
@@ -1473,16 +1978,12 @@ bool wake_flow_dispatch_button_action(button_id_t btn, time_t *now, timer_state_
             switch (button_b_apply(*now)) {
                 case BTN_B_STARTED:
                 case BTN_B_RESUMED:
-                    /* Hold the pre-press colour briefly so the WHITE/AMBER ->
-                       GREEN transition is visible as an acknowledgement.
-                       THE SAME CONSTANT the chore ack holds for, and the
-                       same gesture: hold the old colour, then change it.
-                       Two figures for that on one device would be an
-                       inconsistency nobody could interpret — status_led.h
-                       carries the argument and
-                       test_t8_the_ack_hold_is_one_figure_shared_with_button_bs_start
-                       measures both paths rather than either literal. */
-                    hal_delay_ms(STATUS_LED_ACK_HOLD_MS);
+                    /* The strip flips straight after the apply, with NO
+                       pre-press hold. The WHITE/AMBER -> GREEN transition
+                       is the acknowledgement, and it is not delayed.
+                       test_t8_neither_the_chore_ack_nor_button_bs_start_waits_before_the_strip
+                       pins both paths. The wake button's release bounce is
+                       BUTTON_LATCH_REFRACTORY_US's (button_latch.h). */
                     wake_flow_show_status_leds();
 
                     /* NTP-gated paint: wait only for the sync (seconds) so the
@@ -1493,17 +1994,27 @@ bool wake_flow_dispatch_button_action(button_id_t btn, time_t *now, timer_state_
                        running on the uncorrected clock — remaining time is
                        still a consistent duration; only the shown clock may
                        be off. If the sync settles late (during the MQTT
-                       tail), the finish applies the step instead. */
-                    if (allow_net_window && net_apply_open()) {
-                        if (net_window_wait_ntp()) {
-                            timer_shift_expiry(net_window_take_clock_step());
-                        } else {
-                            net_apply_note_start_unsynced();
-                        }
+                       tail), the finish applies the step instead.
+
+                       A caller that declines the window (allow_net_window
+                       false: the tick wake's latched press after its own
+                       sync, and the break tail, whose window was joined
+                       before the press) still owes HA this start. The
+                       publish is marked and served by the caller's tail
+                       AFTER the paint — it cannot be opened here, because
+                       the paint it must follow has not happened. */
+                    if (allow_net_window) {
+                        (void)wake_flow_open_event_window();
+                    } else {
+                        wake_flow_owe_publish();
                     }
                     *now = hal_time_now();
                     return true;
                 case BTN_B_PAUSED:
+                    /* PAINTED FIRST, PUBLISHED AFTER: the pause must never
+                       wait on a window, so this arm only marks the debt.
+                       The caller's render runs, and its tail serves it. */
+                    wake_flow_owe_publish();
                     return true;
                 case BTN_B_RELOADED:
                     /* Bare, like the pause arm: the slot really did move
@@ -1512,7 +2023,13 @@ bool wake_flow_dispatch_button_action(button_id_t btn, time_t *now, timer_state_
                        direct-reset arm's job went — narrowed on the way,
                        from "any non-RUNNING reloadable slot" to EXPIRED
                        only, which is the state where B has no start,
-                       pause or resume to do. */
+                       pause or resume to do.
+
+                       It owes a publish too: the reload moves
+                       remaining_N from 0 to the full duration, which is
+                       a chart point like a pause's. Marked, not opened,
+                       for the same reason as the pause arm. */
+                    wake_flow_owe_publish();
                     return true;
                 default:
                     /* BTN_B_NONE: renders only (wake path). Two classes
@@ -1613,6 +2130,32 @@ static bool wake_flow_presses_are_the_locks(void) {
     return s_lock_screen_on_glass || lock_gate_sleep_mode() != WAKE_SLEEP_NORMAL;
 }
 
+/* THE ONE ENTRY INTO BUTTON C'S COUNTED CLICKS, for every path that opens the
+   gesture: the EXT1 wake press (wake_flow_handle_button_wake) and a C latched
+   while a tick wake was awake, taken by that wake's latch drain
+   (wake_flow_handle_timer_tick). Callers have already established Timers mode;
+   the gesture itself decides the rest (active timer not RUNNING, an extra
+   timer to go to) and answers REFUSED when it does not open.
+
+   `now` is re-read HERE, after the gesture, and is what the caller must paint
+   with: the gesture waited 1 to 9 s, and a paint that carried the clock from
+   before it would show the minute the press arrived in.
+
+   `glass_current` is the tick wake: its minute render ran after the rollover
+   and the break-end drain, so the glass already shows both and a lap home owes
+   it nothing. On the button wake no render has happened yet, so a break that
+   ended or a day that rolled is still owed a paint, which the swap's paint
+   would have carried. `*paint` false is the only way a gesture owes the panel
+   nothing. */
+static swap_gesture_t wake_flow_counted_swap(time_t *now, bool glass_current, bool *paint) {
+    const swap_gesture_t gesture = wake_flow_swap_count_gesture();
+    *now = hal_time_now();
+    *paint =
+        wake_policy_swap_paint_owed(gesture == SWAP_GESTURE_HOME, !glass_current && wake_flow_break_ended_this_wake(),
+                                    !glass_current && s_day_rolled);
+    return gesture;
+}
+
 bool wake_flow_poll_pause_button(void) {
     /* Masked take: only the B bit is consumed — a latched C press stays in
        the latch for the tick-wake drain (a poll during the grid wait must
@@ -1641,6 +2184,11 @@ bool wake_flow_poll_pause_button(void) {
     time_t now = hal_time_now();
     timer_pause(now);
     ESP_LOGI(TAG, "button B while awake: paused");
+    /* Marked, not opened: this poll runs inside waits that paint right
+       after it (the grid wait's render, the final-minute watch's refresh),
+       and the window comes after that paint. The caller's consumer serves
+       it. */
+    wake_flow_owe_publish();
     return true;
 }
 
@@ -1696,6 +2244,10 @@ bool wake_flow_poll_button_b_action(void) {
     (void)after;
     ESP_LOGI(TAG, "button B during join: state %d -> %d", (int)st, (int)after);
     wake_flow_show_status_leds();
+    /* This window's snapshot is already posted (or about to be) and says
+       the state from before the press, so the press owes its own publish.
+       Served after the join, by whichever consumer the calling wake has. */
+    wake_flow_owe_publish();
     return true;
 }
 
@@ -1784,6 +2336,11 @@ bool wake_flow_poll_break_buttons(void) {
         return false;
     wake_flow_show_status_leds();
     render_action_result((button_id_t)pick, before, now, swapped);
+    /* The render half only (the window was joined before this poll runs),
+       so nothing downstream serves what the press owes: a start, a pause
+       or a chore release made in the break tail. Painted above, published
+       here. */
+    wake_flow_publish_owed_window();
     return true;
 }
 
@@ -1812,9 +2369,20 @@ static void paint_break_started(time_t now) {
     display_full_refresh(&st);    /* inverted SCREEN BREAK layout */
 }
 
-/* Returns true when a break was started (caller should go straight to
-   sleep). Persists BREAK before the alarm, same rationale as the EXPIRED
-   at-transition save. */
+/* Returns true when a break was started, painted and alarmed. Persists BREAK
+   before the alarm, same rationale as the EXPIRED at-transition save.
+
+   WHAT THE CALLER DOES NEXT IS ITS OWN: the per-wake and post-action gates
+   go straight to sleep through the break, but the final-minute watch
+   returns to its caller and the expiry sites (wake_flow_expire_or_break)
+   carry on with the wake. All that holds on every path is that the break
+   screen is on the glass and its alarm has finished. The bed-time branch
+   never returns.
+
+   A break started over a RUNNING slot already past its expiry wall expires
+   that slot at the wall (timer_start_break reports it): the expiry is then
+   swallowed here, no TIME'S UP is owed now or at the break's end, and HA is
+   owed the event, marked here for whichever consumer the caller has. */
 bool wake_flow_maybe_start_break(time_t now) {
     uint16_t interval_min = NVS_DEFAULT_BREAK_INTERVAL_MIN, duration_min = NVS_DEFAULT_BREAK_DURATION_MIN;
     nvs_config_get_break_interval_min(&interval_min);
@@ -1842,7 +2410,7 @@ bool wake_flow_maybe_start_break(time_t now) {
     const int32_t accum = timer_run_accum(now);
     (void)accum;
     ESP_LOGI(TAG, "Screen break due (accum %ld s)", (long)accum);
-    timer_start_break(now, (int32_t)duration_min * 60);
+    const bool swallowed_expiry = timer_start_break(now, (int32_t)duration_min * 60);
     /* C16's revert, break-START half, and it is the same argument
        wake_flow_break_end() makes a few hundred lines up, applied to the
        other edge of the same event: the kid did not press anything, the
@@ -1858,7 +2426,7 @@ bool wake_flow_maybe_start_break(time_t now) {
        APP_MODE_CHORES after the break-end drain, so the checklist now
        survives a break end as well as a mode toggle — this site is after
        every one of those re-asserts, because the dispatch that performs
-       them has returned by the time finish_or_break() gets here.
+       them has returned by the time finish_or_break_painting() gets here.
 
        Fixing it HERE and not by reordering display_screen_for(): design
        4.2 wants chore mode reachable throughout a break ("BREAK is not
@@ -1872,10 +2440,15 @@ bool wake_flow_maybe_start_break(time_t now) {
        is a site a break start gates, so the write cannot reach a paint
        path the whole fleet runs. */
     timer_set_mode(APP_MODE_TIMERS);
+    /* A new break is a new art episode, whatever became of the last one: a
+       day rollover wipes a break without an end edge. */
+    display_lock_art_end(SPRITE_LOCK_BREAK);
     timer_persist_save();
     paint_break_started(now); /* blue LED through the inverted SCREEN BREAK refresh */
     alert_run(ALERT_BREAK);   /* pulse end darkens the pixels */
-    return true;              /* caller sleeps; stop_sync guards the gate */
+    if (swallowed_expiry)
+        wake_flow_owe_publish(); /* the slot expired under the break: HA is owed it, after the alarm */
+    return true;                 /* the caller decides what follows (see above) */
 }
 
 /* ---- the expiry alert --------------------------------------------------- */
@@ -1912,6 +2485,64 @@ void wake_flow_fire_expiry_alert(void) {
        refresh — so it reaches the panel through that same seam instead of
        carrying a second copy of it. */
     paint_current_state_full();
+    /* The TIME'S UP screen is replaced: each expiry alert is its own art
+       episode, so the next one draws afresh. */
+    display_lock_art_end(SPRITE_LOCK_TIMESUP);
+    /* The last publish HA saw says RUNNING with N seconds left; the chart
+       is owed the expiry. Marked here, after the alarm and the repaint
+       (the amp is off and the panel is done), and served by whichever
+       consumer the calling path has: the tail's window, the tick
+       handler's post-render publish, or the final-minute watch's own. */
+    wake_flow_owe_publish();
+}
+
+/* THE EXPIRY SITES' ENTRY: one alarm when the timer runs out and a screen
+   break falls due at that same instant, and it is the break's.
+
+   Owner decision 2026-10-19 (docs/planning/20261019.break-swallows-expiry.
+   plan.md). With the allocation equal to the break interval, run_accum
+   reaches the interval in the very second the expiry wall is reached, so
+   the final-minute loop (which only asks while the expiry is still ahead)
+   exits first and the expiry alarm played; timer_break_due() does not
+   require RUNNING, so the break stayed owed and the NEXT wake played its
+   alarm a minute later. Two alarms for one moment.
+
+   The decision is simply whether wake_flow_maybe_start_break() accepts the
+   instant: it declines when breaks are disabled and when the balance is
+   short of the interval, which are exactly the cases that keep today's
+   behaviour (the near misses: a break due EARLIER in the final minute was
+   already started by the watch's loop, one due only AFTER the expiry is not
+   pulled forward). It is the single place the choice is made, called by the
+   four sites that find a RUNNING -> EXPIRED transition; the tests drive each.
+
+   WHAT A SWALLOW LEAVES BEHIND, and why none of it needs more code:
+     - Slot 0 is EXPIRED underneath and the break returns it there
+       (timer.c I7), so no TIME'S UP is owed afterwards; wake_policy_render
+       does not read that return (BREAK -> EXPIRED) as a transition.
+     - BREAK is on flash before the alarm (wake_flow_maybe_start_break
+       persists it), and a snapshot of it restores BREAK over EXPIRED, so a
+       reset mid-alarm replays neither the final minute nor the alarm.
+     - The bed-time branch inside maybe_start_break (a break that would
+       cross bed time engages the lock and never returns) swallows the
+       expiry as well. Accepted: the device goes to bed audibly either way.
+     - The timer did expire, so HA is owed the event exactly as the alert
+       owes it, and by the same marker: served by the caller's own consumer
+       after the break's paint and alarm (the amp is off by then).
+
+   The caller carries on afterwards exactly as it does after the expiry
+   alert; a break just started is a BREAK state the tails already handle.
+
+   NOT THE net_apply HOOK. main.c points on_active_expired_alert straight at
+   wake_flow_fire_expiry_alert (and main.c takes no line), and that hook also
+   runs inside the lock gates' windows, where a break must never start. A
+   config edit that expires the active timer mid-window is a different
+   moment from the tie this serves, and keeps the plain alert. */
+static void wake_flow_expire_or_break(void) {
+    if (wake_flow_maybe_start_break(hal_time_now())) {
+        wake_flow_owe_publish();
+        return;
+    }
+    wake_flow_fire_expiry_alert();
 }
 
 /* ---- day rollover ------------------------------------------------------- */
@@ -2002,12 +2633,32 @@ void wake_flow_handle_day_rollover(time_t *now) {
     /* Fail-open: reset to IDLE with today's allocation even if sync fails */
     net_apply_try_window();
     *now = hal_time_now();
+    /* A ROLLOVER THE SYNCED CLOCK TAKES BACK. The RTC runs fast through
+       deep sleep, so a wake planned for midnight can land at ~23:59:30
+       real time with the clock already past midnight. The window's NTP
+       then steps it back onto the day RAM still holds. Resetting here
+       would wipe the last minute's counts and record the same date again,
+       and the real midnight would send a second summary for that date
+       with every count at zero. HA's per-day sensors (state_class total,
+       last_reset unchanged) record that as a drop of -N. Keep the day
+       instead. The real midnight rolls it over and sends the date's final
+       counts, which never go below the ones already sent. The summary,
+       bonus clear and update check above already ran in the window, and
+       that does no harm. A window that never synced leaves the clock
+       alone, so this cannot fire on it. */
+    if (!timer_is_new_day(*now)) {
+        const char *kept_date = timer_current_date();
+        (void)kept_date;
+        ESP_LOGW(TAG, "Day rollover withdrawn: the synced clock is still on '%s'", kept_date);
+        return;
+    }
     /* Power cycling must not refund the allocation: with the clock now
        corrected, a same-day NVS snapshot beats a reset. Only a genuine
        date change resets the day. That includes the wake that first
        syncs after a power-on without NTP (BUG-14): the day RAM holds was
        dated by the unset clock, try_restore does not count it as intact,
        and today's snapshot comes back. */
+    s_day_rolled = true; /* either way the timers changed under the glass */
     if (timer_persist_try_restore(*now)) {
         return;
     }
@@ -2117,6 +2768,7 @@ void wake_flow_watch_final_minute(void) {
            edit); the alert (if any) already fired — don't watch a countdown
            that no longer exists, and never double-fire the alert below. */
         if (timer_get_state() != TIMER_RUNNING) {
+            wake_flow_publish_owed_window(); /* a press in the join poll moved it */
             return;
         }
     }
@@ -2147,6 +2799,7 @@ void wake_flow_watch_final_minute(void) {
             display_state_t st = make_display_state(timer_tick(pnow), pnow);
             wake_flow_show_status_leds(); /* amber through the refresh until sleep */
             display_full_refresh(&st);
+            wake_flow_publish_owed_window(); /* the pause, after its refresh */
             return;
         }
         if (break_interval_min != 0 && timer_break_due(hal_time_now(), (int32_t)break_interval_min * 60)) {
@@ -2171,7 +2824,14 @@ void wake_flow_watch_final_minute(void) {
         hal_delay_ms(250);
     }
     timer_tick(hal_time_now()); /* RUNNING -> EXPIRED */
-    wake_flow_fire_expiry_alert();
+    /* The loop's last write may have left a binary-countdown pixel lit. The
+       expiry alert takes the strip over, but a break started below paints
+       with it still on: the in-loop break path clears it, so this does too. */
+    neopixel_stop();
+    /* A break due at this very instant (allocation == interval) takes the
+       alarm; the loop above only asks while the expiry is still ahead. */
+    wake_flow_expire_or_break();
+    wake_flow_publish_owed_window(); /* the expiry, after the alarm and the repaint */
 }
 
 /* ---- the post-action tail ----------------------------------------------- */
@@ -2301,8 +2961,15 @@ static display_screen_t render_action_result_as(button_id_t btn, timer_state_t b
                       screen_kind_changed || lock_screen_on_glass;
     const bool break_end_promotes = wake_flow_break_ended_this_wake() && !break_end_on_glass;
     wake_render_t bwr = wake_policy_render(before, after, true, break_end_promotes, selection_changed);
+    display_screen_t on_glass_kind = display_screen_for(after, st.app_mode, st.chore_count);
     if (bwr == WAKE_RENDER_EXPIRY_ALERT) {
-        wake_flow_fire_expiry_alert(); /* alert owns the NeoPixels (red pulse) */
+        wake_flow_expire_or_break(); /* alert owns the NeoPixels (red pulse) */
+        /* A swallowing break repainted: the glass now shows the break
+           screen (and the start put the mode back to Timers), not the
+           screen for `after`. Returning the stale kind made the post-join
+           repaint see a screen-kind change and promote to a full refresh. */
+        if (timer_get_state() != after)
+            on_glass_kind = display_screen_for(timer_get_state(), timer_mode(), st.chore_count);
     } else {
         /* Includes EXPIRED: any button returns the display to the main
            layout (empty bar, TIME'S UP state). */
@@ -2315,14 +2982,24 @@ static display_screen_t render_action_result_as(button_id_t btn, timer_state_t b
             display_update(&st); /* partial cadence: every Nth is promoted */
         }
     }
-    return display_screen_for(after, st.app_mode, st.chore_count);
+    return on_glass_kind;
 }
 
 /* Post-action tail shared by both wake handlers and the tick-wake latch
    drain: render the resulting state, release the MQTT phase, join the
-   window, and re-render when the join changed what the panel shows. */
-static void finish_action_and_render(button_id_t btn, timer_state_t before, time_t now, bool selection_changed) {
-    const display_screen_t shown = render_action_result(btn, before, now, selection_changed);
+   window, and re-render when the join changed what the panel shows.
+
+   `paint` false is the one caller that owes the panel NOTHING: Button C's
+   counted-clicks gesture that came round to where it started and found no
+   other reason for a paint (wake_policy_swap_paint_owed). The first render is
+   skipped and everything after it still runs — the snapshot, the join, the
+   owed window — and the post-join repaint judges the screen kind from the
+   timer state alone, the way the owed-window caller does (it has no frame of
+   its own either). */
+static void finish_action_and_render_painting(button_id_t btn, timer_state_t before, time_t now, bool selection_changed,
+                                              bool paint) {
+    const display_screen_t shown =
+        paint ? render_action_result(btn, before, now, selection_changed) : (display_screen_t)0;
     /* The toggle latch carries into the RE-render too, and not merely for
        symmetry: the join can empty the chore list, and make_display_state's
        emptied-list guard then reverts the mode and paints the OTHER layout
@@ -2344,10 +3021,34 @@ static void finish_action_and_render(button_id_t btn, timer_state_t before, time
        the buffered network→timer effects, reconcile a redefined timer.
        Re-render only when something changed what the panel shows (a
        Button B action landed during the join, a config edit moved the
-       timer, or the expiry passed while draining). */
+       timer, or the expiry passed while draining).
+
+       A PUBLISH THIS WAKE OWES (a pause, an expiry alert, the chore
+       release, a start the caller declined a window for) is served here:
+       the paint above is done, and any audio it played has returned, so
+       the window opened now has nothing to collide with, and the snapshot
+       posted next is the one that carries the event. A window already open
+       (the start arm's) is the publish and no second one is opened. */
+    wake_flow_open_owed_window();
     wake_flow_post_stats_snapshot();
     timer_state_t painted = timer_get_state();
     net_finish_t nf = net_apply_finish();
+    wake_flow_repaint_after_join(painted, nf, paint, shown, force_full);
+    /* What the window itself or the re-render owes: an expiry alert fired
+       by the reconcile or by the post-join re-render, or a B press made in
+       the join poll. The first window's snapshot predates both, and no
+       later tail follows. */
+    wake_flow_publish_owed_window();
+}
+
+/* Re-render when the join changed what the panel shows (see the comment in
+   finish_action_and_render_painting above, which is where the cases are listed). An
+   ALERTED join already repainted the whole display and is never painted
+   again. `have_shown` false is the owed-window caller, which has no frame
+   of its own to compare against: the screen kind is then judged from the
+   timer state before and after the join alone. */
+static void wake_flow_repaint_after_join(timer_state_t painted, net_finish_t nf, bool have_shown,
+                                         display_screen_t shown, bool force_full) {
     if (nf != NET_FINISH_ALERTED && (nf == NET_FINISH_CHANGED || timer_get_state() != painted)) {
         time_t rnow = hal_time_now();
         /* Drain BEFORE the tick that feeds the render: the window can
@@ -2362,7 +3063,7 @@ static void finish_action_and_render(button_id_t btn, timer_state_t before, time
         wake_render_t rwr =
             wake_policy_render(painted, timer_get_state(), true, wake_flow_break_ended_this_wake(), false);
         if (rwr == WAKE_RENDER_EXPIRY_ALERT) {
-            wake_flow_fire_expiry_alert();
+            wake_flow_expire_or_break();
         } else {
             display_state_t rst = make_display_state(rrem, rnow);
             /* THE SCREEN KIND CAN CHANGE ACROSS THE JOIN, and this term is
@@ -2404,8 +3105,10 @@ static void finish_action_and_render(button_id_t btn, timer_state_t before, time
                pins the RUNNING case, test_m2_a_join_that_empties_the_list_-
                repaints_full the emptied list (and dies on that state-only
                form of the term). */
+            const display_screen_t was =
+                have_shown ? shown : display_screen_for(painted, rst.app_mode, rst.chore_count);
             const bool screen_kind_changed =
-                shown != display_screen_for(timer_get_state(), rst.app_mode, rst.chore_count);
+                was != display_screen_for(timer_get_state(), rst.app_mode, rst.chore_count);
             wake_flow_show_status_leds();
             if (force_full || screen_kind_changed || rwr == WAKE_RENDER_FULL) {
                 display_full_refresh(&rst);
@@ -2420,20 +3123,25 @@ static void finish_action_and_render(button_id_t btn, timer_state_t before, time
    break interval (e.g. a resume landing after it), paint the break and
    sleep through it; otherwise render the action's result and drain the
    window. */
-static void finish_or_break(button_id_t btn, timer_state_t before, time_t now, bool selection_changed) {
-    /* Note the ordering: this runs BEFORE finish_action_and_render, whose
-       tick is what would detect an expiry. So a break due here wins over
-       a colliding expiry alert, which is the opposite of the tick
-       handler's post-render check. Not shown to be reachable — the press
-       that got here has just been dispatched, and the final minute
-       belongs to wake_flow_watch_final_minute — but it is not a
-       guarantee. */
+static void finish_or_break_painting(button_id_t btn, timer_state_t before, time_t now, bool selection_changed,
+                                     bool paint) {
+    /* Note the ordering: this runs BEFORE finish_action_and_render_painting, whose
+       tick is what would detect an expiry. A RUNNING slot past its wall
+       (a press that landed after it) is expired at the wall by the break's
+       start, which swallows the expiry alarm exactly as the tick-side sites
+       do, and owes HA the event (served by the window opened below). */
     if (wake_flow_maybe_start_break(now)) {
-        wake_flow_post_stats_snapshot(); /* break screen painted: release MQTT */
-        net_apply_finish();              /* drain + apply deferred before sleeping */
+        /* This branch sleeps straight after the join, so it cannot repaint
+           what the join changed (a B press in its poll) or serve the debt
+           that press raises: that is left to the next sync, whose snapshot
+           carries the state. The break screen is on the glass either way. */
+        wake_flow_release_deferred_publish(); /* the sleep is the gesture's end */
+        wake_flow_open_owed_window();         /* the press's own event, after the break alarm */
+        wake_flow_post_stats_snapshot();      /* break screen painted: release MQTT */
+        net_apply_finish();                   /* drain + apply deferred before sleeping */
         enter_deep_sleep(lock_gate_sleep_mode());
     }
-    finish_action_and_render(btn, before, now, selection_changed);
+    finish_action_and_render_painting(btn, before, now, selection_changed, paint);
 }
 
 /* ---- the pre-sleep event watch ------------------------------------------ */
@@ -2806,16 +3514,24 @@ void wake_flow_handle_timer_tick(void) {
        the paint — so the panel isn't refreshed with a main layout we are
        about to replace with the break screen.
 
-       This runs BEFORE this wake's timer_tick, so it cannot see an expiry
-       that the tick is about to detect; with both pending the break would
-       win here and the expiry alert would be skipped entirely
-       (enter_deep_sleep does not return). The post-render call below is
-       what actually provides the expiry-then-break ordering. An expiry
-       reaching this point unprocessed has not been shown to be reachable
-       — the planner's 70 s event lead plus wake_flow_watch_final_minute
-       own the final minute — but this call carries no such guarantee, so
-       do not add one to this comment. */
+       This runs BEFORE this wake's timer_tick, so it can meet a RUNNING
+       slot already past its expiry wall (a late wake: the break gate does
+       not look at the state, and the balance reads due at the wall when the
+       allocation equals the interval). That is the tie, and it is served
+       HERE: timer_start_break expires such a slot at its wall instead of
+       pausing it, the break takes the alarm, and the expiry is owed to HA
+       (enter_deep_sleep does not return). A break due with the expiry
+       still ahead is not an expiry at all and pauses the run as before. */
     if (wake_flow_maybe_start_break(now)) {
+        /* No window precedes this sleep except the sync above, so what that
+           sync's own join raised (a B press in its poll), and the expiry a
+           swallowed tie owes, are left to the next sync, whose snapshot
+           carries the state (completions included). That is a RELAXATION of
+           "the swallow still owes the publish": s_event_publish_owed is a
+           plain static and dies with this sleep, accepted on the precedent
+           of docs/planning/20261016.stats-publish-events (a path that
+           sleeps immediately leaves its publish to the next scheduled
+           sync; the late-wake tie is rare and the data is not lost). */
         enter_deep_sleep(lock_gate_sleep_mode()); /* break just started; sleep through it */
     }
 
@@ -2829,7 +3545,7 @@ void wake_flow_handle_timer_tick(void) {
        — the next tick wake re-aligns. */
     timer_state_t before = timer_get_state();
     if (esp_reset_reason() == ESP_RST_DEEPSLEEP) {
-        wake_flow_wait_for_render_grid(25);
+        wake_flow_wait_for_render_grid(WAKE_FLOW_GRID_WAIT_MAX_SEC);
     }
     now = hal_time_now();
 
@@ -2857,13 +3573,13 @@ void wake_flow_handle_timer_tick(void) {
     wr = lock_gate_promote_render(wr); /* a lock released this wake owes the panel a full one */
     switch (wr) {
         case WAKE_RENDER_EXPIRY_ALERT:
-            wake_flow_fire_expiry_alert();
+            wake_flow_expire_or_break();
             break;
         case WAKE_RENDER_FULL:
             display_full_refresh(&st);
             break;
         default:
-            display_update(&st); /* partial; policy promotes every 5th to full */
+            display_update(&st); /* partial; the cadence promotes every Nth to full */
             break;
     }
     /* THE LOCK SCREEN HAS LEFT THE GLASS, so its claim on the buttons ends
@@ -2877,6 +3593,16 @@ void wake_flow_handle_timer_tick(void) {
         (void)buttons_take_pressed();
     }
 
+    /* WHAT THE RENDER ABOVE (AND THE WAITS BEFORE IT) OWE HA: a pause made
+       in the grid wait, an expiry this tick found, or a press made in the
+       join poll of this wake's own sync. The panel is painted and the
+       alarm has returned, so the window opens now. BEFORE the break check
+       below, which paints a break and sleeps without returning here, so an
+       expiry-then-break wake publishes the expiry before the break alarm's
+       amp comes on. A press latched in the wake is a different event and
+       gets its own tail's window. */
+    wake_flow_publish_owed_window();
+
     /* A break earned in the SAME tick that expired a timer. The fast-path
        check above runs before timer_tick, so the expiry that pushed the
        balance over the interval is invisible to it.
@@ -2884,8 +3610,8 @@ void wake_flow_handle_timer_tick(void) {
        so re-checking HERE — after the render switch — is what yields
        expiry-then-break in one wake, which is the order the alerts have
        to arrive in. This is the only call site that provides that
-       ordering: finish_or_break has the opposite shape, its break gate
-       running before the tick in finish_action_and_render. A no-op unless
+       ordering: finish_or_break_painting has the opposite shape, its break
+       gate running before the tick in finish_action_and_render_painting. A no-op unless
        the balance is genuinely over, so it costs nothing on every other
        path.
 
@@ -2905,14 +3631,32 @@ void wake_flow_handle_timer_tick(void) {
        priority keeps it from swallowing the press next to it, and D joins
        it only while the mode says CHORES, where it is ✓3 rather than the
        sync button. Must run BEFORE maybe_wait_for_event: the final-minute
-       watch discards pre-watch latched presses at entry. */
+       watch discards pre-watch latched presses at entry.
+
+       A C in Timers mode is not a single swap here but the first press of
+       Button C's counted clicks (wake_flow_counted_swap), exactly as the EXT1
+       wake press is: a press made in the grid wait or the sync lands in this
+       drain, and the presses that follow it are counted. Presses made BEFORE
+       this point are one bit in the latch and count once. A refused gesture
+       (RUNNING, no extra timer) does nothing, as a refused latched press
+       always has. The minute's render has already painted the glass, so a lap
+       home owes it nothing (`glass_current`). */
     int pick = wake_flow_pick_latched_press();
     if (pick >= 0) {
         timer_state_t painted = timer_get_state();
         bool swapped = false;
-        if (wake_flow_dispatch_latched_press((button_id_t)pick, &now, painted, !synced_this_wake, &swapped)) {
+        bool paint = true;
+        bool acted;
+        if ((button_id_t)pick == BTN_C && timer_mode() != APP_MODE_CHORES) {
+            const swap_gesture_t gesture = wake_flow_counted_swap(&now, true, &paint);
+            swapped = (gesture == SWAP_GESTURE_COMMITTED);
+            acted = (gesture != SWAP_GESTURE_REFUSED);
+        } else {
+            acted = wake_flow_dispatch_latched_press((button_id_t)pick, &now, painted, !synced_this_wake, &swapped);
+        }
+        if (acted) {
             wake_flow_show_status_leds();
-            finish_or_break((button_id_t)pick, painted, now, swapped);
+            finish_or_break_painting((button_id_t)pick, painted, now, swapped, paint);
         }
     }
     maybe_wait_for_event();
@@ -3023,8 +3767,9 @@ void wake_flow_handle_button_wake(void) {
        resulting state below once the action has run.
 
        In chore mode this is §2.5's PRE-PRESS FRAME instead: the strip as
-       it stood before the press, so the flip STATUS_LED_ACK_HOLD_MS later
-       is a change you can see rather than a colour that simply appears.
+       it stood before the press, so the flip that follows is a change
+       rather than a colour that simply appears. (There is no hold between
+       the two; the frame is only visible for as long as the apply takes.)
        Which of the two it paints is the claim above, so the ordering is
        claim, then paint, and they cannot be swapped. */
     wake_flow_show_status_leds();
@@ -3078,9 +3823,14 @@ void wake_flow_handle_button_wake(void) {
     wake_flow_break_end();
     timer_state_t before = timer_get_state();
     bool swapped = false;
+    bool paint = true; /* false only after a counted swap that came home and owes nothing */
+    /* A release made by this wake's acks is published once, after the
+       gesture's last paint (wake_flow_repaint_chore_acks_until_quiet). */
+    s_gesture_defers_release_publish = true;
 
     switch (btn) {
-        /* A rides with B and C: same dispatch, same tail. It shares their
+        /* A rides with B (and with C in Chores mode, below): same dispatch,
+           same tail. It shares their
            arm rather than getting one of its own because there is nothing
            of the wake to special-case — the mode is a render selector, so
            a toggle owes the panel the same repaint a swap does and
@@ -3106,9 +3856,24 @@ void wake_flow_handle_button_wake(void) {
            evidence correcting an earlier mistake into a dead pointer. */
         case BTN_A:
         case BTN_B:
-        case BTN_C:
             wake_flow_dispatch_button_action(btn, &now, before, true, &swapped);
             break;
+        case BTN_C: {
+            /* IN CHORES MODE C IS ✓2 and goes through the dispatch like B
+               and A. In Timers mode it opens Button C's counted clicks
+               instead of a single swap (wake_flow_swap_count_gesture says
+               what that is, and what it does with other buttons' presses).
+               `paint` is the gesture's answer to whether the panel owes a
+               paint at all: only a lap that came home, with nothing else
+               this wake owing the glass one, says no. A refused swap keeps
+               today's single repaint. */
+            if (timer_mode() == APP_MODE_CHORES) {
+                wake_flow_dispatch_button_action(btn, &now, before, true, &swapped);
+                break;
+            }
+            swapped = (wake_flow_counted_swap(&now, false, &paint) == SWAP_GESTURE_COMMITTED);
+            break;
+        }
         case BTN_D:
             /* CHORE MODE REBINDS D TO ✓3 (design 2.4). An update check and
                a network window are not what that row promises, so the
@@ -3174,7 +3939,7 @@ void wake_flow_handle_button_wake(void) {
        interrupted. A no-op on every wake that is not a chore ack (the
        helper's three-term guard).
        BUTTON A IS TAKEN HERE TOO, for the same reason and against the same
-       drain: an A made during the hold or this window would otherwise be
+       drain: an A made during this window would otherwise be
        eaten by that bare take. An applied A ends the window, and the render
        below paints the Timers screen full (wake_flow_take_gesture_toggle).
        `chore_spent_ms` is the wake's ONE burst budget, carried from this
@@ -3206,7 +3971,7 @@ void wake_flow_handle_button_wake(void) {
        took A itself, and that was the dead mode button. */
     buttons_take_pressed();
 
-    finish_or_break(btn, before, now, swapped); /* e.g. resume with accrual already past the interval */
+    finish_or_break_painting(btn, before, now, swapped, paint); /* e.g. resume with accrual already past the interval */
 
     /* THE PRESS MADE DURING THE PANEL WORK, which is the other half of the
        same defect: the refresh above holds the CPU with nothing polling, so
@@ -3216,7 +3981,7 @@ void wake_flow_handle_button_wake(void) {
        where nobody pressed anything; only a take that APPLIES opens a quiet
        window, and M2-T15 made that window come BEFORE the repaint rather
        than the repaint following at once — see the helper.
-       The repaint is render_action_result and NOT finish_action_and_render:
+       The repaint is render_action_result and NOT finish_action_and_render_painting:
        the MQTT phase was released and joined by the tail above, and doing
        that twice would post the stat snapshot twice. */
     wake_flow_repaint_chore_acks_until_quiet(&now, &chore_spent_ms);
@@ -3226,6 +3991,7 @@ void wake_flow_handle_button_wake(void) {
 }
 
 void wake_flow_handle_wake(uint32_t causes) {
+    s_wake_start_ms = hal_time_now_ms(); /* the follow-up window's headroom reads it */
     /* A BITMASK, not a value: the silicon can report several sources for
        one wake, so a press that coincided with the RTC alarm carries the
        timer bit too. Testing for equality would send it to the tick

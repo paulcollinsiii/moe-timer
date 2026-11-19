@@ -74,6 +74,10 @@
 typedef enum {
     EV_BREAK_TICK = 1,
     EV_CHIME,
+    /* audio_chores_done_chime(): the reward jingle for the last chore. A
+       SEPARATE code from EV_CHIME (the break-over chirp) so a case can say
+       which of the two it is asserting about. */
+    EV_CHORES_CHIME,
     EV_SNAP_BACK,
     /* EV_REPAINT was here: paint_current_state_full()'s stub pushed it.
        That seam is wake_flow.c's own static now, so the repaint appears in
@@ -107,6 +111,11 @@ typedef enum {
     EV_RELOAD_ALLOWED,
     EV_RELOAD,
     EV_SELECT_NEXT,
+    /* Button C's counted clicks */
+    EV_SELECT_SLOT,     /* timer_select_slot(): the gesture's one commit */
+    EV_SWAP_COUNT,      /* status_led_swap_count_show(): a count frame on the strip */
+    EV_SWAP_REFRACTORY, /* buttons_set_refractory() */
+    EV_SWAP_SETTLE,     /* buttons_set_settle() */
     /* the break gate */
     EV_CFG_INTERVAL,
     EV_CFG_DURATION,
@@ -392,6 +401,10 @@ void audio_break_over_chime(void) {
     flow_log_push(EV_CHIME);
 }
 
+void audio_chores_done_chime(void) {
+    flow_log_push(EV_CHORES_CHIME);
+}
+
 /* paint_current_state_full() was stubbed here until the audit's review
    moved it out of main.c and into wake_flow.c. It is code under test now,
    so there is deliberately no stub: it reaches the log through
@@ -426,6 +439,14 @@ static bool flow_select_ok;
 static int flow_select_slot;               /* where a successful swap lands */
 static timer_state_t flow_state_at_select; /* the state of that slot */
 static bool flow_net_open;
+/* Whether a window is open, as net_window_active() answers it. A SUCCESSFUL
+   net_apply_open() raises it and every join (net_apply_finish, the
+   open-sync-finish of net_apply_try_window) drops it, which is the real
+   lifecycle: the event windows this suite pins ("never two windows for one
+   event") are decided by asking whether one is already open, so a flag no
+   open could set would make the no-double-window cases vacuous. A case that
+   wants a window "already open" still just sets it. */
+static bool flow_window_active;
 static bool flow_ntp_ok;
 static int32_t flow_ntp_seconds; /* wall seconds the window burns */
 static int64_t flow_clock_step;  /* what the window measured */
@@ -514,19 +535,40 @@ static time_t flow_ack_now; /* the clock it was handed */
    because the stub on the next line is what MOVES it. */
 static uint8_t flow_chore_acked;
 
-/* The delay total at each apply. The hold §2.5 asks for sits BETWEEN the
-   apply and the flip, so "did this press pay it" is the gap between these
-   two instants and nothing else — measuring frame-to-frame instead would
-   also count whatever poll loop the press arrived through, which is how
-   the first version of the second-ack case read 250 ms of break tail as a
-   hold that was never paid. */
+/* The delay total at each apply. Nothing may sit BETWEEN the apply and the
+   flip (there is no pre-press hold), so "did this press wait" is the gap
+   between these two instants and nothing else — measuring frame-to-frame
+   instead would also count whatever poll loop the press arrived through,
+   which is how an early version of the second-ack case read 250 ms of break
+   tail as a hold that was never paid. */
 static uint32_t flow_ack_at[4];
 static int flow_ack_n;
+
+/* Optional per-call script for the ack verdict: when armed, the Nth apply
+   answers flow_ack_seq[N] instead of flow_ack_result. A whole-gesture case
+   needs TOGGLED, TOGGLED, RELEASED in one wake, which one injected value
+   cannot say. Unarmed (n == 0), every other case is unaffected. */
+static btn_ack_action_t flow_ack_seq[4];
+static int flow_ack_seq_n;
+static int flow_ack_seq_i;
+
+/* config_cache_quiet_active(): flag-driven, so a case can put the device in
+   quiet hours and prove the reward chime does not consult it. Nothing in
+   wake_flow.c calls it today; a gate added there would flip this. */
+static bool flow_quiet;
+
+bool config_cache_quiet_active(time_t now) {
+    (void)now;
+    return flow_quiet;
+}
 
 btn_ack_action_t button_chore_ack_apply(uint8_t idx, time_t now) {
     flow_log_push(EV_CHORE_ACK);
     flow_ack_idx = (int)idx;
     flow_ack_now = now;
+    if (flow_ack_seq_i < flow_ack_seq_n) {
+        flow_ack_result = flow_ack_seq[flow_ack_seq_i++];
+    }
     if (flow_ack_n < (int)(sizeof flow_ack_at / sizeof flow_ack_at[0])) {
         flow_ack_at[flow_ack_n++] = mock_delay_total_ms();
     }
@@ -613,6 +655,67 @@ bool timer_select_next(void) {
     return true;
 }
 
+/* ---- Button C's counted clicks: the timer module's calls the gesture makes.
+
+   test_timer owns the real ones; this is a faithful small model over an
+   ENABLED table (Screen plus Piano plus slot 2 by default, so a lap is three
+   timers), because the gesture's loop is what is under test here and a stub
+   that returned canned answers would hide a wrong step. The swap is refused on
+   the same two terms the real one is: flow_select_ok false, or the active
+   slot RUNNING. */
+static bool flow_slot_enabled[TIMER_SLOT_COUNT];
+
+static bool flow_swap_allowed(void) {
+    /* The real one's two terms: the active slot is not RUNNING, and there is
+       another enabled slot to go to (timer_extra_count() > 0). */
+    return flow_select_ok && flow_state != TIMER_RUNNING && timer_slot_after(flow_active_slot) >= 0;
+}
+
+bool timer_swap_allowed(void) {
+    return flow_swap_allowed();
+}
+
+int timer_slot_after(int slot) {
+    if (slot < 0 || slot >= TIMER_SLOT_COUNT)
+        return -1;
+    for (int i = 1; i < TIMER_SLOT_COUNT; i++) {
+        const int cand = (slot + i) % TIMER_SLOT_COUNT;
+        if (flow_slot_enabled[cand])
+            return cand;
+    }
+    return -1;
+}
+
+int timer_slot_ordinal(int slot) {
+    if (slot < 0 || slot >= TIMER_SLOT_COUNT || !flow_slot_enabled[slot])
+        return 0;
+    int n = 1;
+    for (int i = 1; i <= slot; i++) {
+        if (flow_slot_enabled[i])
+            n++;
+    }
+    return n;
+}
+
+/* When the commit happened (the suite's delay total — what the gesture waited
+   before painting) and what was still sitting in the latch at that instant:
+   the evidence that other buttons' presses stay latched through the gesture
+   and are neither consumed by it nor extend it. */
+static uint32_t flow_select_slot_at_ms;
+static uint8_t flow_latch_mask_at_select;
+
+bool timer_select_slot(int slot) {
+    flow_log_push(EV_SELECT_SLOT);
+    flow_select_slot_at_ms = mock_delay_total_ms();
+    flow_latch_mask_at_select = s_mask;
+    if (!flow_swap_allowed() || slot < 0 || slot >= TIMER_SLOT_COUNT || !flow_slot_enabled[slot] ||
+        slot == flow_active_slot)
+        return false;
+    flow_active_slot = slot;
+    flow_state = flow_state_at_select; /* the slot we landed on */
+    return true;
+}
+
 void timer_shift_expiry(int64_t delta_sec) {
     flow_shift_arg = delta_sec;
     flow_log_push(EV_SHIFT_EXPIRY);
@@ -620,6 +723,9 @@ void timer_shift_expiry(int64_t delta_sec) {
 
 bool net_apply_open(void) {
     flow_log_push(EV_NET_OPEN);
+    if (flow_net_open) {
+        flow_window_active = true;
+    }
     return flow_net_open;
 }
 
@@ -642,11 +748,9 @@ int64_t net_window_take_clock_step(void) {
     return flow_clock_step;
 }
 
-/* Records WHEN it first lit, not just that it did: the STATUS_LED_ACK_HOLD_MS
-   hold before it exists so the WHITE/AMBER -> GREEN transition is visible, and
-   a hold moved after the LED would be invisible to a plain counter. The hold is
-   a menuconfig figure, and this suite is deliberately built at a value that is
-   NOT its default (test/CMakeLists.txt), so never write it as a number. */
+/* Records WHEN it first lit, not just that it did: a delay inserted before
+   the LED (a pre-press hold, which no longer exists) would be invisible to a
+   plain counter. */
 void status_led_show_timer_state(void) {
     if (flow_log_count(EV_LED) == 0) {
         flow_delay_at_led = mock_delay_total_ms();
@@ -676,6 +780,30 @@ static int32_t flow_deferred_press_ms;
 static button_id_t flow_deferred_press_btn;
 static int flow_deferred_delivered;        /* how many armed presses actually landed */
 static void flow_deferred_press_due(void); /* defined with the harness below */
+/* The script version, for a counted-clicks gesture: up to FLOW_BURST_MAX
+   presses, each at its own delay total. flow_burst_delivered is the same
+   proof-of-delivery the single-press arm has. */
+#define FLOW_BURST_MAX 16
+static int32_t flow_burst_at_ms[FLOW_BURST_MAX];
+static button_id_t flow_burst_btn[FLOW_BURST_MAX];
+static int flow_burst_n;
+static int flow_burst_next;
+static int flow_burst_delivered;
+
+static void flow_burst_add(button_id_t btn, int32_t at_ms) {
+    flow_burst_btn[flow_burst_n] = btn;
+    flow_burst_at_ms[flow_burst_n] = at_ms;
+    flow_burst_n++;
+}
+
+/* A PAD HELD DOWN FOR A WHILE, which the level samples (every take) see: the
+   pads in `flow_hold_mask` read DOWN from `flow_hold_from_ms` up to but not
+   including `flow_hold_to_ms` (the suite's delay total), and up either side.
+   It is what puts a real hold between a press and its release inside a gesture,
+   so a poll can land in the first high phase of the release. Zero mask is off. */
+static uint8_t flow_hold_mask;
+static int32_t flow_hold_from_ms;
+static int32_t flow_hold_to_ms;
 
 /* How many times each take ran — the polling cadence of a loop is part of
    its contract (100 ms in the grid wait, 250 ms in both watches) and a
@@ -731,6 +859,19 @@ static bool flow_break_due_ret;
 static time_t flow_break_due_from; /* 0 = use flow_break_due_ret, see below */
 static time_t flow_break_due_now;
 static int32_t flow_break_due_interval; /* SECONDS, as passed */
+/* NOT A MODEL OF THE REAL TIMER, and only here for the tick handler's
+   post-render expiry site. The real timer_break_due() is keyed on slot 0's
+   run segment, not on the state, so for a tie it is due BEFORE the tick, at
+   the wall: the gate that runs ahead of the tick sees it, which is what
+   flow_break_due_from models (the cases that matter drive the fast path and
+   finish_or_break with that, plus flow_start_break_swallows). This one says
+   "no until this wake has ticked" to reach the post-render site, which the
+   real timer leaves unreachable for a tie and which stays as a defensive
+   second look. Wins over the two answers above. */
+static bool flow_break_due_after_tick;
+/* What timer_start_break reports: the start expired a RUNNING slot that
+   was already past its wall (the real timer does so for the tie). */
+static bool flow_start_break_swallows;
 
 static int flow_bed_min; /* what the bed-time cache answers */
 static time_t flow_start_break_now;
@@ -775,6 +916,8 @@ bool timer_break_due(time_t now, int32_t interval_sec) {
     flow_log_push(EV_BREAK_DUE);
     flow_break_due_now = now;
     flow_break_due_interval = interval_sec;
+    if (flow_break_due_after_tick)
+        return flow_log_count(EV_START_BREAK) == 0 && flow_log_count(EV_TIMER_TICK) > 0; /* none while one runs */
     if (flow_break_due_from != 0)
         return now >= flow_break_due_from;
     return flow_break_due_ret;
@@ -789,11 +932,12 @@ int32_t timer_run_accum(time_t now) {
     return 0;
 }
 
-void timer_start_break(time_t now, int32_t duration_sec) {
+bool timer_start_break(time_t now, int32_t duration_sec) {
     flow_log_push(EV_START_BREAK);
     flow_start_break_now = now;
     flow_start_break_dur = duration_sec;
     flow_state = TIMER_BREAK;
+    return flow_start_break_swallows;
 }
 
 int config_cache_bedtime_minutes(void) {
@@ -840,6 +984,20 @@ void display_timesup(void) {
     flow_log_push(EV_TIMESUP);
 }
 
+/* The art-episode end hook. NOT in flow_log: several cases pin that log's
+   exact length and order. Each lock keeps how many times it was ended and
+   how many log events had happened by the first such end, so "after the
+   paint that superseded the screen" is an assertion on a position. */
+static int flow_art_ends[SPRITE_LOCK_COUNT_];
+static int flow_art_end_log_pos[SPRITE_LOCK_COUNT_];
+
+void display_lock_art_end(sprite_lock_t lock) {
+    if ((unsigned)lock >= SPRITE_LOCK_COUNT_)
+        return;
+    if (flow_art_ends[lock]++ == 0)
+        flow_art_end_log_pos[lock] = flow_log_n;
+}
+
 /* ---- the injected day-rollover model ------------------------------------ */
 
 static bool flow_new_day;
@@ -873,6 +1031,11 @@ static time_t flow_record_date_arg;
 static bool flow_reset_called;
 static time_t flow_clock_after_window; /* 0 = the window does not step the clock */
 static int flow_state_after_window;    /* -1 = the window leaves the state alone */
+/* What timer_is_new_day() answers once the window has stepped the clock.
+   -1 (the default) leaves the answer alone; 0 is the clock that ran fast
+   through deep sleep and woke "at midnight" a few seconds early: NTP
+   steps it back onto the day RAM still holds. */
+static int flow_new_day_after_window;
 /* M3-T4 fix pass: a B pressed DURING the window, handed to the real join
    poll the way net_window_join() would hand it. BTN_NONE (the default)
    leaves the window exactly as it was; the poll's answer is kept. */
@@ -976,6 +1139,70 @@ void chores_led_show(uint8_t mask, uint8_t n, bool released) {
     }
 }
 
+/* Button C's count frames, in order, with the delay total each one was
+   painted at: "the strip showed 2, then 3" is the observable, and the instant
+   is what says a frame landed on the press that made it and not a quiet
+   window later. */
+#define FLOW_COUNT_MAX 24
+static uint8_t flow_count_seen[FLOW_COUNT_MAX];
+static uint32_t flow_count_at[FLOW_COUNT_MAX];
+static int flow_count_n;
+
+void status_led_swap_count_show(uint8_t ordinal) {
+    flow_log_push(EV_SWAP_COUNT);
+    if (flow_count_n < FLOW_COUNT_MAX) {
+        flow_count_seen[flow_count_n] = ordinal;
+        flow_count_at[flow_count_n] = mock_delay_total_ms();
+        flow_count_n++;
+    }
+}
+
+/* buttons.c's buttons_set_refractory(): the critical section around the
+   latch's setter, which is the REAL one compiled in above. Recorded in order,
+   because WHEN the short window is installed and WHEN it is put back is the
+   whole of the mode question. */
+#define FLOW_REFRACTORY_MAX 16
+static int flow_refractory_btn[FLOW_REFRACTORY_MAX];
+static int64_t flow_refractory_us[FLOW_REFRACTORY_MAX];
+static int flow_refractory_n;
+
+void buttons_set_refractory(button_id_t btn, int64_t us) {
+    flow_log_push(EV_SWAP_REFRACTORY);
+    if (flow_refractory_n < FLOW_REFRACTORY_MAX) {
+        flow_refractory_btn[flow_refractory_n] = (int)btn;
+        flow_refractory_us[flow_refractory_n] = us;
+        flow_refractory_n++;
+    }
+    button_latch_set_refractory((int)btn, us);
+}
+
+/* ...and buttons_set_settle(), the release settle installed and put back with
+   it. Recorded in order for the same reason. */
+static int flow_settle_btn[FLOW_REFRACTORY_MAX];
+static int64_t flow_settle_us[FLOW_REFRACTORY_MAX];
+static int flow_settle_n;
+
+void buttons_set_settle(button_id_t btn, int64_t us) {
+    flow_log_push(EV_SWAP_SETTLE);
+    if (flow_settle_n < FLOW_REFRACTORY_MAX) {
+        flow_settle_btn[flow_settle_n] = (int)btn;
+        flow_settle_us[flow_settle_n] = us;
+        flow_settle_n++;
+    }
+    button_latch_set_settle((int)btn, us);
+}
+
+/* ...and buttons_restamp_running(), which the gesture calls once it has
+   installed both. Counted, and passed to the real latch. */
+static int flow_restamp_n;
+static int flow_restamp_btn;
+
+void buttons_restamp_running(button_id_t btn) {
+    flow_restamp_n++;
+    flow_restamp_btn = (int)btn;
+    button_latch_restamp_running((int)btn);
+}
+
 /* net_window.c's "the checklist owns the strip this wake, drop the sync
    pixel" latch. Counted rather than modelled: what net_window does with
    it is four early returns around neopixel_status_pixel() calls this
@@ -1034,11 +1261,15 @@ void mqtt_ha_queue_bonus_clear(void) {
    exists. -1 (the default) leaves the state alone. */
 esp_err_t net_apply_try_window(void) {
     flow_log_push(EV_TRY_WINDOW);
+    flow_window_active = false; /* open, sync and join all happen inside it */
     if (flow_clock_after_window != 0) {
         mock_time_set(flow_clock_after_window);
     }
     if (flow_state_after_window >= 0) {
         flow_state = (timer_state_t)flow_state_after_window;
+    }
+    if (flow_new_day_after_window >= 0) {
+        flow_new_day = (flow_new_day_after_window != 0);
     }
     if (flow_acked_after_window >= 0) {
         flow_chore_acked = (uint8_t)flow_acked_after_window;
@@ -1424,7 +1655,6 @@ static button_id_t flow_wakeup_btn;
 static int flow_wakeup_btn_reads;
 static uint8_t flow_held_now; /* what the pads read at sleep entry */
 
-static bool flow_window_active;
 static int flow_stats_collects;
 static int flow_stats_posts;
 
@@ -1612,8 +1842,18 @@ void net_window_post_snapshot(const stats_snapshot_t *snap) {
    the clock the action left behind" pass exactly the same assertions. */
 static int32_t flow_finish_seconds;
 
+/* A B press made in the join poll of the Nth net_apply_finish() call
+   (1-based; bit N of the mask), the way the device's join runs
+   wake_flow_poll_button_b_action. `flow_finish_press_result` is what the
+   mocked button_b_apply answers to it. Off by default. */
+static uint32_t flow_finish_press_mask;
+static btn_b_action_t flow_finish_press_result;
+static int flow_finish_calls;
+
 net_finish_t net_apply_finish(void) {
     flow_log_push(EV_NET_FINISH);
+    flow_finish_calls++;
+    flow_window_active = false; /* the join closes the window */
     if (flow_finish_seconds != 0) {
         mock_time_set(hal_time_now() + flow_finish_seconds);
     }
@@ -1622,6 +1862,11 @@ net_finish_t net_apply_finish(void) {
     }
     if (flow_chores_after_finish >= 0) {
         flow_chore_count = (uint8_t)flow_chores_after_finish; /* a config payload applied in the window */
+    }
+    if (flow_finish_press_mask & (1u << flow_finish_calls)) {
+        flow_b_result = flow_finish_press_result;
+        flow_press(BTN_B);
+        (void)wake_flow_poll_button_b_action();
     }
     return flow_net_finish;
 }
@@ -1820,6 +2065,14 @@ uint8_t timer_wifi_join_failures(void) {
 #include "../../main/wake_flow.c"
 // clang-format on
 
+/* The tail's production callers pass `paint` themselves (the counted-swap
+   gesture can owe the panel nothing); the dozens of cases below drive the
+   ordinary always-paint tail. */
+#define finish_action_and_render(btn, before, now, selection_changed) \
+    finish_action_and_render_painting((btn), (before), (now), (selection_changed), true)
+#define finish_or_break(btn, before, now, selection_changed) \
+    finish_or_break_painting((btn), (before), (now), (selection_changed), true)
+
 /* ---- harness ------------------------------------------------------------ */
 
 /* Every case pins the clock to a fixed UTC day so the wall-time
@@ -1868,7 +2121,21 @@ static int64_t flow_edge_gap_us;
 
 #define FLOW_EDGE_GAP_DEFAULT_US (10 * (int64_t)BUTTON_LATCH_DEBOUNCE_US)
 
+/* THE REAL-CLOCK EDGE MODEL, for the cases whose subject is a refractory
+   window or a tap rhythm. The default steps the edge clock by a fixed gap per
+   latch operation (ten debounce windows, so nothing is ever "too soon"),
+   which says nothing about 120 ms against 300 ms. Here an edge is stamped
+   with the SUITE'S wall time — the delay total, in microseconds — plus one
+   microsecond per operation so the order of same-instant operations holds. */
+static bool flow_edge_clock_is_real;
+#define FLOW_REAL_EDGE_BASE_US ((int64_t)1000000000)
+
 static int64_t flow_edge_step(void) {
+    if (flow_edge_clock_is_real) {
+        const int64_t at = FLOW_REAL_EDGE_BASE_US + (int64_t)mock_delay_total_ms() * 1000;
+        flow_edge_us = (at > flow_edge_us) ? at : flow_edge_us + 1;
+        return flow_edge_us;
+    }
     flow_edge_us += flow_edge_gap_us;
     return flow_edge_us;
 }
@@ -1886,6 +2153,19 @@ static void flow_note_levels(void) {
    so it fires on the passage of wall time and not on anything the code
    under test does or stops doing. Fires once. */
 static void flow_deferred_press_due(void) {
+    /* A SCRIPT of presses, for a gesture: flow_burst_at_ms[i] is the delay
+       total at which press i lands. In order, any number of them may fall due
+       in one delay (a paint burns a long one), exactly as the ISR would have
+       latched each at its own instant. */
+    while (flow_burst_next < flow_burst_n && (int32_t)mock_delay_total_ms() >= flow_burst_at_ms[flow_burst_next]) {
+        flow_burst_delivered++;
+        flow_press(flow_burst_btn[flow_burst_next]);
+        flow_burst_next++;
+    }
+    if (flow_hold_mask != 0) {
+        const int32_t now_ms = (int32_t)mock_delay_total_ms();
+        flow_held_now = (now_ms >= flow_hold_from_ms && now_ms < flow_hold_to_ms) ? flow_hold_mask : 0;
+    }
     if (flow_deferred_press_ms < 0 || (int32_t)mock_delay_total_ms() < flow_deferred_press_ms)
         return;
     flow_deferred_press_ms = -1; /* one press, not one per delay */
@@ -1954,13 +2234,28 @@ typedef enum {
 } flow_wake_result_t;
 
 static flow_wake_result_t flow_run_wake(void (*handler)(void)) {
-    /* buttons_init()'s seeding level sample, which runs before either
-       handler on device (main.c calls it at boot) and is what tells the
-       release gate that the WAKE button is still held — so its own release
-       bounce cannot read as a second press. A case that wants that models
-       it by setting flow_held_now before the run, exactly as the pads
-       would. */
-    flow_note_levels();
+    /* buttons_init()'s arming of the latch, which runs before either handler
+       on device (main.c calls it at boot): button_latch_begin, the same call
+       buttons.c makes, with the wake button the case set (flow_wakeup_btn;
+       BTN_NONE for a timer wake seeds nothing) and the pads as the case left
+       them. That seeds the wake press's refractory window and tells the
+       release gate whether the WAKE button is still held, so its own release
+       bounce cannot read as a second press. A case that wants a held pad
+       models it by setting flow_held_now before the run, exactly as the pads
+       would.
+
+       PRESSES A CASE STAGED BEFORE THE RUN are ones that land during the
+       wake, which on device is after the arming (the ISRs are armed last).
+       Arming resets the latch, so they are lifted out first and recorded
+       again, in button order, once it is done. They go through the latch's
+       own gates, so a staged press of the wake button itself meets the
+       seeded refractory window, as it would on the device. */
+    const uint8_t staged = button_latch_take();
+    button_latch_begin((int)flow_wakeup_btn, flow_held_now, flow_edge_step());
+    for (int b = 0; b < 4; b++) {
+        if (staged & (1u << b))
+            button_latch_record(b, flow_edge_step());
+    }
     if (setjmp(flow_bed_jmp) != 0)
         return FLOW_WAKE_BEDTIME;
     if (setjmp(flow_sleep_jmp) != 0)
@@ -2009,6 +2304,8 @@ void setUp(void) {
     tzset();
     mock_time_reset();
     flow_log_n = 0;
+    memset(flow_art_ends, 0, sizeof flow_art_ends);
+    memset(flow_art_end_log_pos, 0, sizeof flow_art_end_log_pos);
     flow_break_running = false;
     flow_break_wall_end = 0;
     flow_latched = false;
@@ -2032,9 +2329,13 @@ void setUp(void) {
        directly — as test_lock_gate does with the lock flags — rather than
        making wake_flow carry a reset entry point production never calls. */
     s_break_ended = false;
-    s_mode_toggled = false;    /* wake-sticky on device, same as s_break_ended */
-    s_chore_acked = false;     /* likewise: one wake is one boot */
-    s_chore_strip_lit = false; /* likewise: the claim lasts exactly one wake */
+    s_mode_toggled = false;       /* wake-sticky on device, same as s_break_ended */
+    s_chore_acked = false;        /* likewise: one wake is one boot */
+    s_chore_strip_lit = false;    /* likewise: the claim lasts exactly one wake */
+    s_event_publish_owed = false; /* likewise: what a wake owes HA dies with it */
+    s_gesture_defers_release_publish = false;
+    s_release_publish_deferred = false;
+    s_wake_start_ms = hal_time_now_ms(); /* headroom: this wake has only just begun */
 
     button_latch_reset();
     flow_edge_us = 1000000;
@@ -2048,7 +2349,10 @@ void setUp(void) {
        pick masks, the ordering — and they need the press to land. */
     flow_a_allowed = true;
     flow_ack_result = BTN_ACK_NONE; /* the shipped fleet: no list, no chore mode */
-    flow_ack_idx = -1;              /* poisoned: "never asked" must not read as row 0 */
+    flow_ack_seq_n = 0;
+    flow_ack_seq_i = 0;
+    flow_quiet = false;
+    flow_ack_idx = -1; /* poisoned: "never asked" must not read as row 0 */
     flow_ack_now = 0;
     flow_b_result = BTN_B_NONE;
     flow_b_apply_arg = 0;
@@ -2070,7 +2374,9 @@ void setUp(void) {
     flow_duration_min = 15;
     flow_break_due_ret = false;
     flow_break_due_from = 0; /* the plain injected answer, at every instant */
-    flow_bed_min = -1;       /* disabled: bedtime_* treat negative as off */
+    flow_break_due_after_tick = false;
+    flow_start_break_swallows = false;
+    flow_bed_min = -1; /* disabled: bedtime_* treat negative as off */
     flow_alert_dismissed = false;
     flow_alert_seconds = 0;
     flow_bed_engaged = false;
@@ -2106,6 +2412,7 @@ void setUp(void) {
     flow_painted_mode = (app_mode_t)-1;
     flow_clock_after_window = 0;
     flow_state_after_window = -1;
+    flow_new_day_after_window = -1;
     flow_window_join_press = BTN_NONE;
     flow_window_join_polled = false;
     flow_completion_asks = 0;
@@ -2126,6 +2433,22 @@ void setUp(void) {
     flow_deferred_press_ms = -1;
     flow_deferred_press_btn = BTN_NONE;
     flow_deferred_delivered = 0;
+    flow_burst_n = 0;
+    flow_burst_next = 0;
+    flow_burst_delivered = 0;
+    flow_edge_clock_is_real = false;
+    flow_count_n = 0;
+    flow_select_slot_at_ms = 0;
+    flow_latch_mask_at_select = 0;
+    flow_refractory_n = 0;
+    flow_settle_n = 0;
+    flow_restamp_n = 0;
+    flow_restamp_btn = -1;
+    flow_hold_mask = 0;
+    for (int i = 0; i < TIMER_SLOT_COUNT; i++) {
+        flow_slot_enabled[i] = (i < 3); /* Screen, slot 1, Piano (2): a lap is three timers */
+    }
+    s_day_rolled = false; /* wake-sticky on device, like s_break_ended */
     /* After mock_time_reset() above, which does not clear it. */
     mock_delay_set_hook(flow_deferred_press_due);
     flow_mask_takes = 0;
@@ -2213,6 +2536,9 @@ void setUp(void) {
     flow_state_after_finish = -1;
     flow_chores_after_finish = -1;
     flow_finish_seconds = 0;
+    flow_finish_press_mask = 0;
+    flow_finish_press_result = BTN_B_NONE;
+    flow_finish_calls = 0;
     flow_last_ntp = 0;
     flow_sleep_mode_answer = WAKE_SLEEP_NORMAL;
     flow_sleeps = 0;
@@ -2844,7 +3170,7 @@ void test_the_flag_survives_a_later_drain_that_found_nothing(void) {
 /* Regression 1520486, defect 1. The break screen is a full-screen
    INVERSION of the main layout, so any render that crosses it with a
    partial diff ghosts the whole panel — and display.c promotes only every
-   fifth partial, so four presses in five ghosted. After a break end every
+   Nth partial, so most presses would ghost. After a break end every
    render this wake crosses that boundary: the chip has gone, and a
    chiming end has also changed which timer's layout is showing.
 
@@ -2866,7 +3192,9 @@ void test_row4_a_break_end_forces_every_later_render_full(void) {
         for (int a = 0; a < n_states; a++) {
             for (int btn = 0; btn < 2; btn++) {
                 for (int sel = 0; sel < 2; sel++) {
-                    bool alerting = (states[a] == TIMER_EXPIRED && states[b] != TIMER_EXPIRED && sel == 0);
+                    /* BREAK -> EXPIRED is the break's restore, not a transition */
+                    bool alerting = (states[a] == TIMER_EXPIRED && states[b] != TIMER_EXPIRED &&
+                                     states[b] != TIMER_BREAK && sel == 0);
                     wake_render_t wr =
                         wake_policy_render(states[b], states[a], btn != 0, wake_flow_break_ended_this_wake(), sel != 0);
                     if (alerting) {
@@ -2894,7 +3222,7 @@ void test_row4_a_break_end_forces_every_later_render_full(void) {
 
    The row-4 defect proper — 1520486 defect 1: dispatch_button_action
    (as it was then named, before this cycle moved it here)
-   rewriting *before on a successful swap, so four presses in five
+   rewriting *before on a successful swap, so most presses
    ghosted — is pinned END TO END further down, by driving the real
    wake_flow_dispatch_button_action and handing ITS outputs to the real
    wake_policy_render (test_row4_a_swap_during_a_break_renders_full_end_to_end
@@ -3176,7 +3504,7 @@ void test_row18_button_b_during_a_break_is_refused_with_no_side_effects(void) {
     TEST_ASSERT_EQUAL_INT(TIMER_BREAK, flow_state);
     TEST_ASSERT_FALSE(flow_swapped_io);
     TEST_ASSERT_EQUAL_INT64(flow_at(16, 0), flow_now_io); /* clock untouched */
-    TEST_ASSERT_EQUAL_UINT32(0, mock_delay_total_ms());   /* no ack hold either */
+    TEST_ASSERT_EQUAL_UINT32(0, mock_delay_total_ms());   /* no delay at all */
 }
 
 /* THE case the guard must NOT catch, and the reason it could not simply
@@ -3204,7 +3532,7 @@ void test_the_break_guard_does_not_block_a_reload_of_an_expired_extra(void) {
 
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY)); /* the map WAS reached */
     TEST_ASSERT_EQUAL_INT(TIMER_IDLE, flow_state);
-    /* A reload is not a start: no ack hold, no LED and no window of its
+    /* A reload is not a start: no LED and no window of its
        own — the caller owes it the LED and the repaint. */
     TEST_ASSERT_EQUAL_UINT32(0, mock_delay_total_ms());
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_LED));
@@ -3268,7 +3596,7 @@ void test_row18_the_refusal_reads_the_before_parameter_not_timer_get_state(void)
 /* The refusal is keyed on BREAK alone. An EXPIRED slot the map cannot
    reload — Screen, which carries no def, or a non-reloadable extra —
    reaches the map and is turned down THERE instead (BTN_B_NONE), which is
-   a different arm with a different outcome: no ack hold, no LED, but the
+   a different arm with a different outcome: no LED, but the
    map WAS consulted. Only that case. An EXPIRED *reloadable* slot is not
    refused at all any more: the map reloads it and reports
    BTN_B_RELOADED, which is a real action, pinned by
@@ -3303,22 +3631,19 @@ void test_a_start_applies_the_map_at_the_callers_clock(void) {
     TEST_ASSERT_EQUAL_INT64(flow_at(16, 0) - 30, flow_b_apply_arg);
 }
 
-/* "Hold the pre-press colour briefly so the WHITE/AMBER -> GREEN
-   transition is visible as an acknowledgement." The hold is worthless
-   after the colour has already changed, so its position is the point,
-   not its existence. */
-void test_a_start_holds_the_pre_press_colour_before_the_led(void) {
+/* Button B's start flips the strip straight after the apply: there is NO
+   pre-press hold (stream B removed the 400 ms one the owner felt as lag).
+   Both measures are zero, and the second is what catches a delay put back
+   AFTER the LED as well as before it. */
+void test_a_start_flips_the_strip_with_no_pre_press_hold(void) {
     flow_b_result = BTN_B_STARTED;
     mock_time_set(flow_at(16, 0));
 
     TEST_ASSERT_TRUE(flow_dispatch(BTN_B, flow_at(16, 0), TIMER_IDLE, false));
 
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_LED));
-    /* Against the constant and not against 250: the figure is a menuconfig
-       knob (CONFIG_MAGTAG_STATUS_LED_ACK_HOLD_MS) so a board can sweep it,
-       and a literal here would turn every sweep into a red suite. */
-    TEST_ASSERT_EQUAL_UINT32(STATUS_LED_ACK_HOLD_MS, flow_delay_at_led); /* the hold had already run */
-    TEST_ASSERT_EQUAL_UINT32(STATUS_LED_ACK_HOLD_MS, mock_delay_total_ms());
+    TEST_ASSERT_EQUAL_UINT32(0, flow_delay_at_led); /* nothing slept before the LED */
+    TEST_ASSERT_EQUAL_UINT32(0, mock_delay_total_ms());
 }
 
 /* The ack must be on the pixels before the window blocks for seconds —
@@ -3353,21 +3678,18 @@ void test_a_start_hands_the_caller_the_post_window_clock(void) {
     TEST_ASSERT_EQUAL_INT64(flow_at(16, 0) + 7, flow_now_io);
 }
 
-/* Even with no window at all the clock is re-read, because the ack hold
-   above can itself cross a second boundary — and one second is the whole
-   resolution the panel renders in. */
+/* Even with no window at all the clock is re-read: the poll loop that got
+   here has been burning time since the caller captured `now`, and one second
+   is the whole resolution the panel renders in. (This used to be pinned
+   with the 400 ms ack hold crossing the second; the hold is gone, so the
+   caller's own poll loop supplies the elapsed second.) */
 void test_a_start_without_a_window_still_re_reads_the_clock(void) {
     flow_b_result = BTN_B_STARTED;
     mock_time_set(flow_at(16, 0));
-    /* Whatever the poll loop that got here has to have burned for the ack
-       hold to complete the second — derived from the hold rather than
-       written as 750, so the case keeps testing the boundary crossing when
-       the hold is swept from menuconfig instead of silently stopping. */
-    hal_delay_ms(1000 - STATUS_LED_ACK_HOLD_MS);
+    hal_delay_ms(1000); /* what the poll loop that got here has burned */
 
     TEST_ASSERT_TRUE(flow_dispatch(BTN_B, flow_at(16, 0), TIMER_IDLE, false));
 
-    /* that + the ack hold = exactly one second */
     TEST_ASSERT_EQUAL_INT64(flow_at(16, 0) + 1, flow_now_io);
 }
 
@@ -3472,7 +3794,7 @@ void test_a_resume_takes_exactly_the_same_path_as_a_start(void) {
         mock_time_set(flow_at(16, 0));
 
         TEST_ASSERT_TRUE(flow_dispatch(BTN_B, flow_at(16, 0), TIMER_IDLE, true));
-        TEST_ASSERT_EQUAL_UINT32(STATUS_LED_ACK_HOLD_MS, flow_delay_at_led);
+        TEST_ASSERT_EQUAL_UINT32(0, flow_delay_at_led); /* no hold before the flip, either way */
         TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_LED));
         TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_WAIT_NTP));
         TEST_ASSERT_EQUAL_INT64(flow_at(16, 0) + 2, flow_now_io);
@@ -3481,7 +3803,7 @@ void test_a_resume_takes_exactly_the_same_path_as_a_start(void) {
 
 /* The pause arm is deliberately bare: nothing to acknowledge visually
    (the caller renders PAUSED immediately), nothing to sync for, and no
-   reason to burn the acknowledgement hold on a battery-powered device. */
+   reason to wait on a battery-powered device. */
 void test_a_pause_neither_holds_nor_syncs_nor_moves_the_clock(void) {
     flow_state = TIMER_RUNNING;
     flow_b_result = BTN_B_PAUSED;
@@ -3534,7 +3856,7 @@ void test_row19_button_a_touches_no_timer_machinery(void) {
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_LED));
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NET_OPEN));
     TEST_ASSERT_EQUAL_INT(TIMER_IDLE, flow_state);
-    TEST_ASSERT_EQUAL_UINT32(0, mock_delay_total_ms());        /* no ack hold */
+    TEST_ASSERT_EQUAL_UINT32(0, mock_delay_total_ms());        /* no delay */
     TEST_ASSERT_EQUAL_INT64(flow_at(16, 0) - 30, flow_now_io); /* clock untouched */
     TEST_ASSERT_FALSE(flow_swapped_io);
 }
@@ -3607,7 +3929,7 @@ void test_row20_the_reported_swap_suppresses_the_expiry_alert(void) {
 
 /* ROW 4, end to end, and the gap cycle 7 could not close: the break
    screen is a full-screen INVERSION of the main layout, and display.c
-   promotes only every fifth partial, so four presses in five ghosted the
+   promotes only every Nth partial, so most presses ghosted the
    whole panel. `before` is by value precisely so it still names the
    inverted layout after the swap has moved the active slot; the dispatch
    is driven for real here and ITS outputs go to the real render policy. */
@@ -3983,9 +4305,12 @@ void test_the_break_tail_lets_button_c_move_to_another_timer(void) {
 }
 
 /* The window for this wake has already been joined by the time the watch
-   runs; a second one here would block the tail for seconds and paint over
-   it. This is the allow_net_window=false argument, pinned at the caller. */
-void test_the_break_tail_never_opens_a_second_network_window(void) {
+   runs; opening one BEFORE the render would block the tail for seconds
+   with the press unanswered, and a window waiting on NTP ahead of a paint
+   is the start arm's job, which this caller declines
+   (allow_net_window=false, pinned at the caller). The press still owes HA
+   a publish, and gets it AFTER the render. */
+void test_the_break_tail_opens_no_window_ahead_of_its_render(void) {
     /* the break runs on slot 0 behind a SELECTED extra, so the active
        slot can legitimately be IDLE and A can legitimately start it */
     flow_state = TIMER_IDLE;
@@ -3996,22 +4321,23 @@ void test_the_break_tail_never_opens_a_second_network_window(void) {
 
     TEST_ASSERT_TRUE(wake_flow_poll_break_buttons());
 
-    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NET_OPEN));
-    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_WAIT_NTP));
+    /* Not BEFORE the render (the dispatch is passed allow_net_window =
+       false, so it neither opens nor waits for NTP up front)... */
+    TEST_ASSERT_TRUE(flow_log_at(EV_NET_OPEN) > flow_log_at(EV_MAKE_STATE));
+    /* ...and exactly one, after it: the start owes HA one publish, which
+       test_ev_a_break_tail_start_publishes_after_its_render pins in full. */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
 }
 
 /* The render is handed the clock the DISPATCH left behind, not the one
-   the poll walked in with — the acknowledgement hold alone can cross a
-   second boundary, and one second is the panel's whole resolution. Set up
-   so it crosses exactly, derived from the hold rather than written as a
-   number so that a menuconfig sweep of the hold does not quietly move the
-   crossing out from under the case. */
+   the poll walked in with — the poll loop has burned time since, and one
+   second is the panel's whole resolution. Set up so it crosses exactly. */
 void test_the_break_tail_hands_the_render_the_clock_the_action_left(void) {
     flow_state = TIMER_IDLE;
     flow_b_result = BTN_B_STARTED;
     flow_press(BTN_B);
     mock_time_set(flow_at(16, 0));
-    hal_delay_ms(1000 - STATUS_LED_ACK_HOLD_MS); /* what the tail's poll loop has already burned */
+    hal_delay_ms(1000); /* what the tail's poll loop has already burned */
 
     TEST_ASSERT_TRUE(wake_flow_poll_break_buttons());
 
@@ -4452,6 +4778,105 @@ void test_the_expiry_alert_returns_to_its_caller(void) {
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_LED));
 }
 
+/* ---- lock art episodes -------------------------------------------------- */
+
+static int flow_art_ends_total(void) {
+    int n = 0;
+    for (unsigned k = 0; k < SPRITE_LOCK_COUNT_; k++)
+        n += flow_art_ends[k];
+    return n;
+}
+
+/* Each expiry alert is its own episode of the time's-up art: it ends once
+   the alert's screen has been replaced, so the next alert draws afresh, and
+   not before, so a repaint inside the alert cannot change the art. */
+void test_the_expiry_alert_ends_the_timesup_episode_after_its_screen_is_replaced(void) {
+    wake_flow_fire_expiry_alert();
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_TIMESUP]);
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends_total());
+    TEST_ASSERT_TRUE(flow_art_end_log_pos[SPRITE_LOCK_TIMESUP] > flow_log_at(EV_TIMESUP));
+    TEST_ASSERT_TRUE(flow_art_end_log_pos[SPRITE_LOCK_TIMESUP] > flow_log_at(EV_ALERT_EXPIRY));
+    TEST_ASSERT_TRUE(flow_art_end_log_pos[SPRITE_LOCK_TIMESUP] > flow_log_at(EV_FULL_REFRESH));
+}
+
+void test_each_expiry_alert_ends_the_timesup_episode_again(void) {
+    wake_flow_fire_expiry_alert();
+    wake_flow_fire_expiry_alert();
+    TEST_ASSERT_EQUAL_INT(2, flow_art_ends[SPRITE_LOCK_TIMESUP]);
+}
+
+void test_a_break_end_ends_the_break_episode_once_and_no_other(void) {
+    flow_arm_break(flow_at(16, 0), FLOW_SCREEN, FLOW_SCREEN);
+    mock_time_set(flow_at(16, 0) + 2);
+    TEST_ASSERT_TRUE(wake_flow_break_end());
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_BREAK]);
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends_total());
+    /* the take is consumed: a second drain is no edge and ends nothing */
+    TEST_ASSERT_FALSE(wake_flow_break_end());
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_BREAK]);
+}
+
+void test_a_break_that_ends_silently_still_ends_its_episode(void) {
+    flow_arm_break(flow_at(16, 0), FLOW_SCREEN, FLOW_SCREEN);
+    flow_extra_running = true; /* the chime is refused: the break is over all the same */
+    mock_time_set(flow_at(16, 0) + 2);
+    TEST_ASSERT_TRUE(wake_flow_break_end());
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHIME));
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_BREAK]);
+}
+
+void test_the_break_end_repaint_ends_the_break_episode_before_it_paints(void) {
+    flow_arm_break(flow_at(16, 0), FLOW_SCREEN, FLOW_PIANO);
+    mock_time_set(flow_at(16, 0) + 3);
+    TEST_ASSERT_TRUE(wake_flow_break_end_repaint());
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_BREAK]);
+    TEST_ASSERT_TRUE(flow_art_end_log_pos[SPRITE_LOCK_BREAK] <= flow_repaint_at());
+}
+
+/* A break still running ends nothing, however often a wake drains it: the
+   chores screen and the timer screens come and go over the same episode,
+   and none of that is an edge. */
+void test_a_break_still_running_does_not_end_its_episode(void) {
+    flow_arm_break(flow_at(16, 0), FLOW_SCREEN, FLOW_SCREEN);
+    mock_time_set(flow_at(15, 55));
+    TEST_ASSERT_FALSE(wake_flow_break_end());
+    TEST_ASSERT_FALSE(wake_flow_break_end_repaint());
+    TEST_ASSERT_EQUAL_INT(0, flow_art_ends_total());
+}
+
+void test_a_wake_with_no_break_ends_no_episode(void) {
+    mock_time_set(flow_at(14, 0));
+    TEST_ASSERT_FALSE(wake_flow_break_end());
+    TEST_ASSERT_EQUAL_INT(0, flow_art_ends_total());
+}
+
+/* The undrained break end is consumed by the safety net, which is another
+   way a break ends. */
+void test_a_break_end_consumed_undrained_still_ends_its_episode(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_latched = true; /* an edge nothing serviced this wake */
+    flow_latched_wall = flow_at(14, 59);
+    TEST_ASSERT_TRUE(wake_flow_report_undrained_break_end());
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_BREAK]);
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends_total());
+}
+
+/* A new break starts a new episode, whatever became of the last one (a
+   day rollover wipes a break with no end edge). */
+void test_a_break_start_ends_any_stale_break_episode_before_painting(void) {
+    flow_break_due_ret = true;
+    TEST_ASSERT_EQUAL_INT(FLOW_GATE_STARTED, flow_run_break_gate(flow_at(14, 0)));
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_BREAK]);
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends_total());
+    TEST_ASSERT_TRUE(flow_art_end_log_pos[SPRITE_LOCK_BREAK] <= flow_log_at(EV_ALERT_BREAK));
+}
+
+void test_a_break_that_is_not_due_ends_no_episode(void) {
+    flow_break_due_ret = false;
+    TEST_ASSERT_EQUAL_INT(FLOW_GATE_NO_BREAK, flow_run_break_gate(flow_at(14, 0)));
+    TEST_ASSERT_EQUAL_INT(0, flow_art_ends_total());
+}
+
 /* ---- the day rollover: the no-op path ----------------------------------- */
 
 void test_a_wake_on_the_same_day_rolls_nothing_over(void) {
@@ -4535,6 +4960,39 @@ void test_a_rollover_whose_window_never_syncs_still_resets_the_day(void) {
     wake_flow_handle_day_rollover(&now);
     TEST_ASSERT_TRUE(flow_reset_called);
     TEST_ASSERT_EQUAL_INT64(flow_at(0, 5), now);
+}
+
+/* ---- the day rollover: a clock that ran fast through deep sleep ---------
+
+   The device wakes at ~23:59:30 real time believing it is midnight, so the
+   rollover fires and the window's NTP steps the clock back onto the day RAM
+   still holds. try_restore() refuses (the RTC day is intact), so resetting
+   here would wipe the day, record the same date again, and at the real
+   midnight send a second summary for that date with every count at zero:
+   HA's state_class total sensors record that as a drop of -N. */
+
+void test_a_rollover_the_synced_clock_takes_back_keeps_the_day(void) {
+    time_t now = flow_at(0, 0);
+    flow_new_day = true;
+    flow_new_day_after_window = 0;
+    flow_clock_after_window = flow_at(0, 0) - 30;
+    wake_flow_handle_day_rollover(&now);
+    TEST_ASSERT_FALSE(flow_reset_called);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMER_RESET));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_RECORD_DATE));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PERSIST_RESTORE));
+    /* the caller still gets the corrected clock */
+    TEST_ASSERT_EQUAL_INT64(flow_at(0, 0) - 30, now);
+}
+
+/* The second ask is with the corrected clock, after the window. */
+void test_the_rollover_rechecks_the_day_against_the_corrected_clock(void) {
+    time_t now = flow_at(0, 5);
+    flow_new_day = true;
+    flow_clock_after_window = flow_at(6, 30);
+    wake_flow_handle_day_rollover(&now);
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_IS_NEW_DAY));
+    TEST_ASSERT_EQUAL_INT64(flow_at(6, 30), flow_new_day_arg);
 }
 
 /* ---- the day rollover: yesterday's summary ------------------------------ */
@@ -4834,8 +5292,9 @@ void test_the_rollover_effect_order_is_pinned_end_to_end(void) {
        makes that a pinned position rather than an incidental one — an arm
        moved after EV_TRY_WINDOW fails here even though every count-based
        assertion in the OTA cases below would still pass. */
-    static const flow_event_t expect[] = {EV_IS_NEW_DAY, EV_QUEUE_SUMMARY,   EV_BONUS_CLEAR, EV_OTA_ARM,
-                                          EV_TRY_WINDOW, EV_PERSIST_RESTORE, EV_TIMER_RESET, EV_RECORD_DATE};
+    static const flow_event_t expect[] = {EV_IS_NEW_DAY,      EV_QUEUE_SUMMARY, EV_BONUS_CLEAR,
+                                          EV_OTA_ARM,         EV_TRY_WINDOW,    EV_IS_NEW_DAY,
+                                          EV_PERSIST_RESTORE, EV_TIMER_RESET,   EV_RECORD_DATE};
     TEST_ASSERT_EQUAL_INT((int)(sizeof expect / sizeof expect[0]), flow_log_n);
     for (int i = 0; i < flow_log_n; i++) {
         TEST_ASSERT_EQUAL_INT((int)expect[i], (int)flow_log[i]);
@@ -5194,11 +5653,10 @@ void test_row2_button_b_on_a_break_eligible_extra_starts_it_and_suppresses_the_e
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY));
     TEST_ASSERT_EQUAL_INT(TIMER_RUNNING, (int)flow_state);
     TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
-    /* 2000 ms of tail, then the dispatch's own hold on the pre-press
-       colour — the watch stopped at the press and did not sit out the
-       remaining 18 s. The hold is a menuconfig figure, so it is named
-       rather than added in. */
-    TEST_ASSERT_EQUAL_UINT32(2000 + STATUS_LED_ACK_HOLD_MS, mock_delay_total_ms());
+    /* 2000 ms of tail and nothing after it — the dispatch adds no hold of
+       its own, and the watch stopped at the press and did not sit out the
+       remaining 18 s. */
+    TEST_ASSERT_EQUAL_UINT32(2000, mock_delay_total_ms());
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHIME));
     /* Suppressed from here on: the started extra is what the top-of-watch
        guard reads, so re-entering the watch has nothing left to wait for
@@ -5207,7 +5665,7 @@ void test_row2_button_b_on_a_break_eligible_extra_starts_it_and_suppresses_the_e
     flow_log_n = 0;
     wake_flow_watch_break_end();
     TEST_ASSERT_EQUAL_INT(0, flow_log_n);
-    TEST_ASSERT_EQUAL_UINT32(2000 + STATUS_LED_ACK_HOLD_MS, mock_delay_total_ms()); /* unchanged: it returned */
+    TEST_ASSERT_EQUAL_UINT32(2000, mock_delay_total_ms()); /* unchanged: it returned */
 }
 
 void test_a_press_latched_before_the_break_tail_is_serviced_before_the_first_delay(void) {
@@ -5219,9 +5677,8 @@ void test_a_press_latched_before_the_break_tail_is_serviced_before_the_first_del
        own symptom ("I couldn't move to another timer in the final minute
        of the screen break") coming back through the side door.
 
-       Button C rather than A: the start/resume arm holds the pre-press
-       colour for STATUS_LED_ACK_HOLD_MS, which would muddy the very number
-       under test. */
+       Button C rather than A: the start/resume arm runs a network window
+       and a paint, which would muddy the very number under test. */
     time_t now = flow_at(14, 0);
     mock_time_set(now);
     flow_arm_break(now + 20, FLOW_SCREEN, FLOW_SCREEN);
@@ -5519,10 +5976,20 @@ void test_a_pause_press_in_the_final_minute_repaints_and_cancels_the_expiry(void
        contiguous tail can. */
     static const flow_event_t tail[] = {EV_PAUSE, EV_PIXELS_OFF, EV_TIMER_TICK, EV_MAKE_STATE, EV_LED, EV_FULL_REFRESH};
     const int n_tail = (int)(sizeof tail / sizeof tail[0]);
-    TEST_ASSERT_TRUE(flow_log_n >= n_tail);
+    /* The sequence ENDS at the refresh; the pause's publish follows it (the
+       stats-publish-events plan), so the refresh is found, not assumed to
+       be the last event of the log. */
+    const int refresh_at = flow_log_at(EV_FULL_REFRESH);
+    TEST_ASSERT_TRUE(refresh_at + 1 >= n_tail);
     for (int i = 0; i < n_tail; i++) {
-        TEST_ASSERT_EQUAL_INT((int)tail[i], (int)flow_log[flow_log_n - n_tail + i]);
+        TEST_ASSERT_EQUAL_INT((int)tail[i], (int)flow_log[refresh_at + 1 - n_tail + i]);
     }
+    /* ...and then, only then, the window: open, snapshot, join. */
+    static const flow_event_t publish[] = {EV_NET_OPEN, EV_STATS_COLLECT, EV_STATS_POST, EV_NET_FINISH};
+    for (int i = 0; i < (int)(sizeof publish / sizeof publish[0]); i++) {
+        TEST_ASSERT_EQUAL_INT((int)publish[i], (int)flow_log[refresh_at + 1 + i]);
+    }
+    TEST_ASSERT_EQUAL_INT(refresh_at + 5, flow_log_n);
     TEST_ASSERT_EQUAL_INT64(now + 5, flow_tick_arg);
     TEST_ASSERT_EQUAL_INT32(1234, flow_full_remaining);
     TEST_ASSERT_EQUAL_INT64(now + 5, flow_full_wall);
@@ -5585,7 +6052,9 @@ void test_row9_the_balance_is_asked_on_every_poll_not_only_at_entry(void) {
     flow_state = TIMER_RUNNING;
     flow_expiry_wall = (int64_t)now + 20;
     wake_flow_watch_final_minute();
-    TEST_ASSERT_EQUAL_INT(80, flow_log_count(EV_BREAK_DUE)); /* 20 s at 250 ms */
+    /* 20 s at 250 ms, plus the one question the expiry itself asks (a break
+       due AT the expiry takes the alarm) */
+    TEST_ASSERT_EQUAL_INT(81, flow_log_count(EV_BREAK_DUE));
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_START_BREAK));
     /* nothing due: the expiry is still the thing that happens */
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
@@ -5597,8 +6066,11 @@ void test_row9_the_break_interval_is_read_once_before_the_loop(void) {
     flow_state = TIMER_RUNNING;
     flow_expiry_wall = (int64_t)now + 20;
     wake_flow_watch_final_minute();
-    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CFG_INTERVAL));
+    /* Read once for the loop, and once more by the expiry's own question
+       (wake_flow_maybe_start_break reads for itself): never per poll. */
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_CFG_INTERVAL));
     TEST_ASSERT_TRUE(flow_log_at(EV_CFG_INTERVAL) < flow_log_at(EV_BREAK_DUE));
+    TEST_ASSERT_TRUE(flow_log_at_nth(EV_CFG_INTERVAL, 2) > flow_log_at_nth(EV_BREAK_DUE, 80));
     /* in seconds, from the stored minutes */
     TEST_ASSERT_EQUAL_INT32(30 * 60, flow_break_due_interval);
 }
@@ -5628,6 +6100,333 @@ void test_the_watch_falls_back_to_the_compile_time_break_interval(void) {
     wake_flow_watch_final_minute();
     TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_BREAK_INTERVAL_MIN, flow_seen_interval_default);
     TEST_ASSERT_EQUAL_INT32((int32_t)NVS_DEFAULT_BREAK_INTERVAL_MIN * 60, flow_break_due_interval);
+}
+
+/* ---- a break due AT the expiry swallows the expiry alarm ------------------
+
+   Owner decision 2026-10-19 (docs/planning/20261019.break-swallows-expiry.
+   plan.md): when the timer runs out at the very instant a screen break
+   falls due (allocation == break interval), the device played the expiry
+   alarm and then, a minute later, the break alarm. Now it plays one, the
+   break's. Exact ties only: a break due EARLIER in the final minute is
+   started by the watch's loop as before, and one due only AFTER the expiry
+   is not pulled forward.
+
+   The choice is wake_flow_expire_or_break(), shared by every expiry site
+   in this file, and these cases drive it through each of them. */
+
+/* Asserts what an exact tie must look like on the log, wherever it came
+   from: the break alarm is the only alarm, nothing painted TIME'S UP, the
+   break was persisted before its alarm, and the owed publish came after the
+   alarm. */
+static void flow_assert_the_break_swallowed_the_expiry(void) {
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_ALERT_EXPIRY), "the expiry alarm played as well");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_TIMESUP), "TIME'S UP was painted as well");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_START_BREAK), "the break did not start");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_ALERT_BREAK), "the break alarm did not play (once)");
+    TEST_ASSERT_EQUAL_INT(ALERT_BREAK, flow_last_alert);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_break_paint_count(), "the break screen was not painted once");
+    /* BREAK (over an EXPIRED slot 0) is on flash before the alarm, so a
+       reset mid-alarm cannot replay the final minute. */
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_START_BREAK) < flow_log_at(EV_PERSIST_SAVE),
+                             "saved before the break began");
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_PERSIST_SAVE) < flow_log_at(EV_ALERT_BREAK), "not saved before the alarm");
+    /* The timer did expire, so HA is owed the event: one window, after the
+       break's paint and alarm (the radio never overlaps the amp). */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_NET_OPEN), "the expiry's publish was lost or doubled");
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALERT_BREAK) < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_break_paint_at() < flow_log_at(EV_NET_OPEN));
+}
+
+void test_tie_final_minute_the_break_swallows_the_expiry_alarm(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 5;
+    flow_break_due_from = now + 5; /* the balance reaches the interval AT the expiry */
+
+    wake_flow_watch_final_minute();
+
+    flow_assert_the_break_swallowed_the_expiry();
+    TEST_ASSERT_EQUAL_INT(TIMER_BREAK, flow_state);
+    TEST_ASSERT_EQUAL_INT64(now + 5, flow_start_break_now); /* at the expiry instant */
+    TEST_ASSERT_EQUAL_UINT32(5000, mock_delay_total_ms());
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CFG_DURATION)); /* the break's own length was read */
+}
+
+void test_tie_final_minute_with_breaks_disabled_plays_the_expiry_alarm(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 5;
+    flow_state_after_tick = TIMER_EXPIRED;
+    flow_interval_min = 0;
+    flow_break_due_ret = true;
+
+    wake_flow_watch_final_minute();
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_BREAK));
+}
+
+void test_tie_final_minute_a_break_due_only_after_the_expiry_is_not_pulled_forward(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 5;
+    flow_state_after_tick = TIMER_EXPIRED;
+    flow_break_due_from = now + 6; /* one second short at the expiry */
+
+    wake_flow_watch_final_minute();
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_BREAK));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TIMESUP));
+}
+
+/* The near miss: due earlier in the final minute, the loop starts it and
+   the watch ends there, exactly as before; the expiry never plays (the
+   timer was paused by the break). */
+void test_tie_final_minute_a_break_due_earlier_keeps_todays_behaviour(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 5;
+    flow_state_after_tick = TIMER_EXPIRED;
+    flow_break_due_from = now + 2;
+
+    wake_flow_watch_final_minute();
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_EQUAL_INT64(now + 2, flow_start_break_now);
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_BREAK));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_UINT32(2000, mock_delay_total_ms());
+}
+
+/* Bed time: a break that would cross it engages the lock instead of
+   starting (no return). It swallows the expiry too; the plan accepts that. */
+void test_tie_final_minute_the_bedtime_branch_also_swallows_the_expiry(void) {
+    time_t now = flow_at(19, 50);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 5;
+    flow_state_after_tick = TIMER_EXPIRED;
+    flow_break_due_from = now + 5;
+    flow_duration_min = 15;
+    flow_bed_min = flow_bed_at(20, 0);
+
+    if (setjmp(flow_bed_jmp) == 0) {
+        wake_flow_watch_final_minute();
+        TEST_FAIL_MESSAGE("the watch returned instead of going to bed");
+    }
+
+    TEST_ASSERT_TRUE(flow_bed_engaged);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_START_BREAK));
+}
+
+/* The button wake's render: the press (a resume with the allocation
+   already spent) lands on an expiry and a due break together. */
+void test_tie_button_wake_render_the_break_swallows_the_expiry_alarm(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_EXPIRED;
+    flow_break_due_ret = true;
+    flow_window_active = false;
+
+    finish_action_and_render(BTN_B, TIMER_RUNNING, flow_at(15, 0), false);
+
+    flow_assert_the_break_swallowed_the_expiry();
+}
+
+void test_tie_button_wake_render_without_a_due_break_plays_the_expiry_alarm(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_EXPIRED;
+    flow_break_due_ret = false;
+    flow_window_active = false;
+
+    finish_action_and_render(BTN_B, TIMER_RUNNING, flow_at(15, 0), false);
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_START_BREAK));
+}
+
+/* The post-window reconcile: the join expired the slot under the press. */
+void test_tie_post_join_reconcile_the_break_swallows_the_expiry_alarm(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_RUNNING;
+    flow_window_active = true;
+    flow_state_after_finish = TIMER_EXPIRED;
+    flow_break_due_ret = true;
+
+    finish_action_and_render(BTN_B, TIMER_RUNNING, flow_at(15, 0), false);
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_BREAK));
+    TEST_ASSERT_TRUE(flow_log_at(EV_PERSIST_SAVE) < flow_log_at(EV_ALERT_BREAK));
+    /* the join was the window; the swallowed expiry still owes its own */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALERT_BREAK) < flow_log_at(EV_NET_OPEN));
+}
+
+/* The tick handler's post-render expiry site, reached the one way the real
+   timer cannot reach it for a tie (see flow_break_due_after_tick): the
+   fast-path gate says no and the site's own question says yes. A defensive
+   second look, covered so the site cannot rot. */
+void test_tie_tick_wake_the_break_swallows_the_expiry_alarm(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now;
+    flow_state_after_tick = TIMER_EXPIRED;
+    flow_break_due_after_tick = true;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    flow_assert_the_break_swallowed_the_expiry();
+    /* the fast-path gate was asked first and said no: the swallow is the
+       expiry site's doing, not the earlier gate's */
+    TEST_ASSERT_TRUE(flow_log_at(EV_BREAK_DUE) < flow_log_at(EV_TIMER_TICK));
+}
+
+void test_tie_tick_wake_without_a_due_break_plays_the_expiry_alarm(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now;
+    flow_state_after_tick = TIMER_EXPIRED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_BREAK));
+}
+
+/* THE LATE WAKE'S TIE, which is the real one: nothing has ticked, slot 0 is
+   RUNNING past its wall, and the real timer_break_due() already says due
+   (it is keyed on the run segment, not the state). The FAST-PATH gate,
+   which runs before the tick, therefore starts the break, and
+   timer_start_break expires the slot at the wall and says so. The break
+   takes the alarm, no TIME'S UP is painted, and HA is owed the expiry. */
+void test_tie_late_wake_fast_path_gate_swallows_the_expiry_and_owes_the_publish(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now - 30; /* found 30 s past the wall */
+    flow_break_due_from = now - 30;       /* due at the wall, so due now, with no tick */
+    flow_start_break_swallows = true;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_BREAK));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_ALERT_EXPIRY), "two alarms for one expiry");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_TRUE_MESSAGE(s_event_publish_owed, "the swallowed expiry owes HA nothing");
+    /* the gate was the first thing to ask: nothing ticked before it */
+    TEST_ASSERT_TRUE(flow_log_at(EV_BREAK_DUE) < flow_log_at(EV_TIMER_TICK));
+}
+
+/* Control: an ordinary break start (nothing swallowed) owes no publish. */
+void test_a_break_that_swallowed_nothing_owes_no_publish(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 600;
+    flow_break_due_ret = true;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_FALSE(s_event_publish_owed);
+}
+
+/* The post-action gate (finish_or_break), a press after the wall: same
+   swallow, and here the owed window IS opened (it sleeps after serving
+   it), after the break's alarm. */
+void test_tie_button_wake_finish_or_break_gate_swallows_the_expiry_and_serves_the_publish(void) {
+    time_t now = flow_at(15, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now - 5;
+    flow_break_due_from = now - 5;
+    flow_start_break_swallows = true;
+    flow_window_active = false;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_finish_or_break(BTN_B, TIMER_RUNNING, now, false));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_BREAK));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_ALERT_EXPIRY), "two alarms for one expiry");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_NET_OPEN), "the expiry's publish was not served");
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALERT_BREAK) < flow_log_at(EV_NET_OPEN));
+}
+
+/* The 45 min run against a 50 min interval found 10 minutes late: the
+   timer folds at the wall (test_timer), so the balance is short and no
+   break is due; the flow plays the one TIME'S UP and starts nothing. */
+void test_a_late_found_expiry_short_of_the_interval_plays_the_expiry_alarm(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now - 600;
+    flow_state_after_tick = TIMER_EXPIRED;
+    /* A phantom fold would have the balance reach the interval 5 min past
+       the wall, seconds Screen never ran; folded at the wall it is short,
+       so not due at any instant of this wake. */
+    flow_break_due_from = now + 3600;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_START_BREAK));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_BREAK));
+}
+
+/* The final-minute watch's swallow leaves no binary-countdown pixel lit
+   through the break's refresh: the in-loop break path clears them, and so
+   does this one. */
+void test_tie_final_minute_swallow_clears_the_countdown_pixels_before_the_break(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 5;
+    flow_break_due_from = now + 5;
+
+    wake_flow_watch_final_minute();
+
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_count(EV_PIXELS_BINARY) > 0, "the countdown never lit a pixel");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_PIXELS_OFF), "the countdown pixels were left lit");
+    TEST_ASSERT_TRUE(flow_log_at(EV_PIXELS_OFF) < flow_log_at(EV_START_BREAK));
+}
+
+/* The swallowed break's end. Slot 0 comes back EXPIRED, and it WAS expired
+   when the break began: no TIME'S UP, a full repaint of the main screen. */
+void test_tie_the_swallowed_breaks_end_does_not_alarm(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_state = TIMER_BREAK; /* the inverted layout is what is on the glass */
+    flow_arm_break(now - 5, FLOW_SCREEN, FLOW_SCREEN);
+    flow_state_after_tick = TIMER_EXPIRED; /* the break's end restores EXPIRED */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_TRUE(wake_flow_break_ended_this_wake());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_ALERT_EXPIRY), "the break's end played TIME'S UP");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_FULL_REFRESH));
 }
 
 /* ---- CYCLE 11: the post-action render -----------------------------------
@@ -6579,7 +7378,14 @@ void test_a_synced_wake_denies_the_latched_press_a_second_window(void) {
 
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW)); /* the wake did sync */
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY));    /* and did dispatch */
-    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NET_OPEN));   /* but opened nothing */
+    /* Denied means: no window ahead of the press's paint. The one window
+       this start owes (the sync's snapshot predates it) opens AFTER that
+       paint, so it follows the last render of the wake and never precedes
+       the dispatch. test_ev_a_latched_start_after_the_wakes_sync_publishes_
+       after_the_paint pins the ordering in full. */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at(EV_B_APPLY) < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at_nth(EV_MAKE_STATE, 2) < flow_log_at(EV_NET_OPEN));
 }
 
 void test_an_unsynced_wake_lets_the_latched_press_open_its_own_window(void) {
@@ -6859,8 +7665,13 @@ void test_a_wake_press_is_dispatched_through_the_shared_guard_matrix(void) {
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
-    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_NEXT));
-    TEST_ASSERT_EQUAL_INT(FLOW_PIANO, flow_active_slot);
+    /* The wake press on C opens the counted-clicks gesture (the C section
+       below owns its cases): one candidate step, ONE commit, one paint. The
+       dispatch's own swap (timer_select_next) is not what the wake press
+       goes through any more. */
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_NEXT));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(1, flow_active_slot); /* the next enabled timer from Screen */
     TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
 }
 
@@ -7924,11 +8735,12 @@ void test_c17_an_unattended_chore_mode_wake_repaints_with_the_pixels_dark(void) 
 
      a button wake paints the PRE-PRESS strip first, so you see what the
      device thought before you touched it;
-     STATUS_LED_ACK_HOLD_MS later the pressed row flips red -> green, and
-     THAT TRANSITION IS THE ACK;
+     the pressed row flips red -> green straight after the apply — there
+     is NO hold between the two frames (stream B removed the 400 ms one) —
+     and THAT TRANSITION IS THE ACK;
      the panel's partial runs behind it;
-     and a second press in the same awake window flips INSTANTLY, because
-     the starting state has already been seen.
+     and every press in the same awake window flips INSTANTLY, the first
+     included.
 
    Every one of those four clauses fails silently in the field — the box
    still gets ticked, the panel still repaints, and only the FEEL is
@@ -7983,12 +8795,13 @@ void test_t8_the_flip_carries_the_row_the_press_ticked(void) {
                                    "something later in the wake repainted the strip with the pre-press mask");
 }
 
-/* Clause 2's timing. The hold is the whole reason the pre-press frame is
-   worth painting — without it both frames land in the same instant and
-   nobody sees a transition, only a final state. Read as the gap BETWEEN
-   the two frames rather than as an absolute, so the case keeps meaning
-   the same thing if anything ahead of the press ever delays. */
-void test_t8_the_first_ack_of_a_wake_holds_the_pre_press_state_before_it_flips(void) {
+/* Clause 2's timing, and the lag the owner asked to have removed: the flip
+   follows the apply with NOTHING between them — no pre-press hold — so the
+   next button is not kept waiting behind a sleep. Read as the gap between
+   the apply and the flip, and between the two frames, rather than as an
+   absolute, so the case keeps meaning the same thing if anything ahead of
+   the press ever delays. */
+void test_t8_the_first_ack_of_a_wake_flips_with_no_hold_before_it(void) {
     flow_tick_clock(flow_at(15, 0));
     flow_arm_chore_wake(BTN_B);
 
@@ -7996,47 +8809,39 @@ void test_t8_the_first_ack_of_a_wake_holds_the_pre_press_state_before_it_flips(v
 
     TEST_ASSERT_GREATER_OR_EQUAL_INT(2, flow_strip_n);
     TEST_ASSERT_EQUAL_INT(1, flow_ack_n);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(STATUS_LED_ACK_HOLD_MS, flow_strip_at[1] - flow_strip_at[0],
-                                     "the pre-press state was not held before the flip");
-    /* The same gap, read from the apply rather than from the previous
-       frame: the hold has to sit between the press landing and the pixel
-       moving, not merely somewhere earlier in the wake. */
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(STATUS_LED_ACK_HOLD_MS, flow_strip_at[1] - flow_ack_at[0],
-                                     "the hold did not sit between the ack and its flip");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_strip_at[1] - flow_strip_at[0],
+                                     "something waited between the pre-press frame and the flip");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_strip_at[1] - flow_ack_at[0],
+                                     "something waited between the ack and its flip");
 }
 
-/* The same figure Button B's start/resume has held since long before the
-   checklist existed, and the point of the case is that it is ONE figure:
-   two constants for the same human-perceptible interval on the same
-   device would be an inconsistency no user could interpret, and nothing
-   but a test can stop them drifting apart. Measured on both paths rather
-   than asserted against a literal — a literal would still pass with the
-   two sites hard-coding different numbers. */
-void test_t8_the_ack_hold_is_one_figure_shared_with_button_bs_start(void) {
+/* Neither path waits: the chore ack above and Button B's start/resume here.
+   They used to share ONE constant (the removed ack hold) so two figures
+   for the same gesture could not drift; with the hold removed the invariant
+   is the same one stated at zero, measured on BOTH paths rather than
+   asserted on either alone — a delay put back at one site fails here. */
+void test_t8_neither_the_chore_ack_nor_button_bs_start_waits_before_the_strip(void) {
     flow_tick_clock(flow_at(15, 0));
     flow_arm_chore_wake(BTN_B);
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
     TEST_ASSERT_GREATER_OR_EQUAL_INT(2, flow_strip_n);
-    const uint32_t chore_hold = flow_strip_at[1] - flow_strip_at[0];
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_strip_at[1] - flow_ack_at[0], "the chore ack waits before its flip");
 
     /* Now the timer path: same button, no chore list, a start that lands. */
     setUp();
     mock_time_set(flow_at(15, 0));
     flow_b_result = BTN_B_STARTED;
-    flow_net_open = false; /* no window: the hold is the only delay on the path */
+    flow_net_open = false; /* no window: any delay at all is the hold's */
     TEST_ASSERT_TRUE(flow_dispatch(BTN_B, flow_at(15, 0), TIMER_IDLE, true));
-    const uint32_t timer_hold = mock_delay_total_ms();
 
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-        timer_hold, chore_hold, "the chore ack and Button B's start hold the pre-press colour for different times");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(STATUS_LED_ACK_HOLD_MS, timer_hold,
-                                     "Button B's start no longer holds for STATUS_LED_ACK_HOLD_MS");
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_LED));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_delay_at_led, "Button B's start waits before its LED");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, mock_delay_total_ms(), "Button B's start sleeps somewhere on its path");
 }
 
 /* Clause 4. Two chores ticked in one awake window is the case §2.5 names
    ("no homework today, and I just did the dishes"), and the second one
-   must not pay the hold again — the starting state has already been
-   seen, so a second pause is dead time in front of an ack.
+   flips as instantly as the first — there is no pre-press hold for either.
 
    The break is still armed here, and WHAT IT IS FOR HAS CHANGED — say so,
    because the previous version of this comment named the break tail as
@@ -8080,10 +8885,9 @@ void test_t8_a_second_ack_in_the_same_wake_flips_with_no_hold(void) {
        poll as a hold and this case would pass on a device that paid one. */
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(flow_ack_at[1], flow_strip_at[second_flip],
                                      "the second ack of the wake paid the pre-press hold again");
-    /* And the first one still did, in the same run — so the case is about
-       the DIFFERENCE between them and cannot pass by nobody holding. */
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(STATUS_LED_ACK_HOLD_MS, flow_strip_at[1] - flow_ack_at[0],
-                                     "the first ack of the wake stopped holding the pre-press state");
+    /* And the first one flipped instantly too, in the same run. */
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_strip_at[1] - flow_ack_at[0],
+                                     "the first ack of the wake waited before its flip");
 }
 
 /* Clause 3, and the reason the whole feature exists: the pixels have to
@@ -8270,8 +9074,7 @@ void test_t8_a_press_made_during_the_panel_refresh_is_not_discarded(void) {
     flow_arm_chore_wake(BTN_B);
     flow_display_ms = FLOW_PANEL_COST_MS; /* the panel costs what it costs */
     flow_deferred_press_btn = BTN_C;      /* ✓2, mid-refresh */
-    flow_deferred_press_ms =
-        (int32_t)(STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
+    flow_deferred_press_ms = (int32_t)(CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
@@ -8301,8 +9104,8 @@ void test_t8_a_second_ack_coalesces_into_the_same_refresh_with_no_break(void) {
     flow_arm_chore_wake(BTN_B);
     flow_display_ms = FLOW_PANEL_COST_MS;
     flow_deferred_press_btn = BTN_C;
-    /* Inside the window: after the hold, before it closes. */
-    flow_deferred_press_ms = (int32_t)STATUS_LED_ACK_HOLD_MS + 10;
+    /* Inside the window: right after the first ack, long before it closes. */
+    flow_deferred_press_ms = 10;
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
@@ -8365,8 +9168,8 @@ void test_t8_two_acks_latched_in_one_window_both_land(void) {
    landing inside the panel refresh after it. */
 static void flow_empty_the_list_then_press(void) {
     const uint32_t t = mock_delay_total_ms();
-    if (t >= STATUS_LED_ACK_HOLD_MS && flow_chore_count != 0) {
-        flow_chore_count = 0; /* the config payload lands on the network task */
+    if (t >= 200 && flow_chore_count != 0) { /* a few polls in: inside the 610 ms window */
+        flow_chore_count = 0;                /* the config payload lands on the network task */
     } else if (t >= 1000) {
         flow_press(BTN_B); /* and a child presses again during the refresh */
     }
@@ -8387,36 +9190,26 @@ void test_t8_a_mode_reverted_under_the_wake_stops_routing_presses_to_acks(void) 
                                   "a press made after the mode reverted was still routed to a chore ack");
 }
 
-/* THE WINDOW IS ITS OWN KNOB, and no longer the hold (M2-T15). Until then
-   one figure did both jobs and this case was
-   test_t8_the_coalescing_window_is_the_ack_hold_figure; the board showed
-   the two wanting opposite things — a short hold, a long window — so they
-   were split. Measured as the wake's whole delay total, the hold then
-   exactly one window that closes empty, because that is observable without
-   reaching inside the loop.
+/* A LONE ACK SPENDS EXACTLY ONE QUIET WINDOW and nothing else: the pre-press
+   hold that used to precede it (M2-T15 split it from the window; stream B
+   removed it) is gone. Measured as the wake's whole delay total, one window
+   that closes empty, because that is observable without reaching inside the
+   loop.
 
    WRITTEN AGAINST THE CONFIG SYMBOL, NOT wake_flow.c's CHORE_PAINT_QUIET_MS,
-   and that choice is the case. The collapse this guards against is a
-   one-line `#define CHORE_PAINT_QUIET_MS STATUS_LED_ACK_HOLD_MS` in
-   wake_flow.c, and a figure written against that macro would move with it
-   and pass. The build gives the two CONFIG symbols different values (170,
-   610), so the collapse fails here. And ONE figure is a bare literal, on
-   the M2-T12 lesson that a suite written only against the macros under
-   test cannot see those macros move: 170 + 610 = 780. */
-void test_t15_a_lone_ack_waits_the_quiet_window_not_the_hold(void) {
+   and ONE figure is a bare literal, on the M2-T12 lesson that a suite
+   written only against the macros under test cannot see those macros move:
+   test/CMakeLists.txt builds the window at 610. */
+void test_t15_a_lone_ack_waits_exactly_the_quiet_window(void) {
     flow_tick_clock(flow_at(15, 0));
     flow_arm_chore_wake(BTN_B);
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
-    TEST_ASSERT_NOT_EQUAL_MESSAGE(STATUS_LED_ACK_HOLD_MS, CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS,
-                                  "the suite builds the hold and the window at one value, so it cannot tell them "
-                                  "apart");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS,
-                                     mock_delay_total_ms(),
-                                     "a lone ack did not spend exactly the hold plus one quiet window");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(780u, mock_delay_total_ms(),
-                                     "170 ms hold + 610 ms quiet window, as test/CMakeLists.txt builds them");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS, mock_delay_total_ms(),
+                                     "a lone ack did not spend exactly one quiet window");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(610u, mock_delay_total_ms(),
+                                     "610 ms quiet window, as test/CMakeLists.txt builds it");
 }
 
 /* The BOUND, and it is a battery guard rather than a feel one: the idle
@@ -8460,21 +9253,20 @@ void test_t8_the_coalescing_window_is_bounded_per_wake(void) {
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
-    /* The pre-press hold, then coalescing until the budget is gone — and
-       not one poll more, which is what makes this a bound and not a
-       tendency. A sliding window with no cap never reaches this line. */
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)STATUS_LED_ACK_HOLD_MS + CHORE_ACK_COALESCE_BUDGET_MS,
-                                     mock_delay_total_ms(),
+    /* Coalescing until the budget is gone — and not one poll more, which is
+       what makes this a bound and not a tendency. A sliding window with no
+       cap never reaches this line. */
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(CHORE_ACK_COALESCE_BUDGET_MS, mock_delay_total_ms(),
                                      "a press in every poll did not stop the burst at the budget");
-    /* Two acks are owed before any poll happens at all — the wake press
-       itself, and the press made during the pre-press hold, which the first
-       take collects for free precisely because it has already happened.
-       Past those it is one press per poll, all the way to the budget —
-       ROUNDED UP, because the budget need not divide by the poll quantum and
-       the short final step the clamp makes is still a poll. */
+    /* One ack is owed before any poll happens at all — the wake press
+       itself; there is no pre-press hold for a second press to land in, so
+       the first take finds nothing. Past it, one press per poll, all the way
+       to the budget — ROUNDED UP, because the budget need not divide by the
+       poll quantum and the short final step the clamp makes is still a
+       poll. */
     const int polls =
         (int)((CHORE_ACK_COALESCE_BUDGET_MS + CHORE_ACK_COALESCE_POLL_MS - 1) / CHORE_ACK_COALESCE_POLL_MS);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(2 + polls, flow_log_count(EV_CHORE_ACK),
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1 + polls, flow_log_count(EV_CHORE_ACK),
                                   "the burst did not land exactly one ack per poll up to the budget");
 }
 
@@ -8482,8 +9274,8 @@ void test_t8_the_coalescing_window_is_bounded_per_wake(void) {
 
    The board, with every checklist partial cleaning again: press, short
    pause, press gave TWO partials — one mid-gesture, one catching up. The
-   pause outlasted the 400 ms window (which was the ack hold, one knob doing
-   two jobs), the panel started, the next press landed inside the paint,
+   pause outlasted the 400 ms window (which was then the ack hold's figure,
+   one knob doing two jobs; the hold is since gone), the panel started, the next press landed inside the paint,
    and the tail repainted the moment the first paint finished. The cases
    below pin the three halves of the fix: the window slides, a press during
    a paint re-opens it rather than repainting at once, and the whole thing
@@ -8500,7 +9292,7 @@ static void flow_press_at_a_natural_pace(void) {
     if (flow_gesture_presses >= (int)(sizeof seq / sizeof seq[0])) {
         return;
     }
-    const uint32_t due = STATUS_LED_ACK_HOLD_MS + FLOW_GESTURE_GAP_MS * (uint32_t)(flow_gesture_presses + 1);
+    const uint32_t due = FLOW_GESTURE_GAP_MS * (uint32_t)(flow_gesture_presses + 1);
     if (mock_delay_total_ms() >= due) {
         flow_press(seq[flow_gesture_presses++]);
     }
@@ -8509,7 +9301,7 @@ static void flow_press_at_a_natural_pace(void) {
 /* THE WINDOW SLIDES: every ack that applies grants another full one, so a
    gesture paints once however long it runs, as long as no gap outlasts the
    window. Dies on a window that stops sliding — it closes 610 ms after the
-   hold, the panel starts, the third press lands inside that paint, and
+   first ack, the panel starts, the third press lands inside that paint, and
    the tail owes a second refresh. */
 void test_t15_presses_less_than_a_window_apart_share_one_paint(void) {
     flow_tick_clock(flow_at(15, 0));
@@ -8535,18 +9327,16 @@ void test_t15_presses_less_than_a_window_apart_share_one_paint(void) {
    to close. Before M2-T15 the tail repainted the moment it took the press;
    now the pixel flips at once and the panel waits a quiet window, so a
    person still pressing is coalesced into that repaint too. Pinned as the
-   delay total, which is where the difference lives: the hold, a window,
-   the paint, a SECOND window, the repaint. Dies on the immediate repaint
-   (one window short). The literal is the M2-T12 lesson again: 170 + 610 +
-   800 + 610 + 800 = 2990, as test/CMakeLists.txt and FLOW_PANEL_COST_MS
-   build it. */
+   delay total, which is where the difference lives: a window, the paint, a
+   SECOND window, the repaint. Dies on the immediate repaint (one window
+   short). The literal is the M2-T12 lesson again: 610 + 800 + 610 + 800 =
+   2820, as test/CMakeLists.txt and FLOW_PANEL_COST_MS build it. */
 void test_t15_a_press_during_the_paint_waits_a_quiet_window_before_the_repaint(void) {
     flow_tick_clock(flow_at(15, 0));
     flow_arm_chore_wake(BTN_B);
     flow_display_ms = FLOW_PANEL_COST_MS;
     flow_deferred_press_btn = BTN_C;
-    flow_deferred_press_ms =
-        (int32_t)(STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
+    flow_deferred_press_ms = (int32_t)(CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
@@ -8554,10 +9344,10 @@ void test_t15_a_press_during_the_paint_waits_a_quiet_window_before_the_repaint(v
     TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_log_count(EV_CHORE_ACK), "the press made during the paint was lost");
     TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH),
                                   "the press made during the paint was never painted");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-        (uint32_t)STATUS_LED_ACK_HOLD_MS + 2u * CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + 2u * FLOW_PANEL_COST_MS,
-        mock_delay_total_ms(), "the repaint did not wait one quiet window after the press made during the paint");
-    TEST_ASSERT_EQUAL_UINT32(2990u, mock_delay_total_ms());
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2u * CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + 2u * FLOW_PANEL_COST_MS,
+                                     mock_delay_total_ms(),
+                                     "the repaint did not wait one quiet window after the press made during the paint");
+    TEST_ASSERT_EQUAL_UINT32(2820u, mock_delay_total_ms());
 }
 
 /* A pad that fires once during every paint and never otherwise — the
@@ -8611,8 +9401,8 @@ void test_t15_a_press_during_the_second_paint_is_not_discarded(void) {
    press made during that last paint stays in the latch for deep sleep,
    which is the bound doing its job.
 
-   So the delay total is the hold, the WHOLE budget, and three paints on
-   top: 170 + 1725 + 3 x 800 = 4295. A budget that counted panel time would
+   So the delay total is the WHOLE budget and three paints on top:
+   1725 + 3 x 800 = 4125. A budget that counted panel time would
    stop sooner; a tail with no bound would keep painting until the harness
    cap. Both fail here. */
 void test_t15_the_burst_budget_does_not_count_panel_time(void) {
@@ -8629,10 +9419,10 @@ void test_t15_the_burst_budget_does_not_count_panel_time(void) {
                               CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(windows, paints, "one paint per quiet window, and none past the budget's");
     TEST_ASSERT_EQUAL_INT(3, paints);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-        (uint32_t)STATUS_LED_ACK_HOLD_MS + CHORE_ACK_COALESCE_BUDGET_MS + (uint32_t)paints * FLOW_PANEL_COST_MS,
-        mock_delay_total_ms(), "the budget is the waiting alone: hold + budget + the paints on top");
-    TEST_ASSERT_EQUAL_UINT32(4295u, mock_delay_total_ms());
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(CHORE_ACK_COALESCE_BUDGET_MS + (uint32_t)paints * FLOW_PANEL_COST_MS,
+                                     mock_delay_total_ms(),
+                                     "the budget is the waiting alone: budget + the paints on top");
+    TEST_ASSERT_EQUAL_UINT32(4125u, mock_delay_total_ms());
     /* Every press but the last was taken and applied; the last is the one
        past the bound. */
     TEST_ASSERT_EQUAL_INT(paints, flow_paint_presses);
@@ -8673,8 +9463,7 @@ void test_t15_a_continuous_pad_gets_one_paint_past_the_budget(void) {
 
     TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH),
                                   "a continuous pad got more than one paint past the budget");
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)STATUS_LED_ACK_HOLD_MS + CHORE_ACK_COALESCE_BUDGET_MS + 2u * FLOW_PANEL_COST_MS,
-                             mock_delay_total_ms());
+    TEST_ASSERT_EQUAL_UINT32(CHORE_ACK_COALESCE_BUDGET_MS + 2u * FLOW_PANEL_COST_MS, mock_delay_total_ms());
 }
 
 /* ---- M2-T15 fix pass: Button A during a chore gesture -------------------
@@ -8700,7 +9489,7 @@ void test_t15_button_a_after_the_last_tick_goes_back_to_timers(void) {
     flow_chore_acked = (uint8_t)((1u << BUTTON_CHORE_IDX_C) | (1u << BUTTON_CHORE_IDX_D)); /* B's is the last */
     flow_display_ms = FLOW_PANEL_COST_MS;
     flow_deferred_press_btn = BTN_A;
-    flow_deferred_press_ms = (int32_t)STATUS_LED_ACK_HOLD_MS + 300; /* inside the 610 ms window */
+    flow_deferred_press_ms = 300; /* inside the 610 ms window */
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
@@ -8715,8 +9504,8 @@ void test_t15_button_a_after_the_last_tick_goes_back_to_timers(void) {
     /* A ENDS THE WINDOW: the paint follows the poll A landed in, not a full
        window after it. 300 is a whole number of 50 ms polls, so A lands at
        the end of the sixth and that poll's own take finds it. */
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)STATUS_LED_ACK_HOLD_MS + 300u + FLOW_PANEL_COST_MS,
-                                     mock_delay_total_ms(), "A did not end the quiet window");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(300u + FLOW_PANEL_COST_MS, mock_delay_total_ms(),
+                                     "A did not end the quiet window");
 }
 
 /* The same press made DURING THE FIRST PAINT, which is the tail's half: the
@@ -8728,8 +9517,7 @@ void test_t15_button_a_during_the_first_paint_goes_back_to_timers(void) {
     flow_arm_chore_wake(BTN_B);
     flow_display_ms = FLOW_PANEL_COST_MS;
     flow_deferred_press_btn = BTN_A;
-    flow_deferred_press_ms =
-        (int32_t)(STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
+    flow_deferred_press_ms = (int32_t)(CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
@@ -8742,9 +9530,8 @@ void test_t15_button_a_during_the_first_paint_goes_back_to_timers(void) {
     TEST_ASSERT_EQUAL_INT(APP_MODE_TIMERS, (int)flow_painted_mode);
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(0, flow_latch_residue(), "a press was left for deep sleep to discard");
     /* No quiet window in front of A's repaint: A ends the gesture. */
-    TEST_ASSERT_EQUAL_UINT32(
-        (uint32_t)STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + 2u * FLOW_PANEL_COST_MS,
-        mock_delay_total_ms());
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + 2u * FLOW_PANEL_COST_MS,
+                             mock_delay_total_ms());
 }
 
 /* A REFUSED A IS STILL REFUSED — button_a_toggle_allowed() says no (a RUNNING
@@ -8757,7 +9544,7 @@ void test_t15_a_refused_button_a_during_the_gesture_changes_nothing(void) {
     flow_a_allowed = false;
     flow_display_ms = FLOW_PANEL_COST_MS;
     flow_deferred_press_btn = BTN_A;
-    flow_deferred_press_ms = (int32_t)STATUS_LED_ACK_HOLD_MS + 300;
+    flow_deferred_press_ms = 300;
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
@@ -8765,9 +9552,8 @@ void test_t15_a_refused_button_a_during_the_gesture_changes_nothing(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(APP_MODE_CHORES, (int)flow_mode, "a refused A toggled the mode");
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_FULL_REFRESH), "a refused A was promoted to a full refresh");
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_PARTIAL));
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-        (uint32_t)STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS,
-        mock_delay_total_ms(), "a refused A moved the quiet window");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS,
+                                     mock_delay_total_ms(), "a refused A moved the quiet window");
 }
 
 /* AN ACK AND A IN THE SAME POLL: the ack first. Within one 50 ms poll the
@@ -8788,7 +9574,7 @@ void test_t15_an_ack_and_a_in_one_poll_apply_the_ack_first(void) {
     flow_tick_clock(flow_at(15, 0));
     flow_arm_chore_wake(BTN_B);
     flow_display_ms = FLOW_PANEL_COST_MS;
-    flow_deferred_press_ms = (int32_t)STATUS_LED_ACK_HOLD_MS + 300;
+    flow_deferred_press_ms = 300;
     mock_delay_set_hook(flow_press_c_and_a_together); /* setUp reinstalls the default */
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
@@ -8808,8 +9594,7 @@ void test_t15_an_ack_and_a_made_during_a_paint_apply_the_ack_first(void) {
     flow_tick_clock(flow_at(15, 0));
     flow_arm_chore_wake(BTN_B);
     flow_display_ms = FLOW_PANEL_COST_MS;
-    flow_deferred_press_ms =
-        (int32_t)(STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
+    flow_deferred_press_ms = (int32_t)(CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
     mock_delay_set_hook(flow_press_c_and_a_together); /* setUp reinstalls the default */
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
@@ -8858,8 +9643,7 @@ void test_t15_button_a_after_the_budget_still_goes_back_to_timers(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_FULL_REFRESH), "A past the budget was not painted full");
     TEST_ASSERT_EQUAL_INT(APP_MODE_TIMERS, (int)flow_painted_mode);
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(0, flow_latch_residue(), "a press was left for deep sleep to discard");
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)STATUS_LED_ACK_HOLD_MS + CHORE_ACK_COALESCE_BUDGET_MS + 3u * FLOW_PANEL_COST_MS,
-                             mock_delay_total_ms());
+    TEST_ASSERT_EQUAL_UINT32(CHORE_ACK_COALESCE_BUDGET_MS + 3u * FLOW_PANEL_COST_MS, mock_delay_total_ms());
 }
 
 /* ---- M2-T15 fix pass: only the first tail repaint after a break end is full
@@ -9067,18 +9851,39 @@ void test_t12_a_mis_press_on_a_full_list_can_be_corrected_in_the_same_wake(void)
    On hardware the level sample that reopens the gate is taken by the same
    take that then consumes presses, so a press made while the panel waits
    lands 0-50 ms after a sample — never the 500 ms the default clock step
-   above manufactures. The anchor on that sample was BUTTON_LATCH_DEBOUNCE_US
-   wide to begin with, so every one of those presses was rejected as bounce
-   and then lost outright at the next poll: the coarse step is the reason no
-   case in this file could see it (see button_latch.h for the arithmetic).
-   The gap below is seven tenths of a chatter window, which is the one place a
-   press can sit and be unambiguous: past the settle anchor so the gate must
-   accept it, inside the chatter window so the first anchor rejected it, and
-   far enough apart that two presses of one button do not collapse into one
-   latched bit on the press-edge window instead. All three are asserted,
-   because a case that silently stops distinguishing them is how this defect
-   got here. */
+   above manufactures. A settle anchor as wide as a poll interval
+   (BUTTON_LATCH_DEBOUNCE_US) would reject every one of those presses as
+   bounce and then lose it outright at the next poll: the coarse step is why
+   no case in this file could see that (see button_latch.h for the arithmetic).
+   The gap below is seven tenths of a poll interval, the one place a press can
+   sit and be unambiguous: past the settle anchor so the gate must accept it,
+   inside a poll interval so a poll-wide anchor would reject it, and shorter
+   than BUTTON_LATCH_REFRACTORY_US so the same-button window, not the gap, is
+   what separates two presses of one button. All are asserted, because a case
+   that silently stops distinguishing them stops testing the defect. */
 #define FLOW_EDGE_GAP_TIGHT_US ((int64_t)30000) /* 30 ms */
+
+/* flow_tick_then_correct() with ONE change: the correction waits until the
+   same-button refractory window (BUTTON_LATCH_REFRACTORY_US) has run out on
+   the latch clock. A same-button re-press faster than that is the accepted
+   cost of stream B and is pinned as LOST in
+   test_a_same_button_press_inside_the_refractory_window_is_lost below, so this
+   case keeps pinning what it was written for — the press-to-sample gap — and
+   not a double tap the latch now refuses on purpose. */
+static int64_t flow_first_d_edge_us;
+
+static void flow_tick_then_correct_after_the_refractory(void) {
+    if (flow_correcting_presses < 2) {
+        flow_press(flow_correcting_presses == 0 ? BTN_C : BTN_D);
+        if (flow_correcting_presses == 1) {
+            flow_first_d_edge_us = flow_edge_us;
+        }
+        flow_correcting_presses++;
+    } else if (flow_correcting_presses == 2 && flow_edge_us - flow_first_d_edge_us >= BUTTON_LATCH_REFRACTORY_US) {
+        flow_press(BTN_D);
+        flow_correcting_presses++;
+    }
+}
 
 void test_t12_a_correction_press_is_accepted_at_a_real_poll_cadence(void) {
     flow_tick_clock(flow_at(15, 0));
@@ -9086,7 +9891,7 @@ void test_t12_a_correction_press_is_accepted_at_a_real_poll_cadence(void) {
     flow_chore_count = CHORE_MAX;
     flow_correcting_presses = 0;
     flow_edge_gap_us = FLOW_EDGE_GAP_TIGHT_US;
-    mock_delay_set_hook(flow_tick_then_correct); /* setUp reinstalls the default */
+    mock_delay_set_hook(flow_tick_then_correct_after_the_refractory); /* setUp reinstalls the default */
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
 
@@ -9100,11 +9905,38 @@ void test_t12_a_correction_press_is_accepted_at_a_real_poll_cadence(void) {
                              "the probe gap no longer clears the settle anchor, so a failure here would be the "
                              "one rejection the gate is RIGHT to make");
     TEST_ASSERT_TRUE_MESSAGE(FLOW_EDGE_GAP_TIGHT_US < BUTTON_LATCH_DEBOUNCE_US,
-                             "the probe gap no longer lands inside the chatter window, so this case passes "
-                             "without distinguishing the two anchors");
-    TEST_ASSERT_TRUE_MESSAGE(2 * FLOW_EDGE_GAP_TIGHT_US > BUTTON_LATCH_DEBOUNCE_US,
-                             "two presses of one button are now closer together than the chatter window, so "
-                             "they would collapse in the latch for a reason that is not the gate");
+                             "the probe gap no longer lands inside one poll interval, so this case passes "
+                             "without distinguishing the settle anchor from a poll-wide one");
+    /* The binding window between two presses of one button is
+       BUTTON_LATCH_REFRACTORY_US, not a chatter window: the hook above waits
+       it out before the second D, so the gap has to be shorter than it for
+       that wait to be what separates them (and for the case to run at the
+       tight cadence it is about). */
+    TEST_ASSERT_TRUE_MESSAGE(FLOW_EDGE_GAP_TIGHT_US < BUTTON_LATCH_REFRACTORY_US,
+                             "the probe gap is no longer shorter than the same-button refractory window "
+                             "(BUTTON_LATCH_REFRACTORY_US), so the hook's wait for it is moot");
+}
+
+/* THE ACCEPTED COST, pinned so it is a decision and not an accident: a
+   deliberate re-press of the SAME button faster than BUTTON_LATCH_REFRACTORY_US
+   is lost (the gate is open and the press is a real one — the window cannot
+   tell it from a bounce). The two D presses here are consecutive polls
+   apart (tens of ms on the latch clock); only the first applies. A different
+   button in between (C) is untouched. */
+void test_a_same_button_press_inside_the_refractory_window_is_lost(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_B);
+    flow_chore_count = CHORE_MAX;
+    flow_correcting_presses = 0;
+    flow_edge_gap_us = FLOW_EDGE_GAP_TIGHT_US;
+    mock_delay_set_hook(flow_tick_then_correct); /* C, D, D on consecutive polls */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(3, flow_correcting_presses, "the harness never made all three later presses");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(3, flow_log_count(EV_CHORE_ACK),
+                                  "wake B + C + the first D apply; the second D, inside the window, must not");
+    TEST_ASSERT_TRUE(3 * 2 * FLOW_EDGE_GAP_TIGHT_US < BUTTON_LATCH_REFRACTORY_US);
 }
 
 /* THE PHANTOM, on its own, because the case above would also pass if the
@@ -9134,6 +9966,13 @@ static void flow_bounce_the_held_button(void) {
     }
 }
 
+static void flow_bounce_a_few_times(void) {
+    if (flow_bounce_edges < 6) {
+        flow_bounce_edges++;
+        flow_press(BTN_B);
+    }
+}
+
 void test_t12_release_bounce_on_a_held_button_is_not_a_second_press(void) {
     flow_tick_clock(flow_at(15, 0));
     flow_arm_chore_wake(BTN_B);
@@ -9145,8 +9984,62 @@ void test_t12_release_bounce_on_a_held_button_is_not_a_second_press(void) {
 
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_CHORE_ACK),
                                   "release bounce on the wake press was applied as a second ack");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)STATUS_LED_ACK_HOLD_MS + CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS,
-                                     mock_delay_total_ms(), "bounce edges granted the burst more windows");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS, mock_delay_total_ms(),
+                                     "bounce edges granted the burst more windows");
+}
+
+/* THE CASE THE ACK HOLD USED TO HIDE (stream B). The test above holds the pad
+   down, so the release gate rejects every bounce edge. A quick tap is the
+   other shape: it is over before boot reaches the seeding sample, the pad
+   reads UP, the gate is open, and the only things between its release bounce
+   and a phantom second ack are the 10 ms settle anchor and the same-button
+   refractory window. The 400 ms hold used to keep every level sample away from
+   that bounce; with it gone the coalescer samples from the first poll, so
+   button_latch.c's BUTTON_LATCH_REFRACTORY_US has to be what rejects it.
+
+   The harness does not run buttons.c, so flow_run_wake arms the latch with the
+   same button_latch_begin call, seeding the wake press. The edge clock is set well inside the window
+   (10 ms a touch, so a poll is ~20-30 ms of edge time) and six bounce edges span
+   under ~200 ms, all past the settle anchor and all inside the refractory
+   window.
+   Dies on a latch without the refractory window: the pad reads up, the gate is
+   open, and the second edge lands as an un-tick. */
+void test_t12_release_bounce_on_a_released_wake_button_is_not_a_second_press(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_B);
+    flow_held_now = 0; /* the tap was over before boot sampled the pads */
+    flow_edge_gap_us = 10000;
+    flow_bounce_edges = 0;
+    mock_delay_set_hook(flow_bounce_a_few_times);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, flow_bounce_edges, "the harness never bounced the pad");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_CHORE_ACK),
+                                  "the release bounce of a released wake press was applied as a second ack");
+    /* Precondition, after the behaviour assert so that a shrunken window
+       fails THAT, with its message. Six edges only, at up to ~3 touches of
+       the latch clock a poll: more would run past the window and be a second
+       tap, not a bounce. */
+    TEST_ASSERT_TRUE(6 * 3 * flow_edge_gap_us < BUTTON_LATCH_REFRACTORY_US);
+}
+
+/* The other half of the refractory window, through the coalescer: a DIFFERENT
+   button pressed right after the wake press is applied on the very next poll,
+   no later than it was before the window existed. */
+void test_a_different_button_right_after_the_wake_press_is_applied_at_once(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_B);
+    flow_held_now = 0;
+    flow_edge_gap_us = 10000;
+    flow_deferred_press_btn = BTN_C;
+    flow_deferred_press_ms = 50; /* the first poll */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_deferred_delivered, "the second press was never delivered");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_log_count(EV_CHORE_ACK), "a different button was held off by the window");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_strip_at[2] - flow_ack_at[1], "the second chore waited before its flip");
 }
 
 /* The guard's three terms, from the side that costs battery: a wake that
@@ -11947,8 +12840,1631 @@ void test_a_no_ssid_press_in_chore_mode_claims_and_lights_nothing(void) {
     TEST_ASSERT_TRUE(flow_log_at(EV_PIXELS_OFF) < flow_log_at(EV_SETUP_RUN));
 }
 
+/* ---- the chore reward chime (docs/planning/20261015.chore-reward-chime.plan.md) ----
+
+   The chime rides the BTN_ACK_RELEASED return of button_chore_ack_apply()
+   and nothing else. The ack stub returns whatever flow_ack_result says, so
+   each case arms the return the real apply would give for the situation it
+   names; the real apply's own "once per day" and "fires on a free-covers-
+   everything day" behaviour is pinned in test_button_actions. */
+
+void test_chime_fires_on_the_press_that_releases_the_day(void) {
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_RELEASED;
+    s_chore_strip_lit = true;
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_D, flow_at(16, 0)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_CHIME), "the reward is not the break-over chirp");
+    /* AFTER the strip paint: the pixels cover the panel's latency, the
+       sound follows them. */
+    TEST_ASSERT_TRUE(flow_log_at(EV_CHORE_LEDS) >= 0);
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_CHORES_CHIME) > flow_log_at_nth(EV_CHORE_LEDS, flow_strip_n),
+                             "the chime played before the strip showed the ack");
+}
+
+void test_chime_does_not_fire_on_a_non_final_ack(void) {
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_TOGGLED;
+    s_chore_strip_lit = true;
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_B, flow_at(16, 0)));
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_C, flow_at(16, 0)));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHORES_CHIME));
+}
+
+void test_chime_does_not_fire_on_a_refused_ack(void) {
+    flow_mode = APP_MODE_CHORES;
+    flow_ack_result = BTN_ACK_NONE;
+    s_chore_strip_lit = true;
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_FALSE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_B, flow_at(16, 0)));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHORES_CHIME));
+}
+
+/* untick + retick of the last chore: the real apply answers RELEASED once
+   (released is latched) and TOGGLED for every later press, so the sequence
+   is chime, none, none. */
+void test_chime_is_not_replayed_by_untick_and_retick_of_the_last_chore(void) {
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    s_chore_strip_lit = true;
+    mock_time_set(flow_at(16, 0));
+
+    flow_ack_result = BTN_ACK_RELEASED;
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_D, flow_at(16, 0)));
+    flow_ack_result = BTN_ACK_TOGGLED; /* untick */
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_D, flow_at(16, 0)));
+    flow_ack_result = BTN_ACK_TOGGLED; /* retick: released is latched */
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_D, flow_at(16, 0)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+}
+
+/* The release edge on a day whose chore_free already covers the whole
+   allocation grants zero seconds but still reports RELEASED, and the
+   reward is for the list. The wake flow must not second-guess the edge by
+   looking at seconds. */
+void test_chime_fires_when_the_release_grants_nothing(void) {
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_RELEASED; /* chore_free >= allocation: edge true, 0 s */
+    s_chore_strip_lit = true;
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_B, flow_at(16, 0)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+}
+
+/* A latched ack drained on a non-button wake releases the day with the
+   strip unlit, and the release is never replayed: skipping the chime here
+   would lose the reward for good. */
+void test_chime_fires_even_when_the_strip_is_not_lit(void) {
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_RELEASED;
+    s_chore_strip_lit = false;
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_D, flow_at(16, 0)));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHORE_LEDS)); /* the premise: nothing was lit */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+}
+
+/* The same release through the real wake: a chore-mode button wake whose
+   press releases the day chimes exactly once. */
+void test_chime_fires_once_through_a_whole_button_wake(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_D);
+    flow_ack_result = BTN_ACK_RELEASED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+}
+
+/* The whole gesture through the coalescer: B wakes the device, C and D
+   follow inside the quiet window, and only the third answers RELEASED. The
+   chime must fire once, and only after the last ack's strip paint. Dies on
+   a chime keyed to the FIRST ack of the wake
+   (`ack == BTN_ACK_RELEASED && first_ack_this_wake`), which the single-press
+   case above cannot tell from the shipped code. */
+void test_chime_fires_once_after_the_last_strip_paint_of_a_three_ack_gesture(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_B);
+    flow_ack_seq[0] = BTN_ACK_TOGGLED;
+    flow_ack_seq[1] = BTN_ACK_TOGGLED;
+    flow_ack_seq[2] = BTN_ACK_RELEASED;
+    flow_ack_seq_n = 3;
+    flow_chore_count = CHORE_MAX;
+    flow_display_ms = FLOW_PANEL_COST_MS;
+    flow_gesture_presses = 0;
+    mock_delay_set_hook(flow_press_at_a_natural_pace);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(3, flow_log_count(EV_CHORE_ACK), "the gesture did not reach three acks");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_CHORES_CHIME), "the gesture must chime exactly once");
+    /* One strip paint per ack, then the pre-press frame ahead of them. */
+    TEST_ASSERT_TRUE(flow_log_count(EV_CHORE_LEDS) >= 4);
+    const int third_ack = flow_log_at_nth(EV_CHORE_ACK, 3);
+    int strip_after_third = -1;
+    for (int n = 1; n <= flow_log_count(EV_CHORE_LEDS); n++) {
+        if (flow_log_at_nth(EV_CHORE_LEDS, n) > third_ack) {
+            strip_after_third = flow_log_at_nth(EV_CHORE_LEDS, n);
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(strip_after_third >= 0, "no strip paint followed the releasing ack");
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_CHORES_CHIME) > strip_after_third,
+                             "the chime played before the releasing ack's strip paint");
+}
+
+/* Quiet hours gate the pixels and nothing else: the alarms sound in them
+   and so does the reward (plan decision 5). Dies on
+   `&& !config_cache_quiet_active(now)` in wake_flow_apply_chore_ack. */
+void test_chime_fires_during_quiet_hours(void) {
+    flow_quiet = true;
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_RELEASED;
+    s_chore_strip_lit = true;
+    mock_time_set(flow_at(23, 30));
+
+    TEST_ASSERT_TRUE(config_cache_quiet_active(flow_at(23, 30))); /* the premise: quiet is on */
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_D, flow_at(23, 30)));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_CHORES_CHIME), "quiet hours silenced the reward chime");
+}
+
+/* NEGATIVE CONTROLS. The ack stub is armed with RELEASED so that a chime
+   wired to anything but the press path would be loud. */
+
+void test_chime_never_fires_from_a_day_rollover(void) {
+    time_t now = flow_at(0, 1);
+    mock_time_set(now);
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_chore_released = true;
+    flow_ack_result = BTN_ACK_RELEASED;
+    flow_new_day = true;
+    flow_restore_ok = false;
+
+    wake_flow_handle_day_rollover(&now);
+
+    TEST_ASSERT_TRUE(flow_reset_called); /* the premise: the rollover really ran */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_CHORES_CHIME), "a day rollover chimed");
+}
+
+void test_chime_never_fires_from_a_same_day_restore(void) {
+    time_t now = flow_at(0, 1);
+    mock_time_set(now);
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_chore_released = true;
+    flow_ack_result = BTN_ACK_RELEASED;
+    flow_new_day = true;
+    flow_restore_ok = true;
+
+    wake_flow_handle_day_rollover(&now);
+
+    TEST_ASSERT_FALSE(flow_reset_called);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHORES_CHIME));
+}
+
+void test_chime_never_fires_from_a_tick_wake_in_chore_mode(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_chore_released = true;
+    flow_ack_result = BTN_ACK_RELEASED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHORE_ACK));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHORES_CHIME));
+}
+
+void test_chime_never_fires_from_a_non_chore_button_wake(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_mode = APP_MODE_TIMERS;
+    flow_ack_result = BTN_ACK_RELEASED;
+    flow_wakeup_btn = BTN_A;
+
+    (void)flow_run_button();
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_CHORES_CHIME));
+}
+
+/* ---- stats publish on every timer event (docs/planning/20261016.stats-publish-events.plan.md) ----
+
+   Pause, expiry, the chore-release edge and the two start gaps each owe the
+   HA charts one network window whose stats snapshot is posted AFTER the
+   paint (and after any audio): radio TX must never overlap an e-ink refresh
+   or the amp. Every case asserts the window opened (EV_NET_OPEN), where it
+   opened relative to the paint, that the snapshot followed it, and that no
+   event bought a second window. The start/resume arm's own window (opened
+   BEFORE the paint so the render has the corrected clock) is pinned by the
+   older cases; what is new here is every path that used to publish
+   nothing. */
+
+static int flow_first_paint_at(void) {
+    int full = flow_log_at(EV_FULL_REFRESH);
+    int part = flow_log_at(EV_PARTIAL);
+    if (full < 0)
+        return part;
+    if (part < 0)
+        return full;
+    return full < part ? full : part;
+}
+
+static int flow_last_paint_at(void) {
+    int last = -1;
+    for (int n = 1; n <= flow_log_count(EV_FULL_REFRESH); n++) {
+        last = flow_log_at_nth(EV_FULL_REFRESH, n);
+    }
+    for (int n = 1; n <= flow_log_count(EV_PARTIAL); n++) {
+        int at = flow_log_at_nth(EV_PARTIAL, n);
+        if (at > last)
+            last = at;
+    }
+    return last;
+}
+
+/* The shape every event shares: one window, opened after the paint, its
+   snapshot posted after that, joined after the post. */
+static void flow_assert_one_event_window_after_the_paint(void) {
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_NET_OPEN), "the event did not open exactly one window");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_STATS_POST), "the snapshot was not posted exactly once");
+    TEST_ASSERT_TRUE_MESSAGE(flow_first_paint_at() >= 0, "premise: something was painted");
+    TEST_ASSERT_TRUE_MESSAGE(flow_last_paint_at() < flow_log_at(EV_NET_OPEN),
+                             "the window opened before the paint finished: radio TX could overlap the refresh");
+    TEST_ASSERT_TRUE(flow_log_at(EV_NET_OPEN) < flow_log_at(EV_STATS_POST));
+    /* The LAST join: a tail that had no window of its own still calls
+       net_apply_finish() (a no-op on device) ahead of the owed window. */
+    TEST_ASSERT_TRUE(flow_log_at(EV_STATS_POST) < flow_log_at_nth(EV_NET_FINISH, flow_log_count(EV_NET_FINISH)));
+    TEST_ASSERT_FALSE_MESSAGE(flow_window_active, "the window was left open");
+}
+
+/* ---- pause ---- */
+
+void test_ev_a_pause_on_a_button_wake_publishes_after_the_paint(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 3600;
+    flow_b_result = BTN_B_PAUSED;
+    flow_wakeup_btn = BTN_B;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(TIMER_PAUSED, flow_state);
+    flow_assert_one_event_window_after_the_paint();
+    /* A paused timer needs no clock step and the pause never waits on NTP. */
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_WAIT_NTP));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NOTE_UNSYNCED));
+}
+
+void test_ev_a_pause_painted_immediately_means_the_window_is_not_opened_by_the_dispatch(void) {
+    flow_state = TIMER_RUNNING;
+    flow_b_result = BTN_B_PAUSED;
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(flow_dispatch(BTN_B, flow_at(16, 0), TIMER_RUNNING, true));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_NET_OPEN), "the pause arm opened a window before any paint");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_WAIT_NTP));
+}
+
+void test_ev_a_pause_on_a_tick_wake_latched_press_publishes_after_the_paint(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now); /* no sync due */
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 3600;
+    flow_b_result = BTN_B_PAUSED;
+    flow_press(BTN_B);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+    flow_assert_one_event_window_after_the_paint();
+}
+
+/* A wake that already synced still owes the pause its own window: the
+   sync's snapshot said RUNNING. */
+void test_ev_a_pause_after_the_wakes_sync_still_publishes(void) {
+    time_t now = flow_at(15, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 3600;
+    flow_needs_sync = true;
+    flow_last_ntp = now - IDLE_SYNC_INTERVAL_SEC;
+    flow_b_result = BTN_B_PAUSED;
+    flow_press(BTN_B);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_TRY_WINDOW), "the premise: the wake synced first");
+    flow_assert_one_event_window_after_the_paint();
+    TEST_ASSERT_TRUE(flow_log_at(EV_TRY_WINDOW) < flow_log_at(EV_NET_OPEN));
+}
+
+/* The grid wait's pause poll: pause is the render's change, the window
+   follows the render. */
+void test_ev_a_pause_in_the_grid_wait_publishes_after_the_render(void) {
+    time_t now = flow_at(15, 0) + 35;
+    flow_tick_clock(now);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 3625;
+    flow_deferred_press_btn = BTN_B;
+    flow_deferred_press_ms = 5000;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_PAUSE));
+    flow_assert_one_event_window_after_the_paint();
+}
+
+void test_ev_a_pause_in_the_final_minute_publishes_after_the_refresh(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 30;
+    flow_tick_ret = 1234;
+    flow_deferred_press_btn = BTN_B;
+    flow_deferred_press_ms = 5000;
+
+    wake_flow_watch_final_minute();
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_PAUSE));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_EXPIRY));
+    flow_assert_one_event_window_after_the_paint();
+}
+
+/* Fail-open: a spawn the platform refuses costs the chart a point and
+   nothing else. The pause is painted either way. */
+void test_ev_a_pause_with_no_window_available_still_paints_and_sleeps(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 3600;
+    flow_b_result = BTN_B_PAUSED;
+    flow_wakeup_btn = BTN_B;
+    flow_net_open = false; /* spawn refused: fail-open */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN)); /* it asked */
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_STATS_POST));
+    TEST_ASSERT_TRUE(flow_first_paint_at() >= 0);
+}
+
+/* A locked device never gets its pause published by this route: the lock
+   gate owns the network there, and the lock's refusal stands. */
+void test_ev_an_event_window_is_refused_while_a_lock_holds_the_device(void) {
+    time_t now = flow_at(15, 0);
+    mock_time_set(now);
+    s_event_publish_owed = true;
+    flow_sleep_mode_answer = WAKE_SLEEP_CONFIG_ERR;
+
+    wake_flow_publish_owed_window();
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_FALSE_MESSAGE(s_event_publish_owed, "a refused publish must not stay owed for a later wake path");
+    flow_sleep_mode_answer = WAKE_SLEEP_NORMAL;
+}
+
+/* ---- expiry ---- */
+
+void test_ev_the_final_minute_expiry_publishes_after_the_alert(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 3;
+
+    wake_flow_watch_final_minute();
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+    /* AUDIO FIRST: the amp is off before the radio comes up. */
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_ALERT_EXPIRY) < flow_log_at(EV_NET_OPEN),
+                             "the window opened before the alert");
+    TEST_ASSERT_TRUE_MESSAGE(flow_repaint_at() < flow_log_at(EV_NET_OPEN), "the window opened before the repaint");
+    TEST_ASSERT_TRUE(flow_log_at(EV_NET_OPEN) < flow_log_at(EV_STATS_POST));
+    TEST_ASSERT_TRUE(flow_log_at(EV_STATS_POST) < flow_log_at(EV_NET_FINISH));
+}
+
+void test_ev_an_expiry_found_by_a_tick_wake_publishes_after_the_alert(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now;
+    flow_state_after_tick = TIMER_EXPIRED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_repaint_at() < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALERT_EXPIRY) < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at(EV_NET_OPEN) < flow_log_at(EV_STATS_POST));
+    TEST_ASSERT_TRUE(flow_log_at(EV_STATS_POST) < flow_log_at(EV_NET_FINISH));
+}
+
+/* The expiry-then-break collision: the window goes between them, so the
+   break alarm's amp never overlaps the radio either. */
+void test_ev_an_expiry_then_break_publishes_between_the_alert_and_the_break(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now;
+    flow_state_after_tick = TIMER_EXPIRED;
+    flow_break_due_from = now + 10;
+    flow_alert_seconds = 15;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALERT_EXPIRY) < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at(EV_NET_FINISH) < flow_break_paint_at());
+}
+
+/* An expiry painted by a button wake's render rides THE tail's window: one
+   window, not one for the tail and one for the alert. */
+void test_ev_an_expiry_in_a_button_render_shares_the_tails_single_window(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_EXPIRED;
+    flow_window_active = false;
+
+    finish_action_and_render(BTN_B, TIMER_RUNNING, flow_at(15, 0), false);
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALERT_EXPIRY) < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_repaint_at() < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE(flow_log_at(EV_NET_OPEN) < flow_log_at(EV_STATS_POST));
+}
+
+/* The alert that fires AFTER the join (a config edit expired the slot in
+   the window): there is no later tail, so the alert publishes for itself. */
+void test_ev_an_expiry_alert_after_the_join_publishes_for_itself(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_RUNNING;
+    flow_window_active = true;
+    flow_state_after_finish = TIMER_EXPIRED; /* the join expires the slot */
+
+    finish_action_and_render(BTN_B, TIMER_RUNNING, flow_at(15, 0), false);
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN)); /* the alert's own window... */
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALERT_EXPIRY) < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_STATS_POST)); /* ...after the first window's post */
+    TEST_ASSERT_FALSE(flow_window_active);
+}
+
+/* ---- the chore-release edge ---- */
+
+void test_ev_the_release_edge_publishes_after_the_chime_and_the_paint(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_D);
+    flow_ack_result = BTN_ACK_RELEASED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+    flow_assert_one_event_window_after_the_paint();
+    /* AUDIO FIRST: the reward finishes (it blocks) before the radio is up. */
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_CHORES_CHIME) < flow_log_at(EV_NET_OPEN),
+                             "the window opened before the reward chime");
+}
+
+void test_ev_a_plain_tick_does_not_publish_the_ack(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_D);
+    flow_ack_result = BTN_ACK_TOGGLED; /* a tick, not the release */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_NET_OPEN), "only the release edge moves the charts");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_STATS_POST));
+}
+
+void test_ev_a_refused_ack_publishes_nothing(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_D);
+    flow_ack_result = BTN_ACK_NONE;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NET_OPEN));
+}
+
+/* A release made by a latched press on a tick wake (no strip, the paint is
+   the tail's): same window, same order. */
+void test_ev_a_latched_release_on_a_tick_wake_publishes_after_the_chime_and_paint(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_RELEASED;
+    flow_press(BTN_D);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+    flow_assert_one_event_window_after_the_paint();
+    TEST_ASSERT_TRUE(flow_log_at(EV_CHORES_CHIME) < flow_log_at(EV_NET_OPEN));
+}
+
+/* A release made by the press that lands DURING the first paint: the
+   tail's repaint, after the wake's tail window was joined. Its own
+   window, after that last paint and after the chime. */
+void test_ev_a_release_in_the_repaint_tail_publishes_after_its_paint(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_RELEASED;
+    s_chore_strip_lit = true;
+    s_chore_acked = true;
+    time_t now = flow_at(15, 0);
+    uint32_t spent = 0;
+    flow_press(BTN_D);
+
+    wake_flow_repaint_chore_acks_until_quiet(&now, &spent);
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_CHORES_CHIME));
+    flow_assert_one_event_window_after_the_paint();
+    TEST_ASSERT_TRUE(flow_log_at(EV_CHORES_CHIME) < flow_log_at(EV_NET_OPEN));
+}
+
+/* B pressed during a wake's regular sync (the join poll starts the timer):
+   the snapshot of THAT window predates the press, so the start publishes
+   after the join, once the render has run. */
+void test_ev_a_start_made_in_the_join_poll_publishes_after_the_wakes_render(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_IDLE;
+    flow_last_ntp = flow_at(15, 0) - IDLE_SYNC_INTERVAL_SEC; /* the wake syncs */
+    flow_b_result = BTN_B_STARTED;
+    flow_window_join_press = BTN_B;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_TRUE_MESSAGE(flow_window_join_polled, "premise: the join poll acted on the press");
+    flow_assert_one_event_window_after_the_paint();
+}
+
+/* ---- the two start gaps ---- */
+
+/* A press latched on a wake that already synced: the timer is started
+   against the synced clock, painted, and THEN the window runs. */
+void test_ev_a_latched_start_after_the_wakes_sync_publishes_after_the_paint(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_IDLE;
+    flow_last_ntp = flow_at(15, 0) - IDLE_SYNC_INTERVAL_SEC; /* sync is due */
+    flow_b_result = BTN_B_STARTED;
+    flow_press(BTN_B);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW)); /* the wake's own sync */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY));
+    flow_assert_one_event_window_after_the_paint();
+    TEST_ASSERT_TRUE(flow_log_at(EV_TRY_WINDOW) < flow_log_at(EV_NET_OPEN));
+}
+
+/* The unsynced wake already opens the start's window BEFORE the paint (the
+   render wants the corrected clock): that one window is the event's, and
+   the tail must not open another. */
+void test_ev_a_latched_start_on_an_unsynced_wake_opens_exactly_one_window(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_IDLE;
+    flow_last_ntp = flow_at(15, 0);
+    flow_b_result = BTN_B_STARTED;
+    flow_press(BTN_B);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+    /* Opened by the start arm, after the dispatch and ahead of the press's
+       own paint, with the snapshot after that paint. */
+    TEST_ASSERT_TRUE(flow_log_at(EV_B_APPLY) < flow_log_at(EV_NET_OPEN));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_NET_OPEN) < flow_last_paint_at(),
+                             "the start's window is the pre-paint one");
+    TEST_ASSERT_TRUE(flow_last_paint_at() < flow_log_at(EV_STATS_POST));
+}
+
+/* A start gap's window carries the clock step the paint did not wait for:
+   the timer is RUNNING, so the finish owes the expiry its shift. */
+void test_ev_a_running_start_gap_window_syncs_the_clock_and_shifts_the_expiry(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_IDLE;
+    flow_last_ntp = flow_at(15, 0) - IDLE_SYNC_INTERVAL_SEC;
+    flow_b_result = BTN_B_STARTED;
+    flow_ntp_ok = true;
+    flow_clock_step = 4;
+    flow_press(BTN_B);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_WAIT_NTP));
+    TEST_ASSERT_EQUAL_INT64(4, flow_shift_arg);
+    TEST_ASSERT_TRUE(flow_log_at(EV_WAIT_NTP) > flow_last_paint_at());
+}
+
+void test_ev_a_break_tail_start_publishes_after_its_render(void) {
+    flow_state = TIMER_IDLE;
+    flow_b_result = BTN_B_STARTED;
+    flow_press(BTN_B);
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(wake_flow_poll_break_buttons());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+    TEST_ASSERT_TRUE_MESSAGE(flow_last_paint_at() >= 0 && flow_last_paint_at() < flow_log_at(EV_NET_OPEN),
+                             "the break tail's window opened before its render");
+    TEST_ASSERT_TRUE(flow_log_at(EV_NET_OPEN) < flow_log_at(EV_STATS_POST));
+    TEST_ASSERT_TRUE(flow_log_at(EV_STATS_POST) < flow_log_at(EV_NET_FINISH));
+}
+
+void test_ev_a_break_tail_pause_publishes_too(void) {
+    flow_state = TIMER_RUNNING;
+    flow_b_result = BTN_B_PAUSED;
+    flow_press(BTN_B);
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(wake_flow_poll_break_buttons());
+
+    flow_assert_one_event_window_after_the_paint();
+}
+
+/* ---- no double windows, and nothing owed twice ---- */
+
+void test_ev_an_open_window_absorbs_the_owed_publish(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    flow_window_active = true; /* e.g. the start's own pre-paint window */
+    s_event_publish_owed = true;
+
+    finish_action_and_render(BTN_B, TIMER_RUNNING, flow_at(15, 0), false);
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+    TEST_ASSERT_FALSE(s_event_publish_owed);
+}
+
+void test_ev_an_owed_publish_is_spent_by_the_first_window_that_serves_it(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    s_event_publish_owed = true;
+
+    finish_action_and_render(BTN_B, TIMER_RUNNING, flow_at(15, 0), false);
+    wake_flow_publish_owed_window();
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_NET_OPEN), "one event bought two windows");
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+}
+
+void test_ev_pause_and_release_in_one_wake_share_one_window(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    flow_mode = APP_MODE_CHORES;
+    flow_chore_count = 3;
+    flow_ack_result = BTN_ACK_RELEASED;
+    s_chore_strip_lit = false;
+    s_event_publish_owed = true;                                                     /* a pause earlier in the wake */
+    TEST_ASSERT_TRUE(wake_flow_apply_chore_ack(BUTTON_CHORE_IDX_D, flow_at(15, 0))); /* and a release */
+
+    finish_action_and_render(BTN_D, TIMER_PAUSED, flow_at(15, 0), false);
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+}
+
+void test_ev_a_break_start_in_the_tail_still_publishes_the_owed_event_first(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    s_event_publish_owed = true;
+    flow_break_due_ret = true; /* the press pushed the accrual over the interval */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_finish_or_break(BTN_B, TIMER_RUNNING, flow_at(15, 0), false));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_STATS_POST));
+    TEST_ASSERT_TRUE_MESSAGE(flow_break_paint_at() < flow_log_at(EV_NET_OPEN),
+                             "the window opened before the break paint");
+}
+
+/* ---- what a consumer's own join can change (review finding 1) ----
+   The join runs the join poll, so a B press made inside an event window
+   moves the timer AFTER the paint that window followed. The consumer must
+   repaint it and serve the debt the press raised, in a bounded follow-up. */
+
+/* True when a paint was logged strictly between log indices `lo` and `hi`. */
+static bool flow_paint_between(int lo, int hi) {
+    for (int n = 1; n <= flow_log_count(EV_FULL_REFRESH); n++) {
+        int at = flow_log_at_nth(EV_FULL_REFRESH, n);
+        if (at > lo && at < hi)
+            return true;
+    }
+    for (int n = 1; n <= flow_log_count(EV_PARTIAL); n++) {
+        int at = flow_log_at_nth(EV_PARTIAL, n);
+        if (at > lo && at < hi)
+            return true;
+    }
+    return false;
+}
+
+void test_ev_a_b_press_in_the_final_minute_expiry_window_is_repainted_and_published(void) {
+    time_t now = flow_at(14, 0);
+    mock_time_set(now);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 3;
+    flow_finish_press_mask = 1u << 1; /* B in the expiry window's join poll */
+    flow_finish_press_result = BTN_B_RELOADED;
+
+    wake_flow_watch_final_minute();
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_ALERT_EXPIRY), "the alert fired again");
+    TEST_ASSERT_EQUAL_INT(TIMER_IDLE, flow_state);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_log_count(EV_NET_OPEN), "the press's debt never got its window");
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_STATS_POST));
+    TEST_ASSERT_TRUE_MESSAGE(flow_paint_between(flow_log_at_nth(EV_NET_FINISH, 1), flow_log_at_nth(EV_NET_OPEN, 2)),
+                             "the press moved the timer and the panel still shows TIME'S UP");
+    TEST_ASSERT_FALSE(flow_window_active);
+}
+
+void test_ev_a_b_press_in_the_break_tail_start_window_is_repainted_and_published(void) {
+    flow_state = TIMER_IDLE;
+    flow_b_result = BTN_B_STARTED;
+    flow_press(BTN_B);
+    flow_finish_press_mask = 1u << 1;
+    flow_finish_press_result = BTN_B_PAUSED; /* start, then pause during its window */
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(wake_flow_poll_break_buttons());
+
+    TEST_ASSERT_EQUAL_INT(TIMER_PAUSED, flow_state);
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_STATS_POST));
+    TEST_ASSERT_TRUE_MESSAGE(flow_paint_between(flow_log_at_nth(EV_NET_FINISH, 1), flow_log_at_nth(EV_NET_OPEN, 2)),
+                             "the panel shows running on a paused timer");
+}
+
+void test_ev_a_config_change_in_an_event_window_repaints(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    flow_net_finish = NET_FINISH_CHANGED;
+    s_event_publish_owed = true;
+
+    wake_flow_publish_owed_window();
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NET_OPEN));
+    TEST_ASSERT_TRUE_MESSAGE(flow_paint_between(flow_log_at(EV_NET_FINISH), flow_log_n),
+                             "a config edit applied in the window was never painted");
+}
+
+void test_ev_an_alerted_join_is_not_repainted_or_alerted_again(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    flow_state_after_finish = TIMER_EXPIRED;
+    flow_net_finish = NET_FINISH_ALERTED;
+    s_event_publish_owed = true;
+
+    wake_flow_publish_owed_window();
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_FALSE(flow_paint_between(flow_log_at(EV_NET_FINISH), flow_log_n));
+}
+
+void test_ev_follow_up_windows_are_bounded(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    flow_finish_press_mask = 0xFFFFFFFEu; /* a press in EVERY join */
+    flow_finish_press_result = BTN_B_PAUSED;
+    s_event_publish_owed = true;
+
+    wake_flow_publish_owed_window();
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(WAKE_FLOW_OWED_WINDOWS_MAX, flow_log_count(EV_NET_OPEN),
+                                  "the follow-up chain is not bounded");
+    TEST_ASSERT_EQUAL_INT(2, WAKE_FLOW_OWED_WINDOWS_MAX);
+}
+
+/* A follow-up is admitted by awake headroom: a wake that has used the
+   failsafe's time does not open a window it could be cut off in. */
+void test_ev_a_follow_up_window_needs_awake_headroom(void) {
+    mock_time_set(flow_at(15, 0));
+    flow_state = TIMER_PAUSED;
+    flow_finish_press_mask = 0xFFFFFFFEu;
+    flow_finish_press_result = BTN_B_PAUSED;
+    s_event_publish_owed = true;
+    s_wake_start_ms = hal_time_now_ms() - (uint32_t)CONFIG_MAGTAG_MAX_AWAKE_SEC * 1000u;
+
+    wake_flow_publish_owed_window();
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_NET_OPEN), "a follow-up opened with no awake headroom");
+    TEST_ASSERT_FALSE_MESSAGE(s_event_publish_owed, "the refused debt stayed owed for a later path");
+}
+
+/* BTN_B_RELOADED moves remaining_N 0 -> the full duration: HA is owed it. */
+void test_ev_a_reload_owes_a_publish(void) {
+    flow_state = TIMER_EXPIRED;
+    flow_b_result = BTN_B_RELOADED;
+    mock_time_set(flow_at(16, 0));
+
+    TEST_ASSERT_TRUE(flow_dispatch(BTN_B, flow_at(16, 0), TIMER_EXPIRED, true));
+
+    TEST_ASSERT_TRUE_MESSAGE(s_event_publish_owed, "a reload changed the charts and owes no publish");
+}
+
+/* ONE WINDOW FOR THE WHOLE GESTURE: the release's window comes after the
+   repaint-until-quiet loop, so an ack made during the first paint is not
+   made to wait out a radio window. */
+void test_ev_the_release_window_follows_the_whole_chore_gesture(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_B);
+    flow_ack_seq[0] = BTN_ACK_RELEASED;
+    flow_ack_seq[1] = BTN_ACK_TOGGLED;
+    flow_ack_seq_n = 2;
+    flow_display_ms = FLOW_PANEL_COST_MS;
+    flow_deferred_press_btn = BTN_C;
+    flow_deferred_press_ms = (int32_t)(CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS + FLOW_PANEL_COST_MS / 2);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_CHORE_ACK));
+    flow_assert_one_event_window_after_the_paint();
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at_nth(EV_CHORE_ACK, 2) < flow_log_at(EV_NET_OPEN),
+                             "the second ack waited out the release's window");
+    TEST_ASSERT_TRUE(flow_log_at(EV_CHORES_CHIME) < flow_log_at(EV_NET_OPEN));
+}
+
+/* ==== BUTTON C'S COUNTED CLICKS ===========================================
+
+   The gesture (wake_flow_swap_count_gesture) opens on the EXT1 wake press when
+   it is C in Timers mode. Each further C press in a sliding quiet window moves
+   a LOCAL candidate on one timer and shows its binary ordinal on the strip;
+   when the window lapses (or the budget is spent) the candidate is committed
+   once and the panel paints once, through the same render decision a single
+   swap used. The pure pieces (candidate step, ordinal, commit, the strip's
+   picture, the paint-owed policy) are tested where they live; these cases pin
+   what the LOOP does with them. Quiet window and budget are the test build's
+   own figures (test/CMakeLists.txt), which are not the Kconfig defaults, so a
+   literal at a call site fails here. */
+
+#define SWAP_Q ((uint32_t)CONFIG_MAGTAG_SWAP_COUNT_QUIET_MS)
+#define SWAP_BUDGET ((uint32_t)CONFIG_MAGTAG_SWAP_COUNT_BUDGET_MS)
+
+/* THE DEFAULT IS PUT BACK ON EVERY EXIT, and before the commit: the last
+   refractory figure set for C and the last settle set for C are the defaults,
+   and both precede the commit (EV_SELECT_SLOT is called on a lap home too: it
+   is the call that refuses). Moving the restore after the commit, or doing it
+   only when the commit succeeds, is exactly what this catches. */
+static void flow_assert_swap_guard_put_back_before_the_commit(void) {
+    TEST_ASSERT_GREATER_THAN_INT(0, flow_refractory_n);
+    TEST_ASSERT_GREATER_THAN_INT(0, flow_settle_n);
+    TEST_ASSERT_EQUAL_INT(BTN_C, flow_refractory_btn[flow_refractory_n - 1]);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(BUTTON_LATCH_REFRACTORY_US, flow_refractory_us[flow_refractory_n - 1],
+                                    "the last refractory figure set for C is not the default");
+    TEST_ASSERT_EQUAL_INT(BTN_C, flow_settle_btn[flow_settle_n - 1]);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(BUTTON_LATCH_RELEASE_SETTLE_US, flow_settle_us[flow_settle_n - 1],
+                                    "the last settle set for C is not the default");
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at_nth(EV_SWAP_REFRACTORY, flow_refractory_n) < flow_log_at(EV_SELECT_SLOT),
+                             "the refractory default came back after the commit");
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at_nth(EV_SWAP_SETTLE, flow_settle_n) < flow_log_at(EV_SELECT_SLOT),
+                             "the settle default came back after the commit");
+}
+
+static void flow_arm_swap_wake(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_wakeup_btn = BTN_C;
+    flow_select_ok = true;
+    flow_state = TIMER_IDLE;
+    flow_state_at_select = TIMER_IDLE;
+}
+
+static void flow_enable_all_timers(void) {
+    for (int i = 0; i < TIMER_SLOT_COUNT; i++)
+        flow_slot_enabled[i] = true;
+}
+
+/* BEFORE / AFTER for the owner, pinned. A lone C press used to paint straight
+   after the dispatch (0 ms between the press and the commit; test_a_swap_
+   lights_nothing_opens_nothing_and_leaves_the_clock_alone pins the dispatch
+   it still has for latched presses). It now waits one quiet window, because
+   one press cannot be told from the first of several until it has passed. */
+void test_swap1_a_lone_c_press_commits_once_after_the_quiet_window_and_paints_once(void) {
+    flow_arm_swap_wake();
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_NEXT));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(1, flow_active_slot); /* the next enabled timer from Screen */
+    TEST_ASSERT_EQUAL_INT(1, flow_count_n);
+    TEST_ASSERT_EQUAL_UINT8(2, flow_count_seen[0]); /* Screen = 1, so the next is 2 */
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_count_at[0], "the count frame waited for something");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(SWAP_Q, flow_select_slot_at_ms, "a lone press must wait exactly one quiet window");
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH));
+}
+
+/* The plan's central bullet, and decision 9: N presses are ONE commit and ONE
+   paint, and in the ordinary case that paint is a PARTIAL. The window slides,
+   so the commit lands one window after the LAST press. */
+void test_swap2_n_presses_are_one_commit_and_one_partial_paint(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 240);
+    flow_burst_add(BTN_C, 400);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(3, flow_burst_delivered, "a press was never delivered");
+    TEST_ASSERT_EQUAL_INT(4, flow_count_n);
+    const uint8_t want[4] = {2, 3, 4, 5}; /* the ordinal after the wake press and each of three more */
+    const uint32_t at[4] = {0, 100, 240, 400};
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_UINT8(want[i], flow_count_seen[i]);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(at[i], flow_count_at[i], "a frame did not land on its own press");
+    }
+    TEST_ASSERT_EQUAL_INT(4, flow_active_slot); /* moved once, to where the count ended */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(400 + SWAP_Q, flow_select_slot_at_ms, "the window did not slide on each press");
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_PARTIAL), "an ordinary swap gesture was not a partial");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_FULL_REFRESH), "nothing here promotes it to full");
+}
+
+/* THE COMMIT PAINTS THE CLOCK AS IT IS WHEN THE GESTURE ENDS, not as it was
+   when the press arrived. The wake read the clock before the gesture, and the
+   gesture then waits 1 to 9 s at the defaults: a count that crosses a minute boundary must
+   paint the new minute (the chore coalescer and the D arm re-read for the
+   same reason). The harness clock advances with the gesture's delays. */
+void test_swap3a_a_gesture_that_crosses_a_minute_paints_the_minute_it_ended_in(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    mock_time_set(flow_at(15, 0) - 1); /* 14:59:59, with the delay carry cleared */
+    flow_burst_add(BTN_C, 400);
+    flow_burst_add(BTN_C, 800);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+    TEST_ASSERT_EQUAL_INT(1, flow_partial_n);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(flow_at(15, 0), flow_partial_at[0],
+                                    "the commit's paint carried the clock from before the gesture");
+}
+
+void test_swap3_the_candidate_wraps_through_screen(void) {
+    flow_arm_swap_wake();
+    flow_active_slot = FLOW_PIANO; /* the last enabled timer */
+    flow_burst_add(BTN_C, 100);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_count_n);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, flow_count_seen[0], "the first step off the last timer is Screen, ordinal 1");
+    TEST_ASSERT_EQUAL_UINT8(2, flow_count_seen[1]);
+    TEST_ASSERT_EQUAL_INT(1, flow_active_slot);
+}
+
+/* A COUNT THAT COMES ROUND PAST WHERE IT STARTED KEEPS GOING, and a tap that
+   lands exactly as the window lapses still counts. From the last timer, four
+   candidates on a three-timer lap: Screen, slot 1, Piano (the start, passed
+   and not stopped at), Screen. Each tap lands one full quiet window after the
+   one before it, so the take that ends each window is the one that finds it;
+   the commit is the last candidate, one window after the last tap (4 x 410 ms
+   is inside the test build's 1750 ms budget, so the window ends it). */
+void test_swap3b_a_slow_count_passes_its_start_and_commits_where_it_ends(void) {
+    _Static_assert(4u * CONFIG_MAGTAG_SWAP_COUNT_QUIET_MS < CONFIG_MAGTAG_SWAP_COUNT_BUDGET_MS,
+                   "the budget would end this count before its last window");
+    _Static_assert((int64_t)CONFIG_MAGTAG_SWAP_COUNT_QUIET_MS * 1000 > BUTTON_LATCH_SWAP_REFRACTORY_US,
+                   "the first tap, one window after arming, would meet the wake press's refractory window");
+    flow_arm_swap_wake();
+    flow_active_slot = FLOW_PIANO;
+    flow_edge_clock_is_real = true;
+    for (int i = 1; i <= 3; i++)
+        flow_burst_add(BTN_C, (int32_t)(i * SWAP_Q));
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(3, flow_burst_delivered, "a press was never delivered");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(4, flow_count_n, "a tap at the window's edge, or the one on the start, was lost");
+    const uint8_t want[4] = {1, 2, 3, 1}; /* Screen, slot 1, Piano (the start), Screen */
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_UINT8(want[i], flow_count_seen[i]);
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)i * SWAP_Q, flow_count_at[i]);
+    }
+    TEST_ASSERT_EQUAL_INT_MESSAGE(FLOW_SCREEN, flow_active_slot,
+                                  "the count stopped at its start instead of going round");
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_UINT32(4u * SWAP_Q, flow_select_slot_at_ms);
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+}
+
+/* A full lap lands on the start: no state write, no paint, strip put back. */
+void test_swap4_a_full_lap_commits_nothing_paints_nothing_and_puts_the_strip_back(void) {
+    flow_arm_swap_wake(); /* three timers: wake press, then two more, is a lap */
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(3, flow_count_n);
+    TEST_ASSERT_EQUAL_UINT8(1, flow_count_seen[2]); /* home: Screen's own number */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(FLOW_SCREEN, flow_active_slot, "a lap changed the selection");
+    TEST_ASSERT_EQUAL_INT(0, FLOW_RENDERS());
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_FULL_REFRESH));
+    /* THE STRIP IS PUT BACK, in this order: the last count frame, then the
+       wipe, then the state pixel again. */
+    const int last_count = flow_log_at_nth(EV_SWAP_COUNT, flow_log_count(EV_SWAP_COUNT));
+    TEST_ASSERT_GREATER_THAN_INT(0, flow_log_count(EV_PIXELS_OFF));
+    TEST_ASSERT_TRUE(last_count < flow_log_at(EV_PIXELS_OFF));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_PIXELS_OFF) < flow_log_at_nth(EV_LED, 2),
+                             "the state pixel was not repainted after the count was wiped");
+    flow_assert_swap_guard_put_back_before_the_commit(); /* a lap home puts the default back too */
+}
+
+/* ...unless something else this wake owes the glass a paint. */
+void test_swap5_a_full_lap_still_paints_when_the_day_rolled_over(void) {
+    flow_arm_swap_wake();
+    /* The REAL rollover handler records the roll: a snapshot that does not
+       restore means a genuine date change, which resets the day. Setting the
+       flag by hand here is what let deleting the production assignment pass. */
+    flow_new_day = true;
+    flow_restore_ok = false;
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+}
+
+/* A LAP HOME THAT PAINTS NOTHING, THEN A JOIN THAT CHANGES THE PANEL: the
+   repaint is the wake's ONE paint, and its kind is judged from the timer state
+   (no frame of the gesture's own exists to compare against), not from a screen
+   the skipped render never built. Passing the gesture's `paint` as the
+   post-join repaint's `have_shown` is what this pins: the repaint would then
+   compare against a screen kind that was never painted and promote to a full
+   refresh. Two cases, because on the ordinary screen the never-painted value
+   happens to equal the real one; a break's inverted layout does not. */
+void test_swap5a_a_lap_home_then_a_join_that_changes_the_panel_paints_once_and_partial(void) {
+    flow_arm_swap_wake();
+    flow_net_open = true;
+    flow_net_finish = NET_FINISH_CHANGED;
+    s_event_publish_owed = true; /* a window is owed, so the tail opens one */
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot); /* it was a lap */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_MAKE_STATE), "only the join's repaint assembled a frame");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH),
+                                  "exactly one paint: the join's repaint");
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_FULL_REFRESH));
+}
+
+void test_swap5b_the_same_during_a_break_repaints_partial_not_full(void) {
+    flow_arm_swap_wake();
+    flow_state = TIMER_BREAK;
+    flow_state_at_select = TIMER_BREAK;
+    flow_net_open = true;
+    flow_net_finish = NET_FINISH_CHANGED;
+    s_event_publish_owed = true;
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_MAKE_STATE), "only the join's repaint assembled a frame");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH),
+                                  "exactly one paint: the join's repaint");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_FULL_REFRESH),
+                                  "the repaint compared against a screen the skipped render never built");
+}
+
+void test_swap6_a_full_lap_still_paints_a_break_end_the_glass_has_not_shown(void) {
+    flow_arm_swap_wake();
+    s_break_ended = true;
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+}
+
+/* Budget exhaustion commits what it has, and does not wait out the window. */
+void test_swap7_budget_exhaustion_commits_the_candidate_it_has_reached(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    for (int i = 1; i <= 16; i++)
+        flow_burst_add(BTN_C, i * 100);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    /* presses every 100 ms never let a 410 ms window lapse, so only the
+       budget ends it — exactly at the budget, not a window past it. */
+    TEST_ASSERT_EQUAL_UINT32(SWAP_BUDGET, flow_select_slot_at_ms);
+    TEST_ASSERT_EQUAL_INT(17, flow_count_n);                        /* the wake press and sixteen more */
+    TEST_ASSERT_EQUAL_INT(17 % TIMER_SLOT_COUNT, flow_active_slot); /* lap of five */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+    flow_assert_swap_guard_put_back_before_the_commit(); /* a spent budget puts it back too */
+}
+
+/* Refused while the active timer is RUNNING: today's feedback, no gesture. */
+void test_swap8_c_is_refused_while_the_active_timer_is_running(void) {
+    flow_arm_swap_wake();
+    flow_state = TIMER_RUNNING;
+    flow_burst_add(BTN_C, 100);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_refractory_n, "the short window was installed for a refused press");
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, FLOW_RENDERS(), "a refused press keeps today's single repaint");
+}
+
+void test_swap9_with_no_extra_timers_c_behaves_as_it_did(void) {
+    flow_arm_swap_wake();
+    flow_slot_enabled[1] = false;
+    flow_slot_enabled[2] = false;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(0, flow_refractory_n);
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+}
+
+/* C in Chores mode is the second chore tick and never opens a gesture. */
+void test_swap10_c_in_chores_mode_is_a_tick_and_opens_no_gesture(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_C);
+    flow_select_ok = true; /* armed: a fall-through to the swap would be loud */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(1, flow_log_count(EV_CHORE_ACK));
+    TEST_ASSERT_EQUAL_INT(1, flow_ack_idx);
+    TEST_ASSERT_EQUAL_INT(0, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_refractory_n, "C kept its 300 ms window in Chores mode");
+}
+
+/* A mode toggle within the wake: A is the wake press, then C. C is not a swap
+   there (the checklist is the screen, and no ack has applied yet), and it must
+   not open a gesture or touch its window. */
+void test_swap11_a_mode_toggle_wake_never_opens_a_swap_gesture_for_a_later_c(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_mode = APP_MODE_TIMERS;
+    flow_chore_count = 3;
+    flow_wakeup_btn = BTN_A;
+    flow_select_ok = true;
+    flow_burst_add(BTN_C, 100);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(APP_MODE_CHORES, (int)flow_mode);
+    TEST_ASSERT_EQUAL_INT(0, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(0, flow_refractory_n);
+}
+
+/* A swap during a Screen Break is allowed, and crosses the full-screen
+   inversion, so its paint is a FULL — the existing promotion, unchanged. */
+void test_swap12_a_swap_during_a_screen_break_is_allowed_and_paints_full(void) {
+    flow_arm_swap_wake();
+    flow_state = TIMER_BREAK;
+    flow_state_at_select = TIMER_IDLE;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(1, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_FULL_REFRESH));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+}
+
+void test_swap13_landing_on_an_expired_timer_does_not_refire_its_alert(void) {
+    flow_arm_swap_wake();
+    flow_state_at_select = TIMER_EXPIRED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+}
+
+/* OTHER BUTTONS DURING THE GESTURE stay latched while it runs — neither
+   ending it, nor joining it, nor stretching its window — and are then dropped
+   by the handler's existing stale-edge drain, exactly as a B made during any
+   other Timers-mode button wake is. Nothing acts on them. */
+void test_swap14_other_buttons_pressed_mid_gesture_stay_latched_and_are_then_dropped(void) {
+    flow_arm_swap_wake();
+    flow_b_result = BTN_B_STARTED; /* armed: acting on the B would be loud */
+    flow_burst_add(BTN_B, 100);
+    flow_burst_add(BTN_D, 160);
+    flow_burst_add(BTN_A, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(3, flow_burst_delivered);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE((1u << BTN_B) | (1u << BTN_D) | (1u << BTN_A), flow_latch_mask_at_select,
+                                    "the gesture consumed another button's press");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(SWAP_Q, flow_select_slot_at_ms, "another button's press moved the window");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_count_n, "another button's press joined the count");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_B_APPLY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_A_APPLY)); /* nor did the A act, though C was the wake press */
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, flow_latch_residue(), "a mid-gesture press survived the drain");
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+}
+
+/* WHEN THE SHORT WINDOW IS IN FORCE: installed when the gesture opens, put
+   back when it closes, C only, and never in the cases above where no gesture
+   opens (8-11 assert that). */
+void test_swap15_the_short_window_is_installed_for_c_only_while_the_gesture_runs(void) {
+    flow_arm_swap_wake();
+    flow_burst_add(BTN_C, 100);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_refractory_n);
+    TEST_ASSERT_EQUAL_INT(BTN_C, flow_refractory_btn[0]);
+    TEST_ASSERT_EQUAL_INT64(BUTTON_LATCH_SWAP_REFRACTORY_US, flow_refractory_us[0]);
+    TEST_ASSERT_EQUAL_INT(BTN_C, flow_refractory_btn[1]);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(BUTTON_LATCH_REFRACTORY_US, flow_refractory_us[1],
+                                    "the default was not put back for the rest of the wake");
+    TEST_ASSERT_TRUE(flow_log_at_nth(EV_SWAP_REFRACTORY, 1) < flow_log_at(EV_SWAP_COUNT));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at_nth(EV_SWAP_REFRACTORY, 2) > flow_log_at_nth(EV_SWAP_COUNT, 2),
+                             "the default came back before the gesture ended");
+    flow_assert_swap_guard_put_back_before_the_commit();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_restamp_n, "the running press is restamped once, when the guard goes in");
+    TEST_ASSERT_EQUAL_INT(BTN_C, flow_restamp_btn);
+}
+
+/* THE SETTLE TRAVELS WITH THE WINDOW: installed when the gesture opens, put
+   back with it on the way out, C only. */
+void test_swap15b_the_gesture_settle_is_installed_and_put_back_with_the_window(void) {
+    flow_arm_swap_wake();
+    flow_burst_add(BTN_C, 100);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_settle_n);
+    TEST_ASSERT_EQUAL_INT(BTN_C, flow_settle_btn[0]);
+    TEST_ASSERT_EQUAL_INT64(BUTTON_LATCH_SWAP_SETTLE_US, flow_settle_us[0]);
+    TEST_ASSERT_EQUAL_INT(BTN_C, flow_settle_btn[1]);
+    TEST_ASSERT_EQUAL_INT64(BUTTON_LATCH_RELEASE_SETTLE_US, flow_settle_us[1]);
+    TEST_ASSERT_TRUE(flow_log_at_nth(EV_SWAP_SETTLE, 1) < flow_log_at(EV_SWAP_COUNT));
+    TEST_ASSERT_TRUE(flow_log_at_nth(EV_SWAP_SETTLE, 2) > flow_log_at_nth(EV_SWAP_COUNT, 2));
+}
+
+/* A TAP RHYTHM THE LONG WINDOW WOULD HALVE. Presses 160 ms apart; the 300 ms
+   default would refuse every other one (320 -> 480 is 160 ms) and count three,
+   not four. */
+void test_swap16_taps_160_ms_apart_all_count_under_the_short_window(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    flow_edge_clock_is_real = true;
+    flow_burst_add(BTN_C, 320);
+    flow_burst_add(BTN_C, 480);
+    flow_burst_add(BTN_C, 640);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(4, flow_count_n, "a 160 ms tap was lost to the refractory window");
+    TEST_ASSERT_EQUAL_INT(4, flow_active_slot);
+}
+
+/* THE TAP RIGHT AFTER THE WAKE PRESS COUNTS. The wake press was seeded when the
+   buttons armed (the run's start here), and the gesture gives it the short
+   window when it opens, the same as every press it counts. A person tapping
+   every 200 ms has the next tap land 200 ms after arming: the seed's 300 ms
+   default would refuse it, and four taps would count three. */
+void test_swap16b_a_tap_200_ms_after_the_buttons_arm_counts(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    flow_edge_clock_is_real = true;
+    flow_burst_add(BTN_C, 200);
+    flow_burst_add(BTN_C, 400);
+    flow_burst_add(BTN_C, 600);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(3, flow_burst_delivered);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(4, flow_count_n, "the tap after the wake press met the seed's 300 ms window");
+    TEST_ASSERT_EQUAL_INT(4, flow_active_slot);
+}
+
+/* ONE TAP IS ONE COUNT, for the wake press too — the failure here is skipping
+   two timers for one press, now that the wake press carries the short window.
+   The pad is still HELD when the buttons arm (a press that outlasts the boot),
+   so the release gate is shut. It comes up at 200 ms; the poll there reads it
+   up in a high phase of the ringing and reopens the gate, and the next bounce
+   edge lands at the 220 poll: past the 120 ms window (measured from arming),
+   past the default 10 ms settle, inside the gesture's 30 ms. Only the settle
+   the gesture gave the seeded press refuses it. The tap at 400 is real and
+   counts, which is what keeps the refusal from being vacuous. */
+void test_swap17_a_wake_press_release_bounce_after_a_reopening_sample_never_counts(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    flow_edge_clock_is_real = true;
+    flow_held_now = (uint8_t)(1u << BTN_C); /* still down when the buttons arm */
+    flow_hold_mask = (uint8_t)(1u << BTN_C);
+    flow_hold_from_ms = 0;
+    flow_hold_to_ms = 200;
+    flow_burst_add(BTN_C, 210); /* the bounce, delivered at the 220 poll */
+    flow_burst_add(BTN_C, 400); /* a real second tap */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_burst_delivered);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_count_n, "the wake press's release bounce counted as another press");
+    TEST_ASSERT_EQUAL_INT(2, flow_active_slot);
+}
+
+/* ...and when the wake press was a quick tap, already up when the buttons arm:
+   arming reads the pad up and anchors the settle there, and the 120 ms window
+   runs from the same instant, so any ringing left over from a release that
+   finished before arming has to outlast both. An edge 100 ms on is refused. */
+void test_swap17b_a_wake_tap_already_up_at_arming_does_not_count_twice(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    flow_edge_clock_is_real = true;
+    flow_burst_add(BTN_C, 100); /* ringing, not a tap: inside the 120 ms window */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_burst_delivered);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_count_n, "an edge inside the wake press's window counted");
+    TEST_ASSERT_EQUAL_INT(1, flow_active_slot);
+}
+
+/* A bounce one poll after a counted tap lands 20 ms on, well inside the short
+   window: it is the WINDOW that refuses it (the pad here reads up throughout,
+   so the settle anchor and the window both stand from the same instant, and
+   the next case is the one that isolates the settle). */
+void test_swap18_a_bounce_one_poll_after_a_counted_tap_never_counts(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    flow_edge_clock_is_real = true;
+    flow_burst_add(BTN_C, 320); /* a real second tap */
+    flow_burst_add(BTN_C, 340); /* its bounce, one poll later: inside the short window */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_count_n);
+}
+
+/* A TAP HELD PAST THE SHORT WINDOW: the case the 120 ms window alone does not
+   cover, and the first in this suite to hold the pad inside a gesture
+   (flow_held_now is non-zero from 320 to 500 ms). The second tap lands at 320
+   and the pad stays down 180 ms, past the 120 ms window; the poll at 500 reads
+   it up in a high phase of the release ringing, and the next bounce edge lands
+   20 ms after that sample — outside the default 10 ms settle, inside the
+   gesture's 30. Counted, it would skip a timer for one tap. */
+void test_swap19_a_held_tap_whose_release_rings_past_the_default_settle_counts_once(void) {
+    flow_arm_swap_wake();
+    flow_enable_all_timers();
+    flow_edge_clock_is_real = true;
+    flow_burst_add(BTN_C, 320);
+    flow_hold_mask = (uint8_t)(1u << BTN_C);
+    flow_hold_from_ms = 320;
+    flow_hold_to_ms = 500;
+    flow_burst_add(BTN_C, 510); /* delivered at the 520 poll: 20 ms after the 500 sample */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_button());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_burst_delivered);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_count_n, "the release bounce of a held tap counted as another press");
+    TEST_ASSERT_EQUAL_INT(2, flow_active_slot);
+}
+
+/* ---- the SAME gesture on a tick wake --------------------------------------
+
+   A C that was latched while the device was awake (a minute tick's sync, its
+   grid wait, its render) is taken by the tick wake's latch drain and opens the
+   same gesture, under the same conditions as the wake press: Timers mode, the
+   active timer not RUNNING, at least one extra timer. It is the one
+   implementation (wake_flow_counted_swap), so these cases pin the entry and
+   the differences: the minute's own render has already painted the glass, so
+   nothing else is owed by a lap home, and a refusal does nothing at all (no
+   strip, no wait, no repaint) as a refused latched press always did. Presses
+   made BEFORE the drain collapse into the one the latch holds; only presses
+   made after the gesture opens are counted. */
+
+static void flow_arm_swap_tick(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_wakeup_btn = BTN_NONE;
+    flow_select_ok = true;
+    flow_state = TIMER_IDLE;
+    flow_state_at_select = TIMER_IDLE;
+    flow_press(BTN_C); /* made while the wake was awake: latched before the drain */
+}
+
+void test_swap20_a_latched_c_on_a_tick_wake_opens_the_gesture_and_commits_once(void) {
+    flow_arm_swap_tick();
+    flow_enable_all_timers();
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 240);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_NEXT));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(3, flow_count_n);
+    TEST_ASSERT_EQUAL_UINT8(2, flow_count_seen[0]);
+    TEST_ASSERT_EQUAL_UINT8(4, flow_count_seen[2]);
+    TEST_ASSERT_EQUAL_INT(3, flow_active_slot);
+    TEST_ASSERT_EQUAL_UINT32(240 + SWAP_Q, flow_select_slot_at_ms);
+    /* the minute's own render, and the one commit paint */
+    TEST_ASSERT_EQUAL_INT(2, FLOW_RENDERS());
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH));
+    flow_assert_swap_guard_put_back_before_the_commit();
+}
+
+void test_swap21_a_lap_home_on_a_tick_wake_paints_nothing_beyond_the_minute(void) {
+    flow_arm_swap_tick(); /* three timers: the latched press, then two more, is a lap */
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(3, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, FLOW_RENDERS(), "a lap home painted again after the minute's own render");
+    TEST_ASSERT_GREATER_THAN_INT(0, flow_log_count(EV_PIXELS_OFF)); /* the strip is put back */
+    flow_assert_swap_guard_put_back_before_the_commit();
+}
+
+/* A break that ended, or a day that rolled, earlier in a TICK wake was carried
+   by the minute's render (it ran after both), so neither re-owes a paint. */
+void test_swap22_a_lap_home_on_a_tick_wake_after_a_break_end_or_a_rollover_paints_nothing_more(void) {
+    flow_arm_swap_tick();
+    s_break_ended = true;
+    s_day_rolled = true;
+    flow_burst_add(BTN_C, 100);
+    flow_burst_add(BTN_C, 200);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT(1, FLOW_RENDERS());
+}
+
+void test_swap23_a_latched_c_on_a_tick_wake_with_no_extra_timer_does_nothing(void) {
+    flow_arm_swap_tick();
+    flow_slot_enabled[1] = false;
+    flow_slot_enabled[2] = false;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_NEXT));
+    TEST_ASSERT_EQUAL_INT(0, flow_refractory_n);
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, FLOW_RENDERS(), "a refused latched press repainted");
+}
+
+void test_swap24_a_latched_c_on_a_tick_wake_is_refused_while_the_active_timer_runs(void) {
+    flow_arm_swap_tick();
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = flow_at(18, 0);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_NEXT));
+    TEST_ASSERT_EQUAL_INT(0, flow_refractory_n);
+    TEST_ASSERT_EQUAL_INT(FLOW_SCREEN, flow_active_slot);
+}
+
+void test_swap25_a_latched_c_in_chores_mode_on_a_tick_wake_is_a_tick_and_opens_no_gesture(void) {
+    flow_tick_clock(flow_at(15, 0));
+    flow_arm_chore_wake(BTN_NONE);
+    flow_select_ok = true;
+    flow_press(BTN_C);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(0, flow_count_n);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_SLOT));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_NEXT));
+    TEST_ASSERT_EQUAL_INT(0, flow_refractory_n);
+}
+
+/* THE CLOCK THE COMMIT PAINTS is the one at the end of the gesture on this
+   path too. The paints are the minute's own (at 15:00:00) and the commit's,
+   1.21 s later. */
+void test_swap26_a_tick_wake_gesture_paints_the_clock_it_ended_with(void) {
+    flow_arm_swap_tick();
+    flow_enable_all_timers();
+    flow_burst_add(BTN_C, 400);
+    flow_burst_add(BTN_C, 800);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(2, flow_partial_n);
+    TEST_ASSERT_EQUAL_INT64(flow_at(15, 0), flow_partial_at[0]);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(flow_at(15, 0) + 1, flow_partial_at[1],
+                                    "the commit's paint carried the clock from before the gesture");
+}
+
+/* A C made in the render-grid wait: the pause poll takes B only, so it sits in
+   the latch until the drain, which opens the gesture there. */
+void test_swap27_a_c_pressed_in_the_grid_wait_opens_the_gesture_at_the_drain(void) {
+    flow_tick_clock(flow_at(14, 59) + 40); /* 20 s of grid wait to the :00 */
+    flow_wakeup_btn = BTN_NONE;
+    flow_select_ok = true;
+    flow_state = TIMER_IDLE;
+    flow_state_at_select = TIMER_IDLE;
+    flow_enable_all_timers();
+    flow_deferred_press_btn = BTN_C;
+    flow_deferred_press_ms = 5000;
+    flow_burst_add(BTN_C, 20100); /* the grid wait is 20000 ms; this lands in the gesture */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_tick());
+
+    TEST_ASSERT_EQUAL_INT(1, flow_deferred_delivered);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_count_n, "the grid-wait press did not open a counted gesture");
+    TEST_ASSERT_EQUAL_INT(2, flow_active_slot);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_SELECT_NEXT));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_ev_a_b_press_in_the_final_minute_expiry_window_is_repainted_and_published);
+    RUN_TEST(test_ev_a_b_press_in_the_break_tail_start_window_is_repainted_and_published);
+    RUN_TEST(test_ev_a_config_change_in_an_event_window_repaints);
+    RUN_TEST(test_ev_an_alerted_join_is_not_repainted_or_alerted_again);
+    RUN_TEST(test_ev_follow_up_windows_are_bounded);
+    RUN_TEST(test_ev_a_follow_up_window_needs_awake_headroom);
+    RUN_TEST(test_ev_a_reload_owes_a_publish);
+    RUN_TEST(test_ev_the_release_window_follows_the_whole_chore_gesture);
+    RUN_TEST(test_ev_a_pause_on_a_button_wake_publishes_after_the_paint);
+    RUN_TEST(test_ev_a_pause_painted_immediately_means_the_window_is_not_opened_by_the_dispatch);
+    RUN_TEST(test_ev_a_pause_on_a_tick_wake_latched_press_publishes_after_the_paint);
+    RUN_TEST(test_ev_a_pause_after_the_wakes_sync_still_publishes);
+    RUN_TEST(test_ev_a_pause_in_the_grid_wait_publishes_after_the_render);
+    RUN_TEST(test_ev_a_pause_in_the_final_minute_publishes_after_the_refresh);
+    RUN_TEST(test_ev_a_pause_with_no_window_available_still_paints_and_sleeps);
+    RUN_TEST(test_ev_an_event_window_is_refused_while_a_lock_holds_the_device);
+    RUN_TEST(test_ev_the_final_minute_expiry_publishes_after_the_alert);
+    RUN_TEST(test_ev_an_expiry_found_by_a_tick_wake_publishes_after_the_alert);
+    RUN_TEST(test_ev_an_expiry_then_break_publishes_between_the_alert_and_the_break);
+    RUN_TEST(test_ev_an_expiry_in_a_button_render_shares_the_tails_single_window);
+    RUN_TEST(test_ev_an_expiry_alert_after_the_join_publishes_for_itself);
+    RUN_TEST(test_ev_the_release_edge_publishes_after_the_chime_and_the_paint);
+    RUN_TEST(test_ev_a_plain_tick_does_not_publish_the_ack);
+    RUN_TEST(test_ev_a_refused_ack_publishes_nothing);
+    RUN_TEST(test_ev_a_latched_release_on_a_tick_wake_publishes_after_the_chime_and_paint);
+    RUN_TEST(test_ev_a_release_in_the_repaint_tail_publishes_after_its_paint);
+    RUN_TEST(test_ev_a_start_made_in_the_join_poll_publishes_after_the_wakes_render);
+    RUN_TEST(test_ev_a_latched_start_after_the_wakes_sync_publishes_after_the_paint);
+    RUN_TEST(test_ev_a_latched_start_on_an_unsynced_wake_opens_exactly_one_window);
+    RUN_TEST(test_ev_a_running_start_gap_window_syncs_the_clock_and_shifts_the_expiry);
+    RUN_TEST(test_ev_a_break_tail_start_publishes_after_its_render);
+    RUN_TEST(test_ev_a_break_tail_pause_publishes_too);
+    RUN_TEST(test_ev_an_open_window_absorbs_the_owed_publish);
+    RUN_TEST(test_ev_an_owed_publish_is_spent_by_the_first_window_that_serves_it);
+    RUN_TEST(test_ev_pause_and_release_in_one_wake_share_one_window);
+    RUN_TEST(test_ev_a_break_start_in_the_tail_still_publishes_the_owed_event_first);
     RUN_TEST(test_deepsleep_is_the_healthy_reason);
     RUN_TEST(test_poweron_and_external_reset);
     RUN_TEST(test_software_reset);
@@ -12012,7 +14528,7 @@ int main(void) {
     RUN_TEST(test_row18_the_refusal_reads_the_before_parameter_not_timer_get_state);
     RUN_TEST(test_button_b_on_a_non_reloadable_expired_slot_is_refused_by_the_map);
     RUN_TEST(test_a_start_applies_the_map_at_the_callers_clock);
-    RUN_TEST(test_a_start_holds_the_pre_press_colour_before_the_led);
+    RUN_TEST(test_a_start_flips_the_strip_with_no_pre_press_hold);
     RUN_TEST(test_a_start_acks_before_it_opens_the_window);
     RUN_TEST(test_a_start_hands_the_caller_the_post_window_clock);
     RUN_TEST(test_a_start_without_a_window_still_re_reads_the_clock);
@@ -12046,7 +14562,7 @@ int main(void) {
     RUN_TEST(test_the_break_tail_never_lets_a_latched_a_press_swallow_a_b_press);
     RUN_TEST(test_a_lone_refused_a_press_in_the_break_tail_is_consumed_and_ignored);
     RUN_TEST(test_the_break_tail_lets_button_c_move_to_another_timer);
-    RUN_TEST(test_the_break_tail_never_opens_a_second_network_window);
+    RUN_TEST(test_the_break_tail_opens_no_window_ahead_of_its_render);
     RUN_TEST(test_the_break_tail_hands_the_render_the_clock_the_action_left);
     RUN_TEST(test_a_refused_press_in_the_break_tail_neither_lights_nor_renders);
     RUN_TEST(test_the_break_tail_lights_the_pixels_before_it_renders);
@@ -12082,6 +14598,16 @@ int main(void) {
     RUN_TEST(test_the_expiry_alert_runs_the_expiry_alarm_not_the_break_one);
     RUN_TEST(test_the_expiry_alert_effect_order_is_pinned_end_to_end);
     RUN_TEST(test_the_expiry_alert_returns_to_its_caller);
+    RUN_TEST(test_the_expiry_alert_ends_the_timesup_episode_after_its_screen_is_replaced);
+    RUN_TEST(test_each_expiry_alert_ends_the_timesup_episode_again);
+    RUN_TEST(test_a_break_end_ends_the_break_episode_once_and_no_other);
+    RUN_TEST(test_a_break_that_ends_silently_still_ends_its_episode);
+    RUN_TEST(test_the_break_end_repaint_ends_the_break_episode_before_it_paints);
+    RUN_TEST(test_a_break_still_running_does_not_end_its_episode);
+    RUN_TEST(test_a_wake_with_no_break_ends_no_episode);
+    RUN_TEST(test_a_break_end_consumed_undrained_still_ends_its_episode);
+    RUN_TEST(test_a_break_start_ends_any_stale_break_episode_before_painting);
+    RUN_TEST(test_a_break_that_is_not_due_ends_no_episode);
     RUN_TEST(test_a_wake_on_the_same_day_rolls_nothing_over);
     RUN_TEST(test_the_new_day_check_reads_the_clock_it_was_handed);
     RUN_TEST(test_row13_a_valid_same_day_snapshot_beats_the_reset);
@@ -12090,6 +14616,8 @@ int main(void) {
     RUN_TEST(test_the_rollover_hands_the_corrected_clock_back_to_the_caller);
     RUN_TEST(test_the_recorded_date_is_the_corrected_clock_too);
     RUN_TEST(test_a_rollover_whose_window_never_syncs_still_resets_the_day);
+    RUN_TEST(test_a_rollover_the_synced_clock_takes_back_keeps_the_day);
+    RUN_TEST(test_the_rollover_rechecks_the_day_against_the_corrected_clock);
     RUN_TEST(test_yesterdays_summary_is_queued_before_anything_is_reset);
     RUN_TEST(test_the_summary_carries_the_stored_date_and_the_days_screen_usage);
     RUN_TEST(test_the_summary_reads_the_extra_slots_not_the_screen_slot);
@@ -12162,6 +14690,22 @@ int main(void) {
     RUN_TEST(test_row9_the_break_interval_is_read_once_before_the_loop);
     RUN_TEST(test_row9_a_zero_break_interval_is_never_asked_of_the_balance);
     RUN_TEST(test_the_watch_falls_back_to_the_compile_time_break_interval);
+    RUN_TEST(test_tie_final_minute_the_break_swallows_the_expiry_alarm);
+    RUN_TEST(test_tie_final_minute_with_breaks_disabled_plays_the_expiry_alarm);
+    RUN_TEST(test_tie_final_minute_a_break_due_only_after_the_expiry_is_not_pulled_forward);
+    RUN_TEST(test_tie_final_minute_a_break_due_earlier_keeps_todays_behaviour);
+    RUN_TEST(test_tie_final_minute_the_bedtime_branch_also_swallows_the_expiry);
+    RUN_TEST(test_tie_button_wake_render_the_break_swallows_the_expiry_alarm);
+    RUN_TEST(test_tie_button_wake_render_without_a_due_break_plays_the_expiry_alarm);
+    RUN_TEST(test_tie_post_join_reconcile_the_break_swallows_the_expiry_alarm);
+    RUN_TEST(test_tie_tick_wake_the_break_swallows_the_expiry_alarm);
+    RUN_TEST(test_tie_tick_wake_without_a_due_break_plays_the_expiry_alarm);
+    RUN_TEST(test_tie_late_wake_fast_path_gate_swallows_the_expiry_and_owes_the_publish);
+    RUN_TEST(test_a_break_that_swallowed_nothing_owes_no_publish);
+    RUN_TEST(test_tie_button_wake_finish_or_break_gate_swallows_the_expiry_and_serves_the_publish);
+    RUN_TEST(test_a_late_found_expiry_short_of_the_interval_plays_the_expiry_alarm);
+    RUN_TEST(test_tie_final_minute_swallow_clears_the_countdown_pixels_before_the_break);
+    RUN_TEST(test_tie_the_swallowed_breaks_end_does_not_alarm);
     RUN_TEST(test_the_post_action_render_drains_the_break_before_the_tick);
     RUN_TEST(test_the_post_action_render_ticks_at_the_clock_it_was_handed);
     RUN_TEST(test_button_d_forces_a_full_refresh_the_policy_made_partial);
@@ -12294,8 +14838,8 @@ int main(void) {
     /* M2-T8: the NeoPixel ack sequencing (design §2.5) */
     RUN_TEST(test_t8_a_chore_mode_button_wake_paints_the_pre_press_state_first);
     RUN_TEST(test_t8_the_flip_carries_the_row_the_press_ticked);
-    RUN_TEST(test_t8_the_first_ack_of_a_wake_holds_the_pre_press_state_before_it_flips);
-    RUN_TEST(test_t8_the_ack_hold_is_one_figure_shared_with_button_bs_start);
+    RUN_TEST(test_t8_the_first_ack_of_a_wake_flips_with_no_hold_before_it);
+    RUN_TEST(test_t8_neither_the_chore_ack_nor_button_bs_start_waits_before_the_strip);
     RUN_TEST(test_t8_a_second_ack_in_the_same_wake_flips_with_no_hold);
     RUN_TEST(test_t8_the_flip_reaches_the_pixels_before_the_panel_refresh);
     RUN_TEST(test_t8_a_latched_ack_on_a_tick_wake_leaves_the_strip_dark);
@@ -12308,7 +14852,7 @@ int main(void) {
     RUN_TEST(test_t8_a_second_ack_coalesces_into_the_same_refresh_with_no_break);
     RUN_TEST(test_t8_two_acks_latched_in_one_window_both_land);
     RUN_TEST(test_t8_a_mode_reverted_under_the_wake_stops_routing_presses_to_acks);
-    RUN_TEST(test_t15_a_lone_ack_waits_the_quiet_window_not_the_hold);
+    RUN_TEST(test_t15_a_lone_ack_waits_exactly_the_quiet_window);
     RUN_TEST(test_t8_the_coalescing_window_is_bounded_per_wake);
     RUN_TEST(test_t15_presses_less_than_a_window_apart_share_one_paint);
     RUN_TEST(test_t15_a_press_during_the_paint_waits_a_quiet_window_before_the_repaint);
@@ -12328,7 +14872,10 @@ int main(void) {
     RUN_TEST(test_t12_the_coalescing_loop_polls_at_least_as_often_as_the_debounce);
     RUN_TEST(test_t12_a_mis_press_on_a_full_list_can_be_corrected_in_the_same_wake);
     RUN_TEST(test_t12_a_correction_press_is_accepted_at_a_real_poll_cadence);
+    RUN_TEST(test_a_same_button_press_inside_the_refractory_window_is_lost);
     RUN_TEST(test_t12_release_bounce_on_a_held_button_is_not_a_second_press);
+    RUN_TEST(test_t12_release_bounce_on_a_released_wake_button_is_not_a_second_press);
+    RUN_TEST(test_a_different_button_right_after_the_wake_press_is_applied_at_once);
     RUN_TEST(test_t8_a_wake_with_no_ack_spends_no_coalescing_window);
     RUN_TEST(test_t8_a_running_timer_keeps_its_pixel_even_in_chore_mode);
     RUN_TEST(test_t8_an_empty_chore_list_claims_nothing);
@@ -12487,5 +15034,52 @@ int main(void) {
     RUN_TEST(test_a_press_after_a_no_ssid_crash_enters_setup);
     RUN_TEST(test_the_pixels_go_dark_before_the_session);
     RUN_TEST(test_a_no_ssid_press_in_chore_mode_claims_and_lights_nothing);
+    RUN_TEST(test_chime_fires_on_the_press_that_releases_the_day);
+    RUN_TEST(test_chime_does_not_fire_on_a_non_final_ack);
+    RUN_TEST(test_chime_does_not_fire_on_a_refused_ack);
+    RUN_TEST(test_chime_is_not_replayed_by_untick_and_retick_of_the_last_chore);
+    RUN_TEST(test_chime_fires_when_the_release_grants_nothing);
+    RUN_TEST(test_chime_fires_even_when_the_strip_is_not_lit);
+    RUN_TEST(test_chime_fires_once_through_a_whole_button_wake);
+    RUN_TEST(test_chime_fires_once_after_the_last_strip_paint_of_a_three_ack_gesture);
+    RUN_TEST(test_chime_fires_during_quiet_hours);
+    RUN_TEST(test_chime_never_fires_from_a_day_rollover);
+    RUN_TEST(test_chime_never_fires_from_a_same_day_restore);
+    RUN_TEST(test_chime_never_fires_from_a_tick_wake_in_chore_mode);
+    RUN_TEST(test_chime_never_fires_from_a_non_chore_button_wake);
+    RUN_TEST(test_swap1_a_lone_c_press_commits_once_after_the_quiet_window_and_paints_once);
+    RUN_TEST(test_swap3a_a_gesture_that_crosses_a_minute_paints_the_minute_it_ended_in);
+    RUN_TEST(test_swap5a_a_lap_home_then_a_join_that_changes_the_panel_paints_once_and_partial);
+    RUN_TEST(test_swap5b_the_same_during_a_break_repaints_partial_not_full);
+    RUN_TEST(test_swap2_n_presses_are_one_commit_and_one_partial_paint);
+    RUN_TEST(test_swap3_the_candidate_wraps_through_screen);
+    RUN_TEST(test_swap3b_a_slow_count_passes_its_start_and_commits_where_it_ends);
+    RUN_TEST(test_swap4_a_full_lap_commits_nothing_paints_nothing_and_puts_the_strip_back);
+    RUN_TEST(test_swap5_a_full_lap_still_paints_when_the_day_rolled_over);
+    RUN_TEST(test_swap6_a_full_lap_still_paints_a_break_end_the_glass_has_not_shown);
+    RUN_TEST(test_swap7_budget_exhaustion_commits_the_candidate_it_has_reached);
+    RUN_TEST(test_swap8_c_is_refused_while_the_active_timer_is_running);
+    RUN_TEST(test_swap9_with_no_extra_timers_c_behaves_as_it_did);
+    RUN_TEST(test_swap10_c_in_chores_mode_is_a_tick_and_opens_no_gesture);
+    RUN_TEST(test_swap11_a_mode_toggle_wake_never_opens_a_swap_gesture_for_a_later_c);
+    RUN_TEST(test_swap12_a_swap_during_a_screen_break_is_allowed_and_paints_full);
+    RUN_TEST(test_swap13_landing_on_an_expired_timer_does_not_refire_its_alert);
+    RUN_TEST(test_swap14_other_buttons_pressed_mid_gesture_stay_latched_and_are_then_dropped);
+    RUN_TEST(test_swap15_the_short_window_is_installed_for_c_only_while_the_gesture_runs);
+    RUN_TEST(test_swap15b_the_gesture_settle_is_installed_and_put_back_with_the_window);
+    RUN_TEST(test_swap16_taps_160_ms_apart_all_count_under_the_short_window);
+    RUN_TEST(test_swap16b_a_tap_200_ms_after_the_buttons_arm_counts);
+    RUN_TEST(test_swap17_a_wake_press_release_bounce_after_a_reopening_sample_never_counts);
+    RUN_TEST(test_swap17b_a_wake_tap_already_up_at_arming_does_not_count_twice);
+    RUN_TEST(test_swap18_a_bounce_one_poll_after_a_counted_tap_never_counts);
+    RUN_TEST(test_swap19_a_held_tap_whose_release_rings_past_the_default_settle_counts_once);
+    RUN_TEST(test_swap20_a_latched_c_on_a_tick_wake_opens_the_gesture_and_commits_once);
+    RUN_TEST(test_swap21_a_lap_home_on_a_tick_wake_paints_nothing_beyond_the_minute);
+    RUN_TEST(test_swap22_a_lap_home_on_a_tick_wake_after_a_break_end_or_a_rollover_paints_nothing_more);
+    RUN_TEST(test_swap23_a_latched_c_on_a_tick_wake_with_no_extra_timer_does_nothing);
+    RUN_TEST(test_swap24_a_latched_c_on_a_tick_wake_is_refused_while_the_active_timer_runs);
+    RUN_TEST(test_swap25_a_latched_c_in_chores_mode_on_a_tick_wake_is_a_tick_and_opens_no_gesture);
+    RUN_TEST(test_swap26_a_tick_wake_gesture_paints_the_clock_it_ended_with);
+    RUN_TEST(test_swap27_a_c_pressed_in_the_grid_wait_opens_the_gesture_at_the_drain);
     return UNITY_END();
 }

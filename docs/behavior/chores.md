@@ -86,7 +86,10 @@ instead. The panel goes back to the timer screen by itself only in these cases:
 ## Ticking a chore
 
 On the checklist, **B, C and D tick chores 1, 2 and 3**. Every press
-**toggles**, so pressing the same button again undoes a mis-press. The rows never
+**toggles**, so pressing the same button again undoes a mis-press, as long as
+it is a deliberate second press: the same button pressed again within about
+0.3 s is ignored, which is what stops one tap counting twice. A different
+button is never held off. The rows never
 move. With two chores there is no `✓ 3`, and D does nothing. On the checklist D
 is not a sync button. Press A to get back to the timer screen to sync.
 
@@ -103,7 +106,8 @@ press is answered on the LEDs:
 
 The chore LEDs light only when someone is pressing buttons, and they light
 during quiet hours too, because a tick means somebody is awake at the device.
-There is no sound. A minute wake that repaints the checklist leaves them dark,
+Ticking a chore makes no sound, with one exception: the [reward chime](#reward-chime).
+A minute wake that repaints the checklist leaves them dark,
 but if that wake syncs, the LED above A briefly shows the sync light: blue,
 then green or red. That green is not the gate
 ([Power and sync](power_and_sync.md#the-sync-light)).
@@ -112,6 +116,34 @@ then green or red. That green is not the gate
 button has been pressed for 1.2 seconds, within an 8-second limit, before it
 repaints. Ticking two or three chores in a row therefore shows up in a single
 refresh. A tick made during the repaint is picked up and painted after it.
+
+## Reward chime
+
+When the press that ticks the **last** chore lands, the device can play one short
+jingle. It is chosen in Home Assistant with the **Chores done tone** select
+(`tone_chores`):
+
+| Option | Sound |
+| --- | --- |
+| **Off** (default) | Silence. Off is the default for a fresh device. |
+| Zelda secret | A rising-and-falling "secret discovered" run of eight notes, about a second. |
+| Mario coin | A two-note coin blip, about 0.6 s. |
+| Mario 1-up | Six quick climbing notes, about 0.8 s. |
+
+These are synthesized from note tables, not recordings, so they are recognisable
+rather than identical. The jingles are offered only on this select, never on the
+Expiry, Break or Bed time tone selects.
+
+- **It plays once a day.** It is tied to the release: unticking and re-ticking the
+  last chore does not play it again.
+- **It plays on a day with no gate** (chore-free equal to the allowance) too. The
+  reward is for finishing the list, not for the minutes.
+- **It follows the press only.** Midnight, a restart, a config change or editing
+  the list in Home Assistant never play it.
+- **It uses Alert volume**, so a volume of 0 mutes it.
+- **It is not gated on quiet hours**, like the alarms (which also sound then;
+  only the pixels honour quiet hours). The press means somebody is awake.
+- It plays whether or not the LEDs lit for that press.
 
 ## The day
 
@@ -133,11 +165,14 @@ Home Assistant shows each chore's tick and the counts, but it **cannot tick or
 untick a chore**. The device is the only authority. A mis-press is undone on the
 device, and the history in Home Assistant is the parent's record.
 
-Ticking a chore does not open a network connection. Home Assistant learns about
-the tick at the device's next sync. That is often when the unlocked Screen time
-is started, otherwise the next scheduled sync, which is hourly while nothing is
-running. Pressing D on the timer screen syncs at once. So "Homework done at
-16:04" means the device reported it by 16:04. The entities are listed in the
+Ticking a chore does not open a network connection, except for the tick that
+completes the list: that one releases the withheld Screen time, so the device
+syncs right after the chime and the panel's repaint, and Home Assistant sees
+the release at once. Home Assistant learns about every other tick at the
+device's next sync. That is often when the Screen time is started, otherwise
+the next scheduled sync, which is hourly while nothing is running. Pressing D
+on the timer screen syncs at once. So "Homework done at 16:04" means the
+device reported it by 16:04. The entities are listed in the
 [reference](../home_assistant/reference.md#chores).
 
 ## Trust

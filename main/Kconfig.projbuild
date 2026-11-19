@@ -174,9 +174,18 @@ menu "MagTag Timer"
             Last-resort battery protection: if a wake is still running
             after this many seconds (WiFi driver hang, stuck BUSY line,
             firmware bug), the device saves the timer snapshot and forces
-            deep sleep. The longest legitimate wake (final-minute watch +
-            expiry alarm + refreshes) is ~2 minutes; keep a margin above
-            that.
+            deep sleep. The longest legitimate wake is the final minute:
+            the pre-event lead and render-grid wait (95 s), the expiry
+            alarm (16.0 s at 5 cycles) or the break or bed-time alarm that
+            can take its place, with their full refreshes, and the stats
+            window the expiry publishes in. That window is budgeted at its
+            worst case, a working AP with SNTP unreachable: wifi connect
+            15 s + SNTP 15 s + MQTT connect 5 s + two publish drains 3 s
+            each + retained wait 1.5 s = 42.5 s. The total is 161.5 s at
+            the defaults, and wake_flow.c _Static_asserts it stays under
+            this value, so the build refuses an alarm length or failsafe
+            that cannot hold it. A follow-up window (for a button press
+            made inside that window) is opened only if time remains.
 
     config MAGTAG_IDLE_SYNC_INTERVAL_MIN
         int "NTP sync interval while IDLE (minutes)"
@@ -234,39 +243,6 @@ menu "MagTag Timer"
             feedback, final-countdown binary display). Alert pulses (expiry
             red, break cyan) are NOT scaled — they accompany alarms.
 
-    config MAGTAG_STATUS_LED_ACK_HOLD_MS
-        int "NeoPixel ack hold (ms)"
-        default 400
-        range 0 3000
-        help
-            The PRE-PRESS HOLD: how long the old colour stays up before
-            the pixel that acknowledges a press changes. The
-            acknowledgement is the transition, so there has to be a frame
-            of the old state for the new one to be a change from. Shared
-            by Button B's start/resume and the chore ack, which are the
-            same gesture read by the same person. Wants to be SHORT: it is
-            dead time in front of the first ack.
-
-            THIS USED TO BE ONE FIGURE WITH TWO JOBS, and M2-T15 split it.
-            It was also the chore-ack coalescing window — how long the
-            panel waits for the next press before it paints — and the two
-            pull in opposite directions: the hold wants to be short, the
-            window long. Tied together, a natural pause between two
-            presses outlasted the window, the panel started painting
-            mid-gesture, and the press that landed during that paint cost
-            a second refresh. The window is now
-            MAGTAG_CHORE_PAINT_QUIET_MS, below.
-
-            400 IS NOT A SWEPT VALUE — NOBODY HAS SWEPT THIS YET. What a
-            board established on 2026-09-22 is a LOWER BOUND for the
-            WINDOW, not for the hold: at the 250 this shipped with, a
-            person could not get the second chore pressed before the
-            refresh began. 400 was adopted then because design §2.5 had
-            already estimated ~400 in prose. Now that the window has its
-            own knob, that finding no longer says anything about this
-            figure in either direction; it stays at 400 because nothing
-            has been measured that would move it. See design §8 Q-C.
-
     config MAGTAG_CHORE_PAINT_QUIET_MS
         int "Chore-ack paint quiet window (ms)"
         default 1200
@@ -293,9 +269,9 @@ menu "MagTag Timer"
             1200 IS NOT A SWEPT VALUE. It is chosen to sit above a natural
             press-pause-press rhythm (the 400 this replaced was too short
             for one on the board, 2026-09-23) while keeping a lone press's
-            paint about 2.4 s after the press at the defaults (400 ms
-            hold + 1200 ms window + a ghost-cleaned partial ESTIMATED at
-            ~0.8 s, not measured), plus the boot. Raise it if a board still
+            paint about 2.0 s after the press at the defaults (1200 ms
+            window + a ghost-cleaned partial ESTIMATED at ~0.8 s, not
+            measured), plus the boot. Raise it if a board still
             sees a paint land mid-gesture; lower it if the lone-press
             latency reads as sluggish.
 
@@ -308,9 +284,12 @@ menu "MagTag Timer"
             NOT EVERY COMBINATION WITH THE BUDGET BUILDS, and that is
             deliberate: the number of repaints grows as budget / window,
             which no range can express. wake_flow.c _Static_asserts that
-            the worst case the two allow (hold + budget + every repaint
+            the worst case the two allow (budget + every repaint
             they permit, each charged as a full refresh plus the driver's
-            1 s minimum interval) stays under half of
+            1 s minimum interval, then the reward chime and the one
+            wifi+MQTT window the release publishes in, charged at its
+            42.5 s worst case: 83.9 s of 90 s at the defaults) stays under
+            half of
             MAGTAG_MAX_AWAKE_SEC, so a short window with a long budget is
             refused at build time rather than forcing a failsafe sleep in
             the middle of a refresh.
@@ -337,9 +316,10 @@ menu "MagTag Timer"
             Button A press that ends the gesture can add one more, once.
             At the defaults that is 8 s of waiting and at most 7 paints
             (8 with A). Each is an estimated ~0.8 s ghost-cleaned partial
-            unless something makes it full (~3 s): the every-5th cadence
-            WILL land on at least one of 7, and a break end or a mode
-            toggle makes its paint full too. The build refuses any budget
+            unless something makes it full (~3 s): the every-Nth cadence
+            (CONFIG_MAGTAG_FULL_REFRESH_EVERY_N) can land on one of them,
+            and a break end or a mode toggle makes its paint full too.
+            The build refuses any budget
             and window whose worst case would crowd
             CONFIG_MAGTAG_MAX_AWAKE_SEC (see the window's help above).
 
@@ -355,8 +335,7 @@ menu "MagTag Timer"
             8000, RAISED FROM 4000 WITH THE QUIET WINDOW, and it is sized
             against that window rather than against a guess at pace. A
             gesture paints once only if no gap between its presses
-            outlasts the quiet window (the first gap may also run the
-            pre-press hold, which the budget does not count), so the
+            outlasts the quiet window, so the
             longest single-paint gesture of N presses spends at most N
             windows: one after each press. That is 4.8 s for three ticks
             and a correction at 1200, and 7.2 s for three ticks and three
@@ -371,6 +350,57 @@ menu "MagTag Timer"
             0 disables coalescing outright: the first ack still flips and
             still paints, and a press made during that paint still gets
             the one repaint the tail owes it — nothing after that.
+
+    config MAGTAG_SWAP_COUNT_QUIET_MS
+        int "Button C counted-clicks quiet window (ms)"
+        default 1000
+        range 200 3000
+        help
+            Button C switches timers by COUNTED CLICKS: the first press
+            opens a gesture whose candidate is the next timer, every
+            further press within this window moves the candidate on one
+            more, and when the window lapses with no press the candidate
+            is committed ONCE and the panel paints ONCE. The four
+            NeoPixels show the candidate's number in binary as the person
+            presses (Screen = 1, least significant bit on the leftmost
+            pixel).
+
+            SLIDING: every press grants another full window, so the
+            gesture ends this long after its last press. It is also what a
+            LONE press now costs: a single swap used to paint straight
+            after the press and now waits this long first, because the
+            firmware cannot tell one press from the first of several until
+            the window has passed. Longer tolerates a slower rhythm and
+            makes every swap wait longer; shorter is quicker and ends a slow
+            count early: a tap made after the window has lapsed is lost
+            while the commit's paint runs, and only one made after the
+            device has gone back to sleep starts a second gesture from the
+            new selection. 1000 tolerates a relaxed counting rhythm; a
+            tap more than a second after the last one ends the count.
+
+            Bounded by MAGTAG_SWAP_COUNT_BUDGET_MS below and, together with
+            it, by MAGTAG_MAX_AWAKE_SEC: the build refuses a combination
+            whose worst case exceeds the failsafe. The gesture's own cost
+            (the budget plus the commit's paint and the join's repaint, both
+            as full refreshes, plus one network window) is held to half of
+            it, and each wake that can open a gesture is held to the whole
+            of it with what precedes the gesture on that path (see the
+            comment above SWAP_COUNT_WORST_GESTURE_MS in wake_flow.c).
+
+    config MAGTAG_SWAP_COUNT_BUDGET_MS
+        int "Button C counted-clicks burst budget (ms)"
+        default 9000
+        range 500 10000
+        help
+            The HARD BOUND on one counted-clicks gesture, in milliseconds
+            spent WAITING for presses after the first. The quiet window
+            above slides, so something has to stop a pad that keeps
+            producing edges, or someone leaning on the button, from
+            holding a battery device awake. When the budget is spent the
+            gesture commits whatever candidate it has reached and paints
+            once; it does not wait for the window. 9000 ms is nine
+            presses at a 1000 ms cadence, more than the four extra timers
+            plus Screen need for a full lap.
 
     config MAGTAG_QUIET_START_HHMM
         int "NeoPixel quiet hours start (HHMM, 24h)"
@@ -448,6 +478,28 @@ menu "MagTag Timer"
             shows "Release to enter setup" and a release starts the setup
             session. A shorter press, or a release before this elapses,
             does nothing.
+
+    config MAGTAG_FULL_REFRESH_EVERY_N
+        int "Full panel refresh every Nth update"
+        default 10
+        range 1 100
+        help
+            Anti-ghosting cadence: one display update in every N is a full
+            refresh (the panel flashes, ~3 s), and the N - 1 between are
+            partial refreshes with the ghost-cleaning double pass. 1 makes
+            every update full.
+
+            This is only the routine cadence. A mode switch (Timers and
+            Chores), a change of screen kind, the edges of a screen break, a
+            lock screen on the glass each force a full refresh whatever N
+            is, and so does Button D, except on a wake where a chore was
+            already acked (then the paint follows the ordinary rules). A
+            forced full restarts the count.
+
+            The count is held in RTC memory and survives deep sleep; it is
+            not a stored setting, so changing N needs a rebuild and a
+            reflash, like any other Kconfig option. include/display.h falls
+            back to 10 for the host tests; keep the two in step.
 
     config MAGTAG_SETUP_MAX_SEC
         int "Setup session budget (seconds)"

@@ -5,6 +5,7 @@
 
 #include "chores.h" /* CHORE_MAX, CHORE_NAME_BUF for the checklist block below */
 #include "schedule.h"
+#include "sprite_pick.h" /* sprite_lock_t, for display_lock_art_end */
 #include "timer.h"
 
 /* Landscape panel geometry (shared by display.c and the screen builders). */
@@ -215,6 +216,12 @@ void display_sync_failed(void);                          /* "No sync - check WiF
 void display_no_clock(void);                             /* no-clock lock (BUG-14), full refresh */
 void display_charge_me(void);                            /* battery lock layout, full refresh */
 void display_bedtime(void);                              /* bed-time lock layout, full refresh */
+/* A lock's art episode is over (sprite_pick.h): the next paint of that lock
+   draws its variant afresh. Called by the owner of the edge that ends the
+   lock -- the charge release and the two bed-time releases (lock_gate.c),
+   a break's start and end and the time's-up alert once its screen has been
+   replaced (wake_flow.c). The paints themselves never end an episode. */
+void display_lock_art_end(sprite_lock_t lock);
 /* Config-error lock layout, full refresh (design 5.3). Names the day type
    whose `chore_free_*` exceeds its paired allocation and both figures, in
    MINUTES as stored — the point of the screen is that the fix needs no
@@ -294,6 +301,12 @@ typedef struct {
 } display_bar_split_t;
 display_bar_split_t display_bar_split(int32_t remaining_sec, uint32_t allocation_sec, uint32_t withheld_sec);
 void display_format_remaining(char *buf, size_t len, int32_t remaining_sec);
+/* The break screen's big countdown: "m:ss" / "mm:ss" under an hour,
+   "h:mm:ss" from one hour (breaks run to CFG_BOUND_BREAK_DUR_HI = 120 min,
+   so "2:00:00" is the longest). No leading zero on the leading unit, so it
+   fits the 192 px right column at 48 pt (test_the_break_countdown_fits_
+   the_column_in_every_format). Clamps at zero. */
+void display_format_countdown(char *buf, size_t len, int32_t remaining_sec);
 /* Coarse duration, "1:30" (h:mm, truncated). Used for the frozen screen
    time on the break screen, and the reason it is coarse is TRUTH, not
    width: the Screen timer is paused for the whole break, so the value
@@ -301,15 +314,17 @@ void display_format_remaining(char *buf, size_t len, int32_t remaining_sec);
    that is not moving would be a lie the panel cannot take back until the
    next refresh.
 
-   Width bites in one band only, and the claim is worth scoping because
-   the other band looks like it should bite and does not. With no chore
-   list the figure sits in cell A of the button row: "Screen 12:30:00" is
-   a 125 px box from a left margin at x=4, so it runs to x=129 and over
-   the swap hint, whose box starts at x=114 — it genuinely does not fit.
-   With a list the figure moves to the line above (§2.6), where the
-   widest prompt is right-aligned at x=168 and the same 125 px box clears
-   it by 39 px. There IS room for the seconds there; they are still not
-   drawn, for the reason above. Clamps at zero. */
+   Width bites in both places. With no chore list the figure sits in cell
+   A of the button row: "Screen 12:30:00" is a 120 px box from a left
+   margin at x=4, so it runs to x=124, the first column of the widest swap
+   hint (box x=124..206) with no gap — it genuinely does not fit. With a list the figure
+   moves to the chore line under the bar (§2.6), right-aligned in the
+   192 px right column beside "Chores 0/3"; "Screen 20:00" leaves 16 px
+   there, so the seconds ("Screen 20:00:00", 120 px) would not fit. The value is
+   not bounded by the 24 h allocation (grants stack on it, and a snapshot
+   may carry up to 7 days): the painter caps the label's width so it
+   cannot reach the prompt, clipping the trailing digits. Clamps at
+   zero. */
 void display_format_hm(char *buf, size_t len, int32_t sec);
 /* Header chip while a break runs behind another timer: "BREAK 12:34".
    Always M:SS, never H:MM:SS — break durations are bounded (minutes) and
@@ -333,12 +348,14 @@ void display_format_swap_hint(char *buf, size_t len, const char *name);
 
    12 is measured, not guessed. A manifest may publish up to 31
    characters, and the digit curve is the realistic worst case for a
-   version: at 12 digits the battery row ends at x=164 against the 28 pt
-   remaining time starting at x=180, and "Installing v" renders 243 px on
-   a 296 px panel. Note a character budget CANNOT bound rendered width on
-   its own — a 12 pt digit advances ~8 px but 'W' ~14, so an all-'W'
-   version overstrikes at 8 characters — which is why the labels also
-   carry a geometric cap in display_screens.c. */
+   version: at 12 digits the battery row ends at x=145 against the 28 pt
+   remaining time starting at x=180, and "Installing v" plus 12 digits
+   renders exactly 216 px (24 characters at 9 px) on a 296 px panel. Note a character budget cannot
+   bound rendered width on a proportional face (the 12 pt Terminus face
+   advances 6 px for every glyph, so it happens to here, but a font that
+   advances 'W' wider than a digit would overstrike at a few characters),
+   which is why the labels also carry a geometric cap in
+   display_screens.c. */
 #define DISPLAY_VERSION_MAX 12
 void display_format_version(char *buf, size_t len, const char *version);
 /* Mode line for an extra timer: "Meditation - 10 min", or with the day's
@@ -466,7 +483,7 @@ void display_format_chore_count(char *buf, size_t len, uint8_t acked, uint8_t co
    rather than painting a wrong glyph. */
 #define DISPLAY_CHORE_TICK "\xEF\x80\x8C" /* LV_SYMBOL_OK, U+F00C */
 
-/* The break screen's chore prompt (§2.6), "Chores 2 of 3" or, with every
+/* The break screen's chore prompt (§2.6), "Chores 2/3" or, with every
    row done, "Chores " and a tick. A break is the natural moment to do
    chores, so the device says where the list stands — a PROMPT and never
    the gate (§3), which is why it states a figure and offers nothing.
@@ -478,12 +495,11 @@ void display_format_chore_count(char *buf, size_t len, uint8_t acked, uint8_t co
    opposite meanings. Feeding this chore_outstanding would produce a
    fraction that reads correctly and means the reverse.
 
-   IT IS SPELLED THE SAME WAY AS THAT HEADER, "2 of 3" and not "(2/3)",
-   because of what the glyphs measure rather than because the two ought
-   to rhyme: '(' ')' and '/' rise above this font's cap height and fall
-   below its baseline, which paints 17 ink rows where letters and digits
-   paint 12, and the band the break screen opens for this line is 12 —
-   display_screens.c carries that arithmetic.
+   IT IS "2/3" AND NOT "2 of 3" (the checklist header's wording) because
+   of what the widths measure: the break screen's chore line shares a
+   192 px column with the frozen screen time, and "Chores 0 of 3" (104 px)
+   plus "Screen 20:00" (96 px) does not fit. display_screens.c carries
+   that arithmetic.
 
    THE TICK GOES LAST. A leading tick would shift "Chores" rightwards the
    instant the list was finished, and on e-ink a word that moves reads as
@@ -492,13 +508,12 @@ void display_format_chore_count(char *buf, size_t len, uint8_t acked, uint8_t co
    font has none — the device's existing vocabulary is already "tick =
    done, nothing = not done", which is what the checklist rows draw.
 
-   count == 0 yields "Chores 0 of 0" rather than a tick: an empty list has
-   nothing done, and this matches display_format_chore_count at the same
-   input. The break screen never calls it that way (the line is drawn only
+   count == 0 yields "Chores 0/0" rather than a tick: an empty list has
+   nothing done. The break screen never calls it that way (the line is drawn only
    when chore_count > 0), so this is the formatter refusing to invent a
    finished list rather than a case the screen relies on.
 
-   The longest output is "Chores 0 of 3" at 13 characters; the tick form
+   The longest output is "Chores 0/3" at 10 characters; the tick form
    is 10 bytes (7 characters, the tick being 3 bytes of UTF-8). 16 bytes
    hold either. A shorter buffer truncates the way snprintf does; a zero
    length writes nothing at all. */
@@ -523,8 +538,8 @@ typedef enum {
        chore_free == 0 and the block IS the bar, where the text is all
        there is and has to say what the chores are for. §4.1's form. */
     DISPLAY_LOCKED_FORM_FULL = 0,
-    /* "0/3 - 40 min": both figures, the noun dropped. Roughly 46 px
-       narrower, and the step that carries the common 93 px block. */
+    /* "0/3 - 40 min": both figures, the noun dropped. 42 px narrower
+       (7 characters at 6 px), and the step that carries the common 93 px block. */
     DISPLAY_LOCKED_FORM_PAIR,
     /* "40 min": the figure the block's own width is a picture of, so the
        last rung that adds anything a reader cannot already see. Below
@@ -567,10 +582,22 @@ int display_fb_invert_dirty_rows(uint8_t *fb, const uint8_t *prev, int rows, int
 /* ---- the refresh plan: cadence and cleaning (design §2.5) ---------------
 
    Anti-ghosting cadence: one paint in every N is promoted to a full
-   refresh. Named here rather than left a literal in display.c so a test
-   can assert the cadence without restating the number — a suite written
-   against a hard-coded 5 keeps passing after the figure moves. */
-#define DISPLAY_FULL_REFRESH_EVERY_N 5
+   refresh, so N - 1 partials sit between two fulls. N is a build-time
+   choice, CONFIG_MAGTAG_FULL_REFRESH_EVERY_N (main/Kconfig.projbuild,
+   default 10, 1..100; 1 makes every paint full). The host build has no
+   sdkconfig.h, so it falls back to the same 10 (the setup_trigger.h
+   pattern); nothing keeps the Kconfig default and that fallback equal, and a
+   test pins only the fallback. Named here rather than left a literal in display.c so a test can
+   assert the cadence without restating the number. */
+#ifdef CONFIG_MAGTAG_FULL_REFRESH_EVERY_N
+#define DISPLAY_FULL_REFRESH_EVERY_N CONFIG_MAGTAG_FULL_REFRESH_EVERY_N
+#else
+#define DISPLAY_FULL_REFRESH_EVERY_N 10
+#endif
+/* The counter is a uint8_t in RTC memory, so N has to fit it with room for
+   the increment; the Kconfig range is the same bound. */
+_Static_assert(DISPLAY_FULL_REFRESH_EVERY_N >= 1 && DISPLAY_FULL_REFRESH_EVERY_N <= 100,
+               "CONFIG_MAGTAG_FULL_REFRESH_EVERY_N must be 1..100");
 
 /* display_update()'s refresh policy, lifted out of display.c so it can be
    tested at all: display.c is not compiled by any host suite (it pulls in
@@ -608,6 +635,50 @@ typedef struct {
    advanced IN PLACE — every paint that reaches here counts toward the next
    full refresh, whichever screen it drew. */
 display_refresh_plan_t display_refresh_plan(uint8_t *partial_count);
+
+/* The same plan with the cadence passed in, so a host test can drive any N
+   without a rebuild. display_refresh_plan() is this fed
+   DISPLAY_FULL_REFRESH_EVERY_N and nothing else. A counter that reaches
+   `every_n` or beyond (RTC memory carried across a smaller N) is a full
+   refresh and rearms to zero; `every_n` 0 reads as 1, every paint full. */
+display_refresh_plan_t display_refresh_plan_every(uint8_t *partial_count, uint8_t every_n);
+
+/* ---- what a paint does to display.c's two RTC bytes ---------------------
+   display.c keeps a cadence counter and a "takeover on the glass" flag in RTC
+   memory. Every painter used to touch them inline, in a file no host suite
+   compiles, so a deleted reset passed everything. The whole decision is here
+   now and each painter in display.c is `plan = decide(kind, ...); render(...)`.
+
+   DISPLAY_PAINT_CADENCE     display_update(): a takeover on the glass makes
+                             it full (and is consumed); otherwise it is
+                             display_refresh_plan() exactly.
+   DISPLAY_PAINT_FORCED_FULL display_full_refresh(): full, no cleaning pass,
+                             counter zeroed, takeover flag CLEARED (this paint
+                             is already the full one).
+   DISPLAY_PAINT_TAKEOVER    the full-screen takeover painters (TIME'S UP,
+                             Charge Me, sync failed, no clock, bedtime, config
+                             error, the three setup screens, OTA): full, no
+                             cleaning pass, counter zeroed, takeover flag left
+                             as it was. display_ota() sets the flag itself
+                             after the call; the others deliberately do not
+                             (see s_takeover_on_panel in display.c).
+
+   A full refresh never also asks for the ghost-cleaning pass, so every kind
+   but a partial cadence paint answers {full, !ghost_clean}. */
+typedef enum {
+    DISPLAY_PAINT_CADENCE,
+    DISPLAY_PAINT_FORCED_FULL,
+    DISPLAY_PAINT_TAKEOVER,
+} display_paint_t;
+
+/* `partial_count` and `takeover_on_panel` are display.c's RTC bytes, updated
+   in place. The cadence is DISPLAY_FULL_REFRESH_EVERY_N. */
+display_refresh_plan_t display_refresh_decide(display_paint_t kind, uint8_t *partial_count, bool *takeover_on_panel);
+
+/* The same with N passed in, so a host test can drive any N without a rebuild.
+   display_refresh_decide() is this fed DISPLAY_FULL_REFRESH_EVERY_N. */
+display_refresh_plan_t display_refresh_decide_every(display_paint_t kind, uint8_t *partial_count,
+                                                    bool *takeover_on_panel, uint8_t every_n);
 
 #ifdef __cplusplus
 }

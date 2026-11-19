@@ -12,10 +12,11 @@ extern "C" {
 
 /* ---- who owns the four status pixels ------------------------------------
 
-   There are NEOPIXEL_COUNT == 4 status pixels and FIVE claimants on them,
+   There are NEOPIXEL_COUNT == 4 status pixels and SIX claimants on them,
    so the allocation is MODE-DEPENDENT rather than fixed. Two claim a
-   single pixel each and are what the mode table below is about; three
-   take the whole strip, and two of THOSE cut across every mode:
+   single pixel each and are what the mode table below is about; four
+   take the whole strip, and two of THOSE cut across every mode (the sixth,
+   Button C's count display, is its own paragraph after them):
 
      Timer modes   pixel 0   timer state — NP_STATE_PIXEL, below.
                    pixel 3   WiFi/NTP window — net_window.c's own
@@ -86,87 +87,66 @@ extern "C" {
 
    If that line moves, the countdown will paint over the checklist and
    nothing here will notice — it does not go through wake_flow's
-   status-paint wrapper, because it is not a status paint. */
+   status-paint wrapper, because it is not a status paint.
+
+   THE SIXTH CLAIMANT: BUTTON C'S COUNT DISPLAY — status_led_swap_count_show(),
+   below. It takes the WHOLE strip (all four pixels written, dark ones
+   included) for the length of one counted-clicks gesture (a Button C press in
+   Timers mode: the EXT1 wake press, or one latched on a tick wake), and
+   nowhere else. It is a Timers-mode claimant, so it
+   never meets the chore strip: C in Chores mode is the second chore tick and
+   opens no gesture. Who it can meet, and what happens:
+
+     timer-state pixel 0   status_led_show_timer_state() writes pixel 0, which
+                           the count uses as bit 3. wake_flow_show_status_leds()
+                           is not called while the gesture runs (the loop paints
+                           only the count), so there is no collision DURING it;
+                           AFTER it the strip is released (below) and the
+                           wrapper repaints the state pixel.
+     net_window sync pixel (pixel 3 = bit 0) no window opens inside the
+                           gesture: it runs before the commit's paint and
+                           join, so the window the tail may owe opens after
+                           the strip has been released.
+     countdown / expiry    cannot run inside it. The gesture is entered only
+                           when the active slot is not RUNNING, and at most
+                           one slot RUNNING means nothing is counting down or
+                           about to expire (S2). A background Screen Break
+                           can END inside it and nothing inside the gesture
+                           drains the edge: the commit's paint does, or, on a
+                           lap home that paints nothing, maybe_wait_for_event's
+                           guaranteed drain (a repaint with the chime). Either
+                           way it is after the strip has been released.
+     quiet hours           the count is HIGHPRI, like the chore strip, and for
+                           the same reason: the strip is the only feedback
+                           until the panel paints. It bypasses the mute and
+                           not the dimmer.
+     the power gate        GPIO 21 is active LOW: a paint drives it LOW, which
+                           powers the strip, and neopixel_stop() drives it
+                           HIGH, which is off (neopixel.c). The count's
+                           HIGHPRI post therefore powers the strip, and the
+                           release below switches it off again, so a gesture
+                           that ends in quiet hours leaves the gate HIGH with
+                           a dark strip, and sleep entry drives it HIGH
+                           regardless (neopixel_stop_sync, system invariant
+                           S42).
+
+   WHAT THE STRIP RETURNS TO. On every exit of a gesture that opened (a commit,
+   a full lap that lands home, a budget that runs out) wake_flow.c's
+   wake_flow_swap_count_gesture posts neopixel_stop() (everything off, gate
+   HIGH — the same wipe the countdown does before a state repaint) and then
+   goes through the one status-paint wrapper, wake_flow_show_status_leds(), so
+   pixel 0 shows the state of the timer now selected and pixels 1-3 are dark.
+   It is also the only way back: the count writes pixels 1-3 which no state
+   painter owns. scripts/check-status-led-wrapper.py checks that order. The
+   colour is magenta (25,0,25), which is no other claimant's (test_status_led
+   pins it). */
 #define NP_STATE_PIXEL 0
 
-/* How long a PRE-PRESS colour is held before the pixel that acknowledges
-   the press changes. The acknowledgement is the TRANSITION, not the
-   destination colour, so there has to be a frame of the old state for the
-   new one to be a change from — repaint with no hold and a user sees one
-   colour appear, which is indistinguishable from a device that was
-   already showing it.
-
-   ONE constant for two call sites, which is the whole reason it is here
-   rather than a literal at either: Button B's start/resume (wake_flow.c)
-   and the chore ack (design §2.5) are the same gesture — hold the old
-   colour, then change it — read by the same person on the same device.
-   Two figures for that would be an inconsistency nobody could interpret,
-   and nothing but a shared constant and a test across both paths stops
-   them drifting.
-
-   400 IS NOT A SWEPT VALUE, and since M2-T15 nothing measured bears on it
-   at all. The history, because it is the lesson: until M2-T15 this one
-   figure was ALSO the chore-ack coalescing window — how long the panel
-   waits for the next press before it paints. The 2026-09-22 board session
-   found 250 too short, and that was a finding about the WINDOW: a child
-   could not get the second chore pressed before the refresh began. 400
-   (§2.5's prose estimate) was adopted on the strength of it, and the hold
-   moved with it because they were one number.
-
-   On 2026-09-23 a board showed 400 too short for the window as well — a
-   natural press-pause-press rhythm painted mid-gesture and then again —
-   and the two jobs want opposite things: the hold is dead time in front of
-   the first ack and wants to be SHORT, the window is the panel waiting for
-   the gesture to settle and wants to be LONG. So they were split. The
-   window is CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS (wake_flow.c's
-   CHORE_PAINT_QUIET_MS) and this figure is the hold alone. It stays at 400
-   only because nothing has measured the hold on its own; the lower bound
-   that moved it off 250 was never about the hold.
-
-   IT IS A MENUCONFIG KNOB, because that is how a board says so:
-   CONFIG_MAGTAG_STATUS_LED_ACK_HOLD_MS, so a sweep is a rebuild rather
-   than a patch. The host build has no sdkconfig.h, so it takes the
-   literal below — the same #ifdef shape nvs_defaults.h uses for every
-   other Kconfig-backed constant, and for the same reason: the tests must
-   not need a generated header to compile.
-
-   THE FALLBACK AND THE KCONFIG DEFAULT MUST AGREE, and what holds that is
-   scripts/check-ack-hold-default.py, a pre-commit gate that reads the
-   `default` out of the Kconfig block and the literal out of the #else
-   below and fails when they differ. It is named here rather than left as
-   an exhortation because an earlier version of this comment asserted the
-   MUST as though a mechanism carried it, and review found the assertion
-   was doing all the work AND that its stated consequence was unreachable:
-   the ONLY host suite that expands STATUS_LED_ACK_HOLD_MS is
-   test_wake_flow, which is built with CONFIG_MAGTAG_STATUS_LED_ACK_HOLD_MS
-   defined (=170) and so takes the #ifdef arm. Every other suite compiles
-   the #else and never mentions the macro. Mutating the literal below to
-   250 or to 0 therefore changed no host binary and failed no test.
-
-   So the reason to keep the two in step is NOT "the host suites would
-   time a different device" — today none of them would notice. It is that
-   the next suite to measure this figure without an EXTRA_DEFS override
-   would silently be timing the fallback while the firmware timed the
-   Kconfig default, and it would pass. The gate makes the divergence
-   impossible to commit instead of waiting for that suite to exist.
-
-   test_wake_flow is deliberately built at NEITHER value
-   (test/CMakeLists.txt overrides it to 170) so that no case there can
-   quietly encode today's figure as a literal; the gate does not look at
-   that override and must not, since disagreeing with both is its point.
-
-   THE HOLD IS NO LONGER THE COALESCING WINDOW (M2-T15, above). The window
-   has no #else fallback anywhere — wake_flow.c reads its CONFIG symbol
-   directly — so a future edit that writes the window against THIS macro
-   would compile in every suite and quietly restore the one-knob design.
-   test_wake_flow builds the two at different values (170 and 610), and
-   test_t15_a_lone_ack_waits_the_quiet_window_not_the_hold fails if they
-   are collapsed. */
-#ifdef CONFIG_MAGTAG_STATUS_LED_ACK_HOLD_MS
-#define STATUS_LED_ACK_HOLD_MS CONFIG_MAGTAG_STATUS_LED_ACK_HOLD_MS
-#else
-#define STATUS_LED_ACK_HOLD_MS 400
-#endif
+/* THERE IS NO PRE-PRESS HOLD. The chore ack and Button B's start/resume flip
+   the strip straight after the apply, on both paths: the acknowledgement is
+   the transition, and it is fast on purpose, so nothing may sleep between the
+   press and the flip. Keeping the wake button's release bounce out of the
+   press latch is BUTTON_LATCH_REFRACTORY_US's job (button_latch.h). */
 
 typedef struct {
     uint8_t r;
@@ -332,8 +312,8 @@ chores_led_t chores_led_for(uint8_t mask, uint8_t n, bool released);
      while the quiet callback returns true (status_muted()). Design §2.5
      made these pixels the ONLY ack feedback — it deliberately stopped
      making the panel the feedback channel — so during quiet hours an ack
-     produced no feedback at ALL: no pixel, no panel until the hold, a
-     quiet window and a partial had passed (~2.4 s from the press at the
+     produced no feedback at ALL: no pixel, no panel until a
+     quiet window and a partial had passed (~2.0 s from the press at the
      defaults, plus the boot — the partial's share an estimate), no sound.
      The user chose to let acks through the mute, so this function posts
      HIGHPRI class (status_led.c says it at the loop). Quiet hours are for
@@ -348,15 +328,11 @@ chores_led_t chores_led_for(uint8_t mask, uint8_t n, bool released);
      function bursts four posts with a zero timeout; a queue already
      carrying other traffic drops the overflow with only an ESP_LOGW.
 
-     BURSTS PAST THE DEPTH ARE REACHABLE TODAY, which is the correction an
-     earlier version of this note needed: it credited
-     STATUS_LED_ACK_HOLD_MS with separating the frames and concluded that
-     only "a FUTURE caller that paints twice with nothing in between" could
-     reach eight. A SECOND ack pays no hold at all (§2.5 clause 4), so that
-     caller already existed on the break tail — the dispatch's flip and the
-     poll's own status paint are adjacent — and wake_flow.c's coalescing
-     drain can now apply two or three latched acks in one pass, which is 8
-     or 12 posts with nothing between them. The LED task's priority (5,
+     BURSTS PAST THE DEPTH ARE REACHABLE: nothing separates the frames of one
+     ack. On the break tail the dispatch's flip and the poll's own status paint
+     are adjacent, the first ack's pre-press frame and its flip are adjacent as
+     well, and wake_flow.c's coalescing drain can apply two or three latched
+     acks in one pass, which is 8 or 12 posts with nothing between them. The LED task's priority (5,
      above the main task) does not save it either: the task preempts on the
      first post, but flush_pixels() then blocks in
      rmt_tx_wait_all_done(portMAX_DELAY), and the main task can issue the
@@ -372,6 +348,35 @@ chores_led_t chores_led_for(uint8_t mask, uint8_t n, bool released);
      strip from the state the acks left. THAT is the property to preserve:
      an ack burst must never be the LAST strip paint of a wake. */
 void chores_led_show(uint8_t mask, uint8_t n, bool released);
+
+/* ---- Button C's count display ---------------------------------------------
+
+   The four pixels as physical pixels, like chores_led_t, but not a chore
+   thing — a strip of four colours, index i = driver pixel i. */
+typedef struct {
+    status_led_rgb_t px[NEOPIXEL_COUNT];
+} status_led_strip_t;
+
+/* The strip for a timer's 1-based ordinal among enabled timers (Screen = 1;
+   timer_slot_ordinal), in binary, least significant bit on the physically
+   leftmost pixel — driver index 3, because the strip runs opposite the
+   buttons. The bit-to-pixel mapping is neopixel_binary4_pixel_lit(), the one
+   the last-15-seconds countdown uses, not a second copy. Lit pixels are
+   magenta (25,0,25); dark pixels are explicitly (0,0,0), so the caller can
+   write every pixel and leave none holding another claimant's colour. Only
+   the low four bits are shown (15 timers); 0 is a dark strip. Pure: no clock,
+   no NVS, no globals, no GPIO. */
+status_led_strip_t status_led_swap_count_for(uint8_t ordinal);
+
+/* Paint status_led_swap_count_for(ordinal)'s four pixels over neopixel.c,
+   HIGHPRI class (quiet hours do not mute it; the dimmer applies). See the
+   sixth-claimant paragraph at the top of this header for who it can meet and
+   what the strip returns to. CALLER CONTRACT: wake_flow.c's counted-clicks
+   gesture only (a Button C press in Timers mode, on the EXT1 wake or latched
+   on a tick wake); it does not repaint the state pixel itself and must be
+   followed by the release (neopixel_stop(), then wake_flow_show_status_leds())
+   on every path out. */
+void status_led_swap_count_show(uint8_t ordinal);
 
 #ifdef __cplusplus
 }

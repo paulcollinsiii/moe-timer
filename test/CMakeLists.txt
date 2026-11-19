@@ -15,30 +15,43 @@ target_include_directories(unity PUBLIC unity)
 #   EXTRA_INCLUDES  additional include directories
 #   EXTRA_DEFS      additional compile definitions
 #   EXTRA_LIBS      additional link libraries
+#   TARGET          target/test name when the same suite is registered a
+#                   second time with different EXTRA_DEFS (default: the suite)
 function(add_host_test name)
-  cmake_parse_arguments(HT "" "" "EXTRA_SRCS;EXTRA_INCLUDES;EXTRA_DEFS;EXTRA_LIBS" ${ARGN})
-  add_executable(${name} ${name}/${name}.c ${HT_EXTRA_SRCS})
-  target_include_directories(${name} PRIVATE
+  cmake_parse_arguments(HT "" "TARGET" "EXTRA_SRCS;EXTRA_INCLUDES;EXTRA_DEFS;EXTRA_LIBS" ${ARGN})
+  if(NOT HT_TARGET)
+    set(HT_TARGET ${name})
+  endif()
+  add_executable(${HT_TARGET} ${name}/${name}.c ${HT_EXTRA_SRCS})
+  target_include_directories(${HT_TARGET} PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/mocks
       ${CMAKE_CURRENT_SOURCE_DIR}/../include
       ${HT_EXTRA_INCLUDES})
-  target_compile_definitions(${name} PRIVATE NATIVE ${HT_EXTRA_DEFS})
+  target_compile_definitions(${HT_TARGET} PRIVATE NATIVE ${HT_EXTRA_DEFS})
   # Sanitizers give the negative-input tests (corrupt snapshots, malformed
   # NVS blobs) real teeth: an out-of-bounds read fails the suite instead of
   # silently returning garbage.
-  target_compile_options(${name} PRIVATE
+  target_compile_options(${HT_TARGET} PRIVATE
       -include ${CMAKE_CURRENT_SOURCE_DIR}/mocks/esp_compat.h
       -Wall -Wextra
       -fsanitize=address,undefined -fno-omit-frame-pointer)
-  target_link_options(${name} PRIVATE -fsanitize=address,undefined)
-  target_link_libraries(${name} unity ${HT_EXTRA_LIBS})
-  add_test(NAME ${name} COMMAND ${name})
+  target_link_options(${HT_TARGET} PRIVATE -fsanitize=address,undefined)
+  target_link_libraries(${HT_TARGET} unity ${HT_EXTRA_LIBS})
+  add_test(NAME ${HT_TARGET} COMMAND ${HT_TARGET})
 endfunction()
 
 # ---- display golden-render suite: real LVGL compiled for the host ----
 file(GLOB_RECURSE LVGL_SRCS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/lvgl__lvgl/src/*.c)
-add_library(lvgl_host STATIC ${LVGL_SRCS})
+# The generated UI fonts (main/fonts/) live in this library: LVGL's default
+# font is ui_font_term_12 (mocks/lv_conf_host.h), so LVGL itself references
+# them. lv_font_conv's output includes "lvgl/lvgl.h" unless told lvgl.h is on
+# the include path directly. The glob picks up every main/fonts/*.c; the
+# firmware lists the same files by name in UI_FONT_SRCS in main/CMakeLists.txt
+# (a glob is not allowed there), so adding a face means editing that list too.
+file(GLOB UI_FONT_SRCS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../main/fonts/*.c)
+set_source_files_properties(${UI_FONT_SRCS} PROPERTIES COMPILE_DEFINITIONS LV_LVGL_H_INCLUDE_SIMPLE)
+add_library(lvgl_host STATIC ${LVGL_SRCS} ${UI_FONT_SRCS})
 target_include_directories(lvgl_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/lvgl__lvgl)
 target_compile_definitions(lvgl_host PUBLIC
@@ -46,19 +59,41 @@ target_compile_definitions(lvgl_host PUBLIC
 
 # Carries qr_render.c (the setup screen's QR module matrix) and the vendored
 # qrcodegen it wraps: display_screens.c's QR drawing calls straight into it,
-# the same way it calls display_layout.c's pure helpers.
+# the same way it calls display_layout.c's pure helpers. Also carries
+# sprite.c and the committed sprite_data.c (generated from the TEMPLATES in
+# tools/sprites; never from a private sprites.local/): the four lock-screen
+# art slots are painted from them.
 add_host_test(test_display_render
     EXTRA_DEFS GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test_display_render/golden"
     EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../main/qr_render.c
+               ${CMAKE_CURRENT_SOURCE_DIR}/../main/sprite.c
+               ${CMAKE_CURRENT_SOURCE_DIR}/../main/sprite_data.c
                ${CMAKE_CURRENT_SOURCE_DIR}/../lib/qrcodegen/qrcodegen.c
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../lib/qrcodegen
     EXTRA_LIBS lvgl_host m)
 
+add_host_test(test_ui_fonts
+    EXTRA_DEFS SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    EXTRA_LIBS lvgl_host m)
+
+add_host_test(test_sprite)
+add_host_test(test_sprite_pick)
 add_host_test(test_timer)
 add_host_test(test_button_actions)
 add_host_test(test_schedule)
 add_host_test(test_nvs_config)
 add_host_test(test_display)
+# The same suite again at N = 7, NOT the Kconfig default of 10: the first
+# target runs on the header's fallback, so a display_refresh_plan() that passed
+# a literal 10 instead of the macro would stay green there. Here it fails. The
+# suite touches no golden files, so the two targets share nothing. Skipped when
+# the build already forces N with -DCMAKE_C_FLAGS=-DCONFIG_MAGTAG_FULL_REFRESH_
+# EVERY_N=..., which would otherwise redefine it; that run is its own N.
+if(NOT CMAKE_C_FLAGS MATCHES "CONFIG_MAGTAG_FULL_REFRESH_EVERY_N")
+  add_host_test(test_display
+      TARGET test_display_every_7
+      EXTRA_DEFS CONFIG_MAGTAG_FULL_REFRESH_EVERY_N=7)
+endif()
 add_host_test(test_ssd1680)
 add_host_test(test_battery)
 add_host_test(test_quiet_hours)
@@ -77,39 +112,15 @@ add_host_test(test_setup_trigger)
 add_host_test(test_qr_render
     EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../lib/qrcodegen/qrcodegen.c
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../lib/qrcodegen)
-# Deliberately NOT THE SHIPPING FIGURE, which is 400 as of M2-HW-FIX and is
-# both the Kconfig default and status_led.h's host fallback. Written that way
-# round on purpose: this comment said "NOT 250" at three points and the raise
-# to 400 left all three behind, which is the same one-obligation-many-sites
-# drift the override itself exists to catch. The 170 below is the only figure
-# here that means anything, and it means "neither of the other two".
+# The chore-ack knobs are built at values that are NOT the Kconfig defaults, so
+# a literal left at a call site fails the suite instead of passing every
+# relative assertion.
 #
-# The ack hold is a menuconfig figure (CONFIG_MAGTAG_STATUS_LED_ACK_HOLD_MS)
-# so a board can sweep it, and every case that measures it is written against
-# STATUS_LED_ACK_HOLD_MS rather than a number. Building the suite at a value
-# that is not the default is what makes that real: a literal left at either
-# call site -- Button B's start or the chore ack -- compiles fine and passes
-# every relative assertion while the figures have silently diverged. With
-# this, it fails. The value itself means nothing beyond "not the default,
-# and crosses no second boundary in the mock clock's sub-second carry".
-#
-# IT IS NO LONGER THE COALESCING WINDOW. Until M2-T15 the hold and the
-# chore-ack paint window were one figure; they are now two knobs, and
-# CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS below is the window. The two are built
-# at DIFFERENT values here so that collapsing them back into one fails the
-# suite rather than passing every case written against either macro.
-#
-# 610 FOR THE QUIET WINDOW, chosen on the same rules as the others: not the
-# Kconfig default (1200), not the hold, not a multiple of the 50 ms poll (so
+# 610 FOR THE QUIET WINDOW (default 1200): not a multiple of the 50 ms poll (so
 # the idle-window clamp takes a 10 ms last step and is load bearing), and not
 # a divisor of the 1725 budget (1725 = 2 x 610 + 505), so a burst that spends
 # the budget across several windows ends on a clamped partial window rather
 # than on a window boundary where the two bounds would coincide.
-#
-# NOTE this override is also why status_led.h's #else fallback reaches no host
-# binary: defining the CONFIG symbol here takes the #ifdef arm. That is what
-# made the header's old "MUST AGREE" claim vacuous, and why the agreement is
-# now held by scripts/check-ack-hold-default.py instead of by a sentence.
 #
 # CONFIG_MAGTAG_CHORE_ACK_BURST_MS is here for the same reason and NOT the
 # Kconfig default either: wake_flow.c reads it with no #ifndef fallback (see
@@ -131,10 +142,13 @@ add_host_test(test_qr_render
 # for the same reason as the burst budget. 180 is the Kconfig default and
 # nothing in the suite measures against it; the assert just has to compile.
 add_host_test(test_wake_flow
-    EXTRA_DEFS CONFIG_MAGTAG_STATUS_LED_ACK_HOLD_MS=170
-               CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS=610
+    EXTRA_DEFS CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS=610
                CONFIG_MAGTAG_CHORE_ACK_BURST_MS=1725
-               CONFIG_MAGTAG_MAX_AWAKE_SEC=180)
+               CONFIG_MAGTAG_SWAP_COUNT_QUIET_MS=410
+               CONFIG_MAGTAG_SWAP_COUNT_BUDGET_MS=1750
+               CONFIG_MAGTAG_MAX_AWAKE_SEC=180
+               CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES=5
+               CONFIG_MAGTAG_BREAK_ALARM_CYCLES=3)
 add_host_test(test_status_led)
 # alerts.c reads two alarm-length Kconfig ints straight out of sdkconfig.h,
 # which the host build has no equivalent of. Supplied here rather than as
@@ -253,6 +267,13 @@ add_test(NAME test_check_slot_size
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_check_slot_size/test_check_slot_size.py)
 
+# tools/check_stock_fonts.py is the sibling guard (no lv_font_montserrat or
+# lv_font_unscii symbol in the linked image), tested the same way and for the
+# same reason: its failing case needs a map the real build cannot produce.
+add_test(NAME test_check_stock_fonts
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_check_stock_fonts/test_check_stock_fonts.py)
+
 # scripts/check-log-args.py is the HAZ-1 gate: no function call inside an
 # ESP_LOGx argument list, because ESP_LOGx wraps its arguments in a
 # compile-time level guard and a call left there stops executing once the
@@ -268,29 +289,15 @@ add_test(NAME test_check_log_args
 # scripts/check-status-led-wrapper.py is the chore-gate gate: exactly one raw
 # status_led_show_timer_state() call in wake_flow.c, because that function
 # writes the pixel the chore checklist puts its gate on and the file funnels
-# all twelve of its status paints through one wrapper to keep them apart.
+# all thirteen of its status paints through one wrapper to keep them apart.
 # Python and registered here for the same two reasons as the two above. It
-# exists because review reverted each of those twelve sites in turn and TEN
+# exists because review reverted each of the twelve sites it then had in turn and TEN
 # survived the entire host suite -- so the thing this file is really testing
 # is a gate that was added after a near miss, which is exactly the kind that
 # needs its own tests.
 add_test(NAME test_check_status_led_wrapper
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_check_status_led_wrapper/test_check_status_led_wrapper.py)
-
-# scripts/check-ack-hold-default.py holds STATUS_LED_ACK_HOLD_MS's Kconfig
-# default equal to the host fallback in status_led.h's #else arm. Python and
-# registered here for the same two reasons as the three above. It exists
-# because status_led.h asserted that agreement as a MUST while nothing held
-# it -- and review showed the assertion was worse than unenforced: the only
-# host suite that expands the macro is test_wake_flow, built with the CONFIG
-# symbol defined (see the =170 override above), so the #else literal reaches
-# NO host binary and mutating it to 250 or 0 failed nothing. The two gates
-# before this one each shipped with a hole review had to find, so this one's
-# suite spends most of its cases on the ways it could pass while blind.
-add_test(NAME test_check_ack_hold_default
-         COMMAND ${Python3_EXECUTABLE}
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_check_ack_hold_default/test_check_ack_hold_default.py)
 
 # tools/gen_ha_dashboard.py prints the HA dashboard, its automation and the
 # setup steps. Unlike the tools above it needs libraries (pyyaml; paho-mqtt
@@ -310,4 +317,21 @@ else()
   message(WARNING "uv not found: test_gen_ha_dashboard will FAIL. Install uv (~/.local/bin/uv).")
   add_test(NAME test_gen_ha_dashboard
            COMMAND sh -c "echo 'test_gen_ha_dashboard: uv not found; install uv (https://docs.astral.sh/uv/) and re-run cmake' >&2; exit 1")
+endif()
+
+# tools/gen_sprites.py turns tools/sprites/*.png into main/sprite_data.c (the
+# four lock-screen art slots) and --check fails when the committed C is
+# stale; its --override-dir merge is tested here too. Its
+# suite round-trips the PNG through the encoder and compares against the
+# committed data, so it needs pillow, supplied by uv like the dashboard
+# generator's pyyaml. A missing uv FAILS the test instead of dropping it:
+# a skipped check is how an edited PNG ships with the old art in flash.
+if(UV_EXECUTABLE)
+  add_test(NAME test_gen_sprites
+           COMMAND ${UV_EXECUTABLE} run --no-project --with pillow python3
+                   ${CMAKE_CURRENT_SOURCE_DIR}/test_gen_sprites/test_gen_sprites.py)
+else()
+  message(WARNING "uv not found: test_gen_sprites will FAIL. Install uv (~/.local/bin/uv).")
+  add_test(NAME test_gen_sprites
+           COMMAND sh -c "echo 'test_gen_sprites: uv not found; install uv (https://docs.astral.sh/uv/) and re-run cmake' >&2; exit 1")
 endif()

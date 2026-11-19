@@ -1,8 +1,9 @@
 /* LVGL configuration for the HOST golden-render tests (test_display_render).
    Everything not set here falls back to lv_conf_internal.h defaults; the
-   options below mirror what the firmware build sets via Kconfig so host
-   renders match the panel: clib stdlib, the montserrat sizes the layouts
-   use, and I1 software-render support for the 1bpp e-ink framebuffer. */
+   options below mirror what the firmware build sets (via Kconfig, and for the
+   default font via a compile definition in main/CMakeLists.txt) so host
+   renders match the panel: clib stdlib, the default font, and I1
+   software-render support for the 1bpp e-ink framebuffer. */
 #ifndef LV_CONF_HOST_H
 #define LV_CONF_HOST_H
 
@@ -89,6 +90,12 @@
 #define LV_DRAW_SW_SUPPORT_AL88 0
 #define LV_DRAW_SW_SUPPORT_A8 0
 
+/* Mirror of firmware CONFIG_LV_DRAW_SW_COMPLEX=n (stream A diet): no radius
+   masks, shadow, arcs, skewed lines or transformed images. The goldens are
+   what proves the UI draws none of them: a rounded corner or shadow would
+   draw silently wrong here, so any golden diff means COMPLEX is in use. */
+#define LV_DRAW_SW_COMPLEX 0
+
 /* Known host/firmware divergence, left as-is (do not "fix" by matching the
    firmware — either change below could move goldens):
    - Theme: this file sets no LV_USE_THEME_*, so the host falls back to
@@ -110,11 +117,11 @@
      host, right after such a style change, is more likely this divergence
      than a real bug. */
 
-#define LV_FONT_MONTSERRAT_12 1
-#define LV_FONT_MONTSERRAT_14 1
-#define LV_FONT_MONTSERRAT_16 1
-#define LV_FONT_MONTSERRAT_18 1
-#define LV_FONT_MONTSERRAT_28 1
-#define LV_FONT_MONTSERRAT_48 1
+/* No stock Montserrat is built in (14 is the one LVGL enables unless told
+   otherwise). The default font is the generated 12 px one, as on the device
+   (main/CMakeLists.txt); the library carries it, see test/CMakeLists.txt. */
+#define LV_FONT_MONTSERRAT_14 0
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(ui_font_term_12)
+#define LV_FONT_DEFAULT &ui_font_term_12
 
 #endif /* LV_CONF_HOST_H */

@@ -33,9 +33,14 @@ the driver holds the protection.
 **Policy.** `wake_policy_render()` asks for a full refresh when the timer
 state changed or a break ended; `lock_gate_promote_render()` asks for one
 after a lock released, since a lock screen is still on the glass. Every
-other paint goes through the cadence in `display_refresh_plan()`: every fifth
-paint is full, and the counter lives in RTC memory so the cadence runs
-across sleeps. After the update screen, the next paint is full too.
+other paint goes through the cadence: every Nth paint is full
+(`CONFIG_MAGTAG_FULL_REFRESH_EVERY_N`, default 10, range 1 to 100, build-time
+only), and the counter lives in RTC memory (`display.c`) so the cadence runs
+across sleeps. A forced full restarts the count. After the update screen, the
+next paint is full too. Which of these a paint does to the counter and the
+update-screen flag is one host-tested function, `display_refresh_decide()` in
+`display_layout.c`; `display.c` only stores the two bytes and renders the
+answer.
 
 **Protection.** The SSD1680 driver enforces three rules whatever the policy
 asks (S25, S26):
@@ -84,9 +89,81 @@ in a 111 px block with the 4-module quiet zone; 3 px is the most a 128 px panel
 allows. `QR_RENDER_MAX_VERSION` is 3 to match, and a longer payload falls back
 to the text lines.
 
-That is also why `sdkconfig.defaults` trims LVGL to the label and bar widgets
-and the I1 draw path only, mirrored in `test/mocks/lv_conf_host.h`. Re-enabling
-any of it is a flash cost and needs the host config changed with it.
+**The four lock-screen art slots (charge, time's up, break, bed time) are drawn
+the same way.**
+`tools/sprites/charge.png` (154x124, 1-bit), `timesup.png` (187x126, 1-bit),
+`break.png` (94x106, 1-bit) and `bedtime.png` (131x105, 1-bit) are the public
+templates, each padded to its slot's maximum size (the largest box its screen
+leaves for art: 4 px clear of other ink and 2 px off the panel edges, except
+that the break box keeps only 2 px above its bottom row and the time's-up box
+runs to the bottom edge on purpose); a private copy in `sprites.local/`, up to
+that size, can replace any of them at build time, and a smaller one is padded
+so that art of an older, smaller slot size lands where it always did (see
+[Lock-screen art](../developer_setup.md#lock-screen-art)).
+`tools/gen_sprites.py` run-length encodes them into the committed
+`main/sprite_data.c` (about 0.8 KB, 1.0 KB, 0.4 KB and 0.3 KB of flash),
+`uv run tools/gen_sprites.py --check` fails when the two disagree, and
+`test_gen_sprites` round-trips each template PNG and compares it with its screen golden.
+`sprite.c` walks the runs with no LVGL and no scratch buffer; a draw handler in
+`display_screens.c` paints each ink run with one `lv_draw_rect`, as the QR does.
+Every sprite is drawn 1:1, an art pixel being a panel pixel, so art is drawn at
+panel resolution; the handler takes only the ink colour per object: the charge
+and time's-up art draw in black, the break and bed-time screens' art in white,
+because those screens are inverted. The
+bed-time screen is a full refresh only, so it needs no `CLEAN_BANDS` entry.
+The break screen partial-refreshes in place, but its layout needs no band of its
+own in `CLEAN_BANDS`: the four bands jointly cover every byte of every row, the
+art is static, and a host test maps each changing element to its band.
+Edit the PNG and regenerate; never edit the generated C. The time's-up art is
+placed flush with the bottom edge and its ink may run off it (the template's
+alarm clock is cut off there on purpose), the one place ink may touch a panel
+edge; a host test pins the exact count for the template.
+
+**A slot can hold several pictures** (`<slot>.png`, `<slot>.1.png`, ...; the
+file rules are in [Lock-screen art](../developer_setup.md#lock-screen-art)).
+The generator emits, per slot, `SPRITE_<SLOT>` (variant 0), a table
+`SPRITE_<SLOT>_VARIANTS[]` and `SPRITE_<SLOT>_VARIANT_COUNT`. The count is a
+`const` the C defines, not a macro, so an override that adds a variant changes
+the C and never the header. The count is also not a constant expression, so it
+cannot size an array or sit in a `_Static_assert`; the header says so. Which
+variant shows is decided per **lock episode**, the stretch during which one
+lock (time's up, charge, bed time, a screen break) stays in force:
+
+- `display.c` is the one place every lock paint goes through, so it holds the
+  pick: a small `RTC_DATA_ATTR` state (`sprite_pick_t`, one byte per lock), and
+  the draw from `esp_random()`. `sprite_pick.c` is the pure logic over that
+  state and an injected random source, host-tested in `test_sprite_pick`.
+- Each lock has its own pick, so an open episode is not disturbed by a paint of
+  another lock. An episode **starts at the lock's first paint**, which draws
+  and stores the variant, and **ends only when the lock's owner says so**, via
+  `display_lock_art_end()`: `lock_gate.c` on the charge release and on both
+  bed-time releases, `wake_flow.c` when a break ends (and when a new break
+  starts, so a break the day rollover wiped cannot leave its pick behind), and
+  `wake_flow.c` again once the time's-up screen has been replaced, so each
+  expiry alert is its own episode. Painting never ends one. Repaints, chores
+  detours, timer switches, the paint after each deep sleep and a network window
+  that repaints in between all show the same art. The other takeovers (OTA,
+  setup, sync failed, no clock, config error) neither start nor end an episode.
+- The one exception is an `esp_restart` (an OTA commit, a panic): RTC data is
+  zeroed, the episode has no pick, and the next paint of the lock draws again.
+- The state is not in `rtc_state_t`: it describes what is on the panel, like
+  the refresh counter beside it, and `timer_reset` would wipe it at midnight. It
+  needs no version, because `sprite_pick()` checks it on every call. RTC data is
+  zeroed by `esp_restart` (an OTA reboot), so the next lock simply draws, and an
+  OTA failsafe sleep can leave another image's bytes there. A stored variant at
+  or above the current count, from a firmware that shipped more pictures, is
+  redrawn. The index is always below the count.
+- A count of 1 returns 0 without calling the random source, so a build with one
+  picture per slot renders the same bytes as before and every golden is
+  unchanged.
+- The screen builders take the sprite to paint (`NULL` is the base). They read
+  no state and call no random source, so the host render tests hand them a
+  second, test-only variant built in memory.
+
+Drawing the QR and the sprites with plain rectangle fills is also why
+`sdkconfig.defaults` trims LVGL to the label and bar widgets and the I1 draw
+path only, mirrored in `test/mocks/lv_conf_host.h`. Re-enabling any of it is a
+flash cost and needs the host config changed with it.
 
 ## Golden tests
 

@@ -1,4 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
+
+# Optimisation comes from Kconfig (CONFIG_COMPILER_OPTIMIZATION_*), never from
+# a CMake build type. IDF itself leaves CMAKE_BUILD_TYPE empty, but an editor
+# extension (VS Code CMake Tools) can configure build/ with
+# -DCMAKE_BUILD_TYPE=Debug; mbedTLS's own CMake then appends "-O0 -g3" to its
+# targets and silently changes codegen for the whole TLS stack. FORCE pins the
+# value whatever the command line or an old cache says. The bootloader is a
+# separate ExternalProject with its own cache and is unaffected.
+set(CMAKE_BUILD_TYPE "" CACHE STRING "optimisation comes from Kconfig" FORCE)
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(magtag_timer)
 
@@ -90,3 +100,15 @@ add_custom_target(magtag_check_slot_size
     DEPENDS gen_project_binary partition_table_bin
     VERBATIM)
 add_dependencies(app magtag_check_slot_size)
+
+# Stock-font guard: the linked image must hold no lv_font_montserrat_* or
+# lv_font_unscii_* symbol. main/CMakeLists.txt makes ui_font_term_12 LVGL's
+# default font with a compile definition; this fails the build if that
+# definition ever stops taking effect. Reads the linker map, so it runs after
+# the link, like the slot guard. Covered by test/test_check_stock_fonts/.
+add_custom_target(magtag_check_stock_fonts
+    COMMAND ${magtag_python} ${CMAKE_CURRENT_LIST_DIR}/tools/check_stock_fonts.py
+            --map "${magtag_build_dir}/${CMAKE_PROJECT_NAME}.map"
+    DEPENDS gen_project_binary
+    VERBATIM)
+add_dependencies(app magtag_check_stock_fonts)

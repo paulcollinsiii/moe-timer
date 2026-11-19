@@ -33,6 +33,20 @@ The panel does not show the balance. Home Assistant shows it as the **Screen
 exposure** sensor. Read it against the break interval to see why a break has or
 has not fired yet.
 
+When a timer runs out at the very moment a break comes due (for example a
+45-minute Screen allowance with a 45-minute interval, or an extra that the
+break clock is counting), the break takes the alarm: the break screen and the
+break tone play, and the TIME'S UP alarm does not. The timer is TIME'S UP
+underneath and the run counts as completed, and when the break ends it is
+still TIME'S UP, with no second alarm. This holds when the device wakes a
+little late, or a button press lands just after the time ran out: the run
+still ends at its allotted time, and only the time it actually ran counts
+toward the break balance. A break that comes due earlier in the final minute
+starts at once as usual. One that would come due only after the time has run
+out is not pulled forward: a 45-minute allowance against a 50-minute interval
+plays TIME'S UP and starts no break, even if the device finds the expiry
+several minutes late.
+
 A break that would still be running at bed time is skipped. The device goes to
 Bed Time at once, with the bed-time alarm ([Locks](locks.md#bed-time)).
 
@@ -50,22 +64,26 @@ button press. When one is due:
 
 ## The break screen
 
-The break screen appears while Screen is selected. It shows the break's own
+The break screen appears while Screen is selected. White on black, it shows a
+break art at the left (a meditating figure, in the shipped template) and, in the column beside it, the break's own
 countdown and a bar that drains as the break runs:
 
 ```
 ┌──────────────────────────────────────────────────┐
-│                  SCREEN BREAK                    │
-│ ████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │  break bar
-│                     12:34                        │  break countdown
-│ Chores 2 of 3                       Screen 1:30  │  only with a chore list
+│   (break              SCREEN BREAK               │
+│    art)                  12:34                   │  break countdown
+│                    ██████████████░░░░░░░░░       │  break bar
+│                    Chores 2/3     Screen 1:30    │  only with a chore list
 │ Chores                    → Piano          ⟳     │  button labels: A _ C D
 └──────────────────────────────────────────────────┘
 ```
 
+The countdown reads `m:ss` or `mm:ss` under an hour and `h:mm:ss` from one hour
+(breaks can run up to 120 minutes).
+
 | Button | Label | During a break, with Screen selected |
 |--------|-------|--------------------------------------|
-| A | `Chores` | Opens the chore checklist. A break is the time the checklist is meant for, so the line above shows the chores left, for example `Chores 2 of 3`, or a tick when they are all done ([Chores](chores.md)). |
+| A | `Chores` | Opens the chore checklist. A break is the time the checklist is meant for, so the line above shows the chores done, for example `Chores 2/3`, or a tick when they are all done ([Chores](chores.md)). |
 | B | none | Does nothing. Screen cannot be resumed early. |
 | C | `→ Piano` | Switches to the next timer. The hint names that timer and appears only when at least one extra timer is break eligible, since otherwise there is nothing to run. C still switches without the hint. |
 | D | ⟳ | Sync now, as on the timer screen. |
@@ -73,8 +91,8 @@ countdown and a bar that drains as the break runs:
 Without a chore list, cell A shows the frozen Screen time (`Screen 1:30`) in
 place of `Chores`. That is information only: A does nothing. When there are
 neither break-eligible extra timers nor a chore list, the screen has no button
-row at all. It ends with `Timer paused - 01:30:00 left` instead, but C and D
-still work.
+row at all. It ends with `Timer paused - 01:30:00 left` under the figure
+instead, but C and D still work.
 
 ## Other timers during a break
 

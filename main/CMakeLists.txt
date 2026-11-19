@@ -1,3 +1,79 @@
+# Lock-screen art. The committed main/sprite_data.c is generated from the
+# public templates in tools/sprites/ and is what a plain clone compiles, with
+# no Python dependency. When sprites.local/ (gitignored, at the repo root)
+# holds any <slot>.png, the sprite data is instead generated into the build
+# directory from the templates with those files merged over them
+# (tools/gen_sprites.py --override-dir), and the committed copy is not
+# compiled. Slots are fixed in name and maximum size; the generator pads a
+# smaller override and refuses an unknown name or a larger image, so a bad
+# override fails the build rather than the screen. See
+# docs/developer_setup.md ("Lock-screen art").
+set(SPRITE_DATA_SRCS "sprite_data.c")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    set(SPRITE_OVERRIDE_DIR "${PROJECT_DIR}/sprites.local")
+    # CONFIGURE_DEPENDS: adding or removing an override re-runs cmake, so the
+    # choice between the two sources is never stale.
+    # Files only, any letter case of the extension: charge.PNG must still
+    # enter override mode so the generator runs and refuses it by name,
+    # instead of the template shipping unnoticed.
+    file(GLOB SPRITE_OVERRIDE_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${SPRITE_OVERRIDE_DIR}/*")
+    set(SPRITE_OVERRIDE_PNGS "")
+    foreach(f ${SPRITE_OVERRIDE_FILES})
+        if(f MATCHES "\\.[pP][nN][gG]$")
+            list(APPEND SPRITE_OVERRIDE_PNGS "${f}")
+        endif()
+    endforeach()
+    if(SPRITE_OVERRIDE_PNGS)
+        find_program(UV_EXECUTABLE uv HINTS $ENV{HOME}/.local/bin)
+        if(NOT UV_EXECUTABLE)
+            message(FATAL_ERROR
+                "sprites.local/ holds override art but uv was not found. "
+                "Install uv (https://docs.astral.sh/uv/) so tools/gen_sprites.py can "
+                "build it in, or empty sprites.local/ to build the public templates.")
+        endif()
+        set(SPRITE_OVERRIDE_SLOTS "")
+        foreach(png ${SPRITE_OVERRIDE_PNGS})
+            # the slot name the generator uses: the final .png and an
+            # optional variant number are stripped, so charge.1.png and
+            # charge.png both name "charge" (NAME_WE would also eat the
+            # middle of charge.v2.png)
+            get_filename_component(slot "${png}" NAME)
+            string(REGEX REPLACE "(\\.[0-9]+)?\\.[pP][nN][gG]$" "" slot "${slot}")
+            list(APPEND SPRITE_OVERRIDE_SLOTS "${slot}")
+        endforeach()
+        list(REMOVE_DUPLICATES SPRITE_OVERRIDE_SLOTS)
+        list(JOIN SPRITE_OVERRIDE_SLOTS ", " SPRITE_OVERRIDE_SLOTS_TEXT)
+        message(STATUS "Lock-screen art: overriding slots from sprites.local/: ${SPRITE_OVERRIDE_SLOTS_TEXT}")
+
+        file(GLOB SPRITE_TEMPLATE_PNGS CONFIGURE_DEPENDS "${PROJECT_DIR}/tools/sprites/*.png")
+        set(SPRITE_DATA_GEN "${CMAKE_CURRENT_BINARY_DIR}/sprite_data.c")
+        # --no-header: the build never writes include/sprite_data.h in the
+        # source tree. The generator leaves an unchanged C alone; ninja's
+        # custom-command rule restats, so that leaves the step clean (the
+        # Makefile generator would re-run it every build: harmless, and the
+        # project builds with ninja).
+        add_custom_command(
+            OUTPUT "${SPRITE_DATA_GEN}"
+            COMMAND ${UV_EXECUTABLE} run "${PROJECT_DIR}/tools/gen_sprites.py"
+                    --override-dir "${SPRITE_OVERRIDE_DIR}" --c-out "${SPRITE_DATA_GEN}" --no-header
+            DEPENDS "${PROJECT_DIR}/tools/gen_sprites.py" ${SPRITE_TEMPLATE_PNGS} ${SPRITE_OVERRIDE_PNGS}
+            COMMENT "Generating sprite data (overrides: ${SPRITE_OVERRIDE_SLOTS_TEXT})"
+            VERBATIM)
+        set(SPRITE_DATA_SRCS "")
+    endif()
+endif()
+
+# UI fonts: the generated 1 bpp sources (ui_font_term_<px>.c). Regenerate
+# with tools/gen_fonts.py. The list is explicit because a glob is not allowed
+# in this file; the host build globs main/fonts/*.c (test/CMakeLists.txt), so
+# a new face must be added here as well as generated.
+set(UI_FONT_SRCS
+    "fonts/ui_font_term_12.c"
+    "fonts/ui_font_term_16.c"
+    "fonts/ui_font_term_18.c"
+    "fonts/ui_font_term_28.c"
+    "fonts/ui_font_term_48.c")
+
 idf_component_register(
     SRCS
         "main.c"
@@ -45,6 +121,10 @@ idf_component_register(
         "setup_screens.c"
         "setup_trigger.c"
         "qr_render.c"
+        "sprite.c"
+        "sprite_pick.c"
+        ${SPRITE_DATA_SRCS}
+        ${UI_FONT_SRCS}
         "../lib/cJSON/cJSON.c"
         "../lib/qrcodegen/qrcodegen.c"
         "schedule.c"
@@ -146,3 +226,21 @@ idf_component_register(
 # the alerts_set_extend_awake() install from app_main must make it FAIL. A
 # re-arm that only satisfies the first half is not doing anything.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Werror=unused-function)
+
+if(SPRITE_DATA_GEN)
+    target_sources(${COMPONENT_LIB} PRIVATE "${SPRITE_DATA_GEN}")
+endif()
+
+# lv_font_conv's output includes "lvgl/lvgl.h" unless told lvgl.h is on the
+# include path directly, which it is for every component that requires lvgl.
+set_source_files_properties(${UI_FONT_SRCS} PROPERTIES COMPILE_DEFINITIONS LV_LVGL_H_INCLUDE_SIMPLE)
+
+# LVGL's default font (what a label with no explicit font, the theme and the
+# style defaults resolve to) is our 12 px font, so no stock Montserrat is
+# referenced. LVGL's Kconfig can only pick a built-in font for this, so the
+# choice is made here; lv_conf_internal.h takes a LV_FONT_DEFAULT given on the
+# command line. The host build does the same in test/mocks/lv_conf_host.h.
+idf_component_get_property(LVGL_LIB lvgl__lvgl COMPONENT_LIB)
+target_compile_definitions(${LVGL_LIB} PUBLIC
+    "LV_FONT_CUSTOM_DECLARE=LV_FONT_DECLARE(ui_font_term_12)"
+    "LV_FONT_DEFAULT=&ui_font_term_12")
