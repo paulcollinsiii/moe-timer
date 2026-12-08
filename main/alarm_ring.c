@@ -16,9 +16,28 @@ time_t alarm_ring_sched_from(const alarm_rtc_t *st, time_t now) {
     return from;
 }
 
-bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alarm_day_cfg_t *day) {
-    if (st->phase == ALARM_PH_SNOOZED)
-        return now >= (time_t)st->ring_at;
+static void mark_handled(alarm_rtc_t *st) {
+    st->last_handled_wall = st->alarm_wall;
+    st->phase = ALARM_PH_IDLE;
+    st->timeouts = 0;
+    st->ring_at = 0;
+}
+
+bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alarm_day_cfg_t *day,
+                    uint32_t *missed_wall) {
+    if (missed_wall)
+        *missed_wall = 0;
+    if (st->phase == ALARM_PH_SNOOZED) {
+        bool superseded = next_alarm != 0 && next_alarm != st->alarm_wall && next_alarm != st->last_handled_wall &&
+                          now >= (time_t)next_alarm && now < (time_t)next_alarm + ALARM_FIRE_GRACE_SEC;
+        bool too_late = now >= (time_t)st->ring_at + ALARM_FIRE_GRACE_SEC;
+        if (!superseded && !too_late)
+            return now >= (time_t)st->ring_at;
+        /* Silent miss of the snoozed instance, then judge next_alarm as IDLE. */
+        if (missed_wall)
+            *missed_wall = st->alarm_wall;
+        mark_handled(st);
+    }
     if (next_alarm == 0 || next_alarm == st->last_handled_wall)
         return false;
     if (now < (time_t)next_alarm || now >= (time_t)next_alarm + ALARM_FIRE_GRACE_SEC)
@@ -28,13 +47,6 @@ bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alar
     st->art = day->art;
     st->timeouts = 0;
     return true;
-}
-
-static void mark_handled(alarm_rtc_t *st) {
-    st->last_handled_wall = st->alarm_wall;
-    st->phase = ALARM_PH_IDLE;
-    st->timeouts = 0;
-    st->ring_at = 0;
 }
 
 static void snooze(alarm_rtc_t *st, const alarm_cfg_t *c, time_t now) {
@@ -57,6 +69,7 @@ alarm_outcome_t alarm_ring_after(alarm_rtc_t *st, const alarm_cfg_t *c, time_t n
             return ALARM_OUT_SNOOZED;
         case ALARM_RES_SNOOZE:
         default:
+            st->timeouts = 0; /* a press: rerings counts consecutive unattended rings */
             snooze(st, c, now);
             return ALARM_OUT_SNOOZED;
     }
@@ -67,8 +80,11 @@ void alarm_ring_dismiss_snoozed(alarm_rtc_t *st) {
 }
 
 uint32_t alarm_ring_wake_wall(const alarm_rtc_t *st, uint32_t next_alarm) {
-    if (st->phase == ALARM_PH_SNOOZED)
+    if (st->phase == ALARM_PH_SNOOZED) {
+        if (next_alarm != 0 && next_alarm != st->alarm_wall && next_alarm < st->ring_at)
+            return next_alarm;
         return st->ring_at;
+    }
     if (next_alarm == st->last_handled_wall)
         return 0;
     return next_alarm;

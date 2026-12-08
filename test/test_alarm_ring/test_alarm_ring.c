@@ -19,8 +19,13 @@ void setUp(void) {
 }
 void tearDown(void) {}
 
+/* due() with the missed-instance out-param ignored. */
+static bool due(time_t now, uint32_t next_alarm, const alarm_day_cfg_t *d) {
+    return alarm_ring_due(&st, now, next_alarm, d, NULL);
+}
+
 void test_due_at_alarm_minute(void) {
-    TEST_ASSERT_TRUE(alarm_ring_due(&st, T0, T0, &day));
+    TEST_ASSERT_TRUE(due(T0, T0, &day));
     TEST_ASSERT_EQUAL_UINT32(T0, st.alarm_wall);
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
     TEST_ASSERT_EQUAL_UINT8(7, st.art);
@@ -28,48 +33,119 @@ void test_due_at_alarm_minute(void) {
 }
 
 void test_not_due_before_alarm(void) {
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 - 1, T0, &day));
+    TEST_ASSERT_FALSE(due(T0 - 1, T0, &day));
 }
 
 void test_due_inside_grace(void) {
-    TEST_ASSERT_TRUE(alarm_ring_due(&st, T0 + ALARM_FIRE_GRACE_SEC - 1, T0, &day));
+    TEST_ASSERT_TRUE(due(T0 + ALARM_FIRE_GRACE_SEC - 1, T0, &day));
 }
 
 void test_not_due_after_grace(void) {
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + 301, T0, &day));
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + ALARM_FIRE_GRACE_SEC, T0, &day));
+    TEST_ASSERT_FALSE(due(T0 + 301, T0, &day));
+    TEST_ASSERT_FALSE(due(T0 + ALARM_FIRE_GRACE_SEC, T0, &day));
 }
 
 void test_not_due_when_no_alarm(void) {
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0, 0, &day));
+    TEST_ASSERT_FALSE(due(T0, 0, &day));
 }
 
 void test_not_due_when_handled(void) {
     st.last_handled_wall = T0;
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + 10, T0, &day));
+    TEST_ASSERT_FALSE(due(T0 + 10, T0, &day));
 }
 
 void test_snoozed_due_at_ring_at(void) {
     st.phase = ALARM_PH_SNOOZED;
     st.alarm_wall = T0;
     st.ring_at = T0 + 540;
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + 539, 0, &day));
-    TEST_ASSERT_TRUE(alarm_ring_due(&st, T0 + 540, 0, &day));
-    /* a snoozed ring is not bound by the fire grace */
-    TEST_ASSERT_TRUE(alarm_ring_due(&st, T0 + 540 + 1000, 0, &day));
+    TEST_ASSERT_FALSE(due(T0 + 539, 0, &day));
+    TEST_ASSERT_TRUE(due(T0 + 540, 0, &day));
+    /* a snoozed ring is bound by the fire grace past ring_at */
+    TEST_ASSERT_TRUE(due(T0 + 540 + ALARM_FIRE_GRACE_SEC - 1, 0, &day));
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, st.phase);
+}
+
+void test_snoozed_too_late_is_silently_missed(void) {
+    st.phase = ALARM_PH_SNOOZED;
+    st.alarm_wall = T0;
+    st.ring_at = T0 + 540;
+    uint32_t missed = 99;
+    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + 540 + ALARM_FIRE_GRACE_SEC, 0, &day, &missed));
+    TEST_ASSERT_EQUAL_UINT32(T0, missed);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
+    TEST_ASSERT_EQUAL_UINT32(T0, st.last_handled_wall);
+    TEST_ASSERT_EQUAL_UINT32(0, st.ring_at);
+}
+
+void test_snoozed_too_late_falls_through_to_due_next_alarm(void) {
+    st.phase = ALARM_PH_SNOOZED;
+    st.alarm_wall = T0;
+    st.ring_at = T0 + 540;
+    uint32_t next = T0 + 86400;
+    uint32_t missed = 0;
+    TEST_ASSERT_TRUE(alarm_ring_due(&st, next + 10, next, &day, &missed));
+    TEST_ASSERT_EQUAL_UINT32(T0, missed);
+    TEST_ASSERT_EQUAL_UINT32(next, st.alarm_wall);
+    TEST_ASSERT_EQUAL_UINT8(4, st.tone);
+}
+
+void test_missed_out_is_zero_when_nothing_missed(void) {
+    uint32_t missed = 99;
+    TEST_ASSERT_TRUE(alarm_ring_due(&st, T0, T0, &day, &missed));
+    TEST_ASSERT_EQUAL_UINT32(0, missed);
+    missed = 99;
+    st.phase = ALARM_PH_SNOOZED;
+    st.ring_at = T0 + 540;
+    TEST_ASSERT_TRUE(alarm_ring_due(&st, T0 + 541, 0, &day, &missed));
+    TEST_ASSERT_EQUAL_UINT32(0, missed);
+}
+
+void test_snoozed_superseded_by_next_instance(void) {
+    /* snoozed 06:45 instance (ring_at 06:54) while the 06:50 override is due */
+    st.phase = ALARM_PH_SNOOZED;
+    st.alarm_wall = T0;
+    st.ring_at = T0 + 540;
+    st.tone = 1;
+    uint32_t next = T0 + 300; /* a distinct, later instance */
+    uint32_t missed = 0;
+    TEST_ASSERT_TRUE(alarm_ring_due(&st, next + 1, next, &day, &missed));
+    TEST_ASSERT_EQUAL_UINT32(T0, missed);
+    TEST_ASSERT_EQUAL_UINT32(T0, st.last_handled_wall);
+    TEST_ASSERT_EQUAL_UINT32(next, st.alarm_wall);
+    TEST_ASSERT_EQUAL_UINT8(4, st.tone);
+    TEST_ASSERT_EQUAL_UINT8(7, st.art);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
+}
+
+void test_snoozed_not_superseded_before_next_instance(void) {
+    st.phase = ALARM_PH_SNOOZED;
+    st.alarm_wall = T0;
+    st.ring_at = T0 + 540;
+    TEST_ASSERT_FALSE(due(T0 + 100, T0 + 300, &day));
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, st.phase);
+    TEST_ASSERT_EQUAL_UINT32(0, st.last_handled_wall);
+}
+
+void test_snoozed_same_instance_is_not_superseding(void) {
+    /* next_alarm still reporting the snoozed instance itself (grace lookback) */
+    st.phase = ALARM_PH_SNOOZED;
+    st.alarm_wall = T0;
+    st.ring_at = T0 + 540;
+    TEST_ASSERT_FALSE(due(T0 + 100, T0, &day));
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, st.phase);
 }
 
 void test_snoozed_due_keeps_captured_tone(void) {
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     alarm_ring_after(&st, &cfg, T0 + 5, ALARM_RES_SNOOZE);
     alarm_day_cfg_t other = {.on = true, .hhmm = 100, .tone = 9, .art = 9};
-    TEST_ASSERT_TRUE(alarm_ring_due(&st, T0 + 5 + 540, 0, &other));
+    TEST_ASSERT_TRUE(due(T0 + 5 + 540, 0, &other));
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
     TEST_ASSERT_EQUAL_UINT8(7, st.art);
 }
 
 void test_snooze_sets_ring_at_now_plus_snooze_min(void) {
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     TEST_ASSERT_EQUAL(ALARM_OUT_SNOOZED, alarm_ring_after(&st, &cfg, T0 + 7, ALARM_RES_SNOOZE));
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, st.phase);
     TEST_ASSERT_EQUAL_UINT32(T0 + 7 + 9 * 60, st.ring_at);
@@ -78,7 +154,7 @@ void test_snooze_sets_ring_at_now_plus_snooze_min(void) {
 }
 
 void test_manual_snooze_does_not_count_timeouts(void) {
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     for (int i = 0; i < 20; i++)
         TEST_ASSERT_EQUAL(ALARM_OUT_SNOOZED, alarm_ring_after(&st, &cfg, T0 + i, ALARM_RES_SNOOZE));
     TEST_ASSERT_EQUAL_UINT8(0, st.timeouts);
@@ -86,7 +162,7 @@ void test_manual_snooze_does_not_count_timeouts(void) {
 }
 
 void test_timeout_auto_snoozes_until_rerings_then_missed(void) {
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     for (int i = 0; i < 3; i++)
         TEST_ASSERT_EQUAL(ALARM_OUT_SNOOZED, alarm_ring_after(&st, &cfg, T0 + 120 * (i + 1), ALARM_RES_TIMEOUT));
     TEST_ASSERT_EQUAL_UINT8(3, st.timeouts);
@@ -95,45 +171,46 @@ void test_timeout_auto_snoozes_until_rerings_then_missed(void) {
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
 }
 
-void test_timeout_then_manual_snooze_keeps_the_count(void) {
-    alarm_ring_due(&st, T0, T0, &day);
+void test_manual_snooze_resets_the_timeout_count(void) {
+    /* "rerings" counts consecutive unattended rings: a press resets it */
+    due(T0, T0, &day);
     alarm_ring_after(&st, &cfg, T0 + 120, ALARM_RES_TIMEOUT);
     alarm_ring_after(&st, &cfg, T0 + 700, ALARM_RES_SNOOZE);
-    TEST_ASSERT_EQUAL_UINT8(1, st.timeouts);
+    TEST_ASSERT_EQUAL_UINT8(0, st.timeouts);
 }
 
 void test_rerings_zero_first_timeout_missed(void) {
     cfg.rerings = 0;
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     TEST_ASSERT_EQUAL(ALARM_OUT_MISSED, alarm_ring_after(&st, &cfg, T0 + 120, ALARM_RES_TIMEOUT));
     TEST_ASSERT_EQUAL_UINT32(T0, st.last_handled_wall);
 }
 
 void test_dismiss_marks_handled_and_idle(void) {
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     alarm_ring_after(&st, &cfg, T0 + 120, ALARM_RES_TIMEOUT);
     TEST_ASSERT_EQUAL(ALARM_OUT_DISMISSED, alarm_ring_after(&st, &cfg, T0 + 700, ALARM_RES_DISMISS));
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
     TEST_ASSERT_EQUAL_UINT32(T0, st.last_handled_wall);
     TEST_ASSERT_EQUAL_UINT8(0, st.timeouts);
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + 701, T0, &day));
+    TEST_ASSERT_FALSE(due(T0 + 701, T0, &day));
 }
 
 void test_dismiss_snoozed(void) {
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     alarm_ring_after(&st, &cfg, T0 + 5, ALARM_RES_SNOOZE);
     alarm_ring_dismiss_snoozed(&st);
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
     TEST_ASSERT_EQUAL_UINT32(T0, st.last_handled_wall);
     TEST_ASSERT_EQUAL_UINT8(0, st.timeouts);
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + 6, T0, &day));
+    TEST_ASSERT_FALSE(due(T0 + 6, T0, &day));
 }
 
 void test_missed_instance_never_refires_in_grace(void) {
     cfg.rerings = 0;
-    alarm_ring_due(&st, T0, T0, &day);
+    due(T0, T0, &day);
     alarm_ring_after(&st, &cfg, T0 + 120, ALARM_RES_TIMEOUT);
-    TEST_ASSERT_FALSE(alarm_ring_due(&st, T0 + 130, T0, &day));
+    TEST_ASSERT_FALSE(due(T0 + 130, T0, &day));
 }
 
 void test_wake_wall_prefers_snooze(void) {
@@ -141,6 +218,16 @@ void test_wake_wall_prefers_snooze(void) {
     st.alarm_wall = T0;
     st.ring_at = T0 + 540;
     TEST_ASSERT_EQUAL_UINT32(T0 + 540, alarm_ring_wake_wall(&st, T0 + 86400));
+    /* the snoozed instance itself reported by next_alarm changes nothing */
+    TEST_ASSERT_EQUAL_UINT32(T0 + 540, alarm_ring_wake_wall(&st, T0));
+    TEST_ASSERT_EQUAL_UINT32(T0 + 540, alarm_ring_wake_wall(&st, 0));
+}
+
+void test_wake_wall_snoozed_takes_earlier_next_alarm(void) {
+    st.phase = ALARM_PH_SNOOZED;
+    st.alarm_wall = T0;
+    st.ring_at = T0 + 540;
+    TEST_ASSERT_EQUAL_UINT32(T0 + 300, alarm_ring_wake_wall(&st, T0 + 300));
 }
 
 void test_wake_wall_idle_uses_next_alarm(void) {
@@ -195,6 +282,21 @@ void test_consumed_override_only_for_its_instance(void) {
     TEST_ASSERT_FALSE(alarm_ring_consumed_override(&st, &cfg));
 }
 
+void test_dismiss_clears_consumed_override(void) {
+    /* ring path: dismiss leaves alarm_wall in place, so the check still works;
+       D-wake path (dismiss_snoozed) likewise */
+    cfg.override_wall = T0;
+    due(T0, T0, &day);
+    alarm_ring_after(&st, &cfg, T0 + 5, ALARM_RES_SNOOZE);
+    alarm_ring_dismiss_snoozed(&st);
+    TEST_ASSERT_TRUE(alarm_ring_consumed_override(&st, &cfg));
+    memset(&st, 0, sizeof st);
+    st.version = ALARM_RTC_VERSION;
+    due(T0, T0, &day);
+    alarm_ring_after(&st, &cfg, T0 + 5, ALARM_RES_DISMISS);
+    TEST_ASSERT_TRUE(alarm_ring_consumed_override(&st, &cfg));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_due_at_alarm_minute);
@@ -204,21 +306,29 @@ int main(void) {
     RUN_TEST(test_not_due_when_no_alarm);
     RUN_TEST(test_not_due_when_handled);
     RUN_TEST(test_snoozed_due_at_ring_at);
+    RUN_TEST(test_snoozed_too_late_is_silently_missed);
+    RUN_TEST(test_snoozed_too_late_falls_through_to_due_next_alarm);
+    RUN_TEST(test_missed_out_is_zero_when_nothing_missed);
+    RUN_TEST(test_snoozed_superseded_by_next_instance);
+    RUN_TEST(test_snoozed_not_superseded_before_next_instance);
+    RUN_TEST(test_snoozed_same_instance_is_not_superseding);
     RUN_TEST(test_snoozed_due_keeps_captured_tone);
     RUN_TEST(test_snooze_sets_ring_at_now_plus_snooze_min);
     RUN_TEST(test_manual_snooze_does_not_count_timeouts);
     RUN_TEST(test_timeout_auto_snoozes_until_rerings_then_missed);
-    RUN_TEST(test_timeout_then_manual_snooze_keeps_the_count);
+    RUN_TEST(test_manual_snooze_resets_the_timeout_count);
     RUN_TEST(test_rerings_zero_first_timeout_missed);
     RUN_TEST(test_dismiss_marks_handled_and_idle);
     RUN_TEST(test_dismiss_snoozed);
     RUN_TEST(test_missed_instance_never_refires_in_grace);
     RUN_TEST(test_wake_wall_prefers_snooze);
+    RUN_TEST(test_wake_wall_snoozed_takes_earlier_next_alarm);
     RUN_TEST(test_wake_wall_idle_uses_next_alarm);
     RUN_TEST(test_wake_wall_skips_handled_instance);
     RUN_TEST(test_sched_from_is_grace_lookback_but_past_handled);
     RUN_TEST(test_guard_zeroes_wrong_version);
     RUN_TEST(test_guard_keeps_current_version);
     RUN_TEST(test_consumed_override_only_for_its_instance);
+    RUN_TEST(test_dismiss_clears_consumed_override);
     return UNITY_END();
 }

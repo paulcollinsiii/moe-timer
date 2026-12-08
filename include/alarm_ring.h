@@ -44,23 +44,41 @@ void alarm_ring_guard(alarm_rtc_t *st);
 time_t alarm_ring_sched_from(const alarm_rtc_t *st, time_t now);
 
 /* Should this wake ring? next_alarm = alarm_sched_next(c,
-   alarm_ring_sched_from(st, now), ...) with `day` its config. When an IDLE
-   alarm is due this captures the instance (alarm_wall, tone, art, timeouts = 0)
-   into st; call it once per wake. SNOOZED is due at ring_at, not before. */
-bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alarm_day_cfg_t *day);
+   alarm_ring_sched_from(st, now), ...) with `day` its config. When an alarm
+   is due this captures the instance (alarm_wall, tone, art, timeouts = 0)
+   into st, so ring with st->tone / st->art, not `day`; call it once per wake.
 
-/* Apply the outcome of one ring. */
+   SNOOZED: due from ring_at, but only until ring_at + ALARM_FIRE_GRACE_SEC.
+   Past that, or when a distinct next_alarm (!= alarm_wall) is itself inside
+   its fire window, the snoozed instance is dropped as a silent miss (marked
+   handled, IDLE) and next_alarm is then judged as for IDLE, so a due next
+   instance supersedes it in the same call.
+
+   *missed_wall (nullable) receives the instance this call silently dropped, 0
+   when none. The caller clears a consumed override with
+   `*missed_wall != 0 && *missed_wall == cfg->override_wall`: after a
+   supersede alarm_wall already names the new instance, so
+   alarm_ring_consumed_override() would not see the dropped one. */
+bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alarm_day_cfg_t *day,
+                    uint32_t *missed_wall);
+
+/* Apply the outcome of one ring. `now` must be read after the ring returns,
+   or the snooze is shortened by the ring's length. A manual snooze resets the
+   unattended-timeout count. */
 alarm_outcome_t alarm_ring_after(alarm_rtc_t *st, const alarm_cfg_t *c, time_t now, alarm_ring_result_t r);
 
 /* A D press while SNOOZED: dismiss that instance. */
 void alarm_ring_dismiss_snoozed(alarm_rtc_t *st);
 
-/* The next wall time the device must be awake for: the snooze end, else
-   next_alarm unless that instance is already handled; 0 = none. */
+/* The next wall time the device must be awake for: while SNOOZED the snooze
+   end, or an earlier next_alarm that is a different instance; else next_alarm
+   unless that instance is already handled; 0 = none. */
 uint32_t alarm_ring_wake_wall(const alarm_rtc_t *st, uint32_t next_alarm);
 
-/* True when the override was the instance just handled and must now be
-   cleared (NVS al_next). */
+/* True when the override was the instance just handled (dismissed, missed or
+   D-dismissed while snoozed) and must now be cleared (NVS al_next, see the
+   plan's tombstone rule). Not valid for the silent-miss path of
+   alarm_ring_due(); use its missed_wall there. */
 bool alarm_ring_consumed_override(const alarm_rtc_t *st, const alarm_cfg_t *c);
 
 #endif
