@@ -439,7 +439,7 @@ void test_discovery_stat_t_matches_group_topic(void) {
     }
 }
 
-/* ---- ha_config_state_json ---- */
+/* ---- ha_config_state_json_group ---- */
 
 void test_state_json_reports_current_values(void) {
     ha_config_set("weekday_min", "45", (char[128]){0}, 128);
@@ -461,6 +461,20 @@ static const cfg_field_t *field_by_key(const char *key) {
         if (strcmp(f[i].key, key) == 0)
             return &f[i];
     return NULL;
+}
+
+/* A row with no group has no state topic; discovery must fail the way a
+   truncation does (>= len, so the caller skips it) rather than emit
+   "magtag/<id>/(null)". */
+void test_discovery_refuses_a_row_with_no_group(void) {
+    const cfg_field_t *src = field_by_key("weekday_min");
+    TEST_ASSERT_NOT_NULL(src);
+    cfg_field_t f = *src;
+    f.group = CFG_GROUP_UNSET;
+    char buf[700];
+    int n = ha_config_discovery(buf, sizeof(buf), "magtag-a1b2c3", "K", "fw", &f);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT((int)sizeof(buf), n);
+    TEST_ASSERT_NULL(strstr(buf, "(null)"));
 }
 
 void test_discovery_number_has_command_bounds_and_config_category(void) {
@@ -2577,6 +2591,7 @@ int main(void) {
     RUN_TEST(test_group_json_holds_exactly_its_keys);
     RUN_TEST(test_discovery_stat_t_matches_group_topic);
     RUN_TEST(test_state_json_reports_current_values);
+    RUN_TEST(test_discovery_refuses_a_row_with_no_group);
     RUN_TEST(test_discovery_number_has_command_bounds_and_config_category);
     RUN_TEST(test_every_config_discovery_payload_carries_def_ent_id_and_fits);
     RUN_TEST(test_discovery_text_has_mode);

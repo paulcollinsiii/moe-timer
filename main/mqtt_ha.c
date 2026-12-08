@@ -83,7 +83,7 @@ static volatile int s_pub_acks;
 
 /* Window-scoped buffers: allocated at window start, freed at teardown —
    the radio is off (and none of this is needed) for the vast majority of
-   every wake, so these ~12.7 KB (sizeof(window_mem_t), which SET_MAX
+   every wake, so these ~13.2 KB (sizeof(window_mem_t), which SET_MAX
    dominates) no longer sit in .bss permanently. The pointer doubles as
    the "window open" flag for the event handler.
 
@@ -105,7 +105,7 @@ typedef struct {
 
 /* Per-window heap budget. CFG_STR_MAX multiplies through the sets array
    (x SET_MAX), so the ceiling silently controls this figure: at 128 the
-   struct is ~12.7 KB, at 512 it would be ~30 KB with nothing else failing.
+   struct is ~13.2 KB, at 512 it would be ~30 KB with nothing else failing.
    Allocation failure here disables the whole MQTT window, so the growth
    has to be a deliberate edit rather than a side effect.
 
@@ -537,7 +537,7 @@ static int apply_sets(esp_mqtt_client_handle_t client, const stats_snapshot_t *s
             ha_cfg_result_t r = ha_config_set(k, v, ack, sizeof(s_mem->ack));
             ESP_LOGI(TAG, "set %s: %s", k, ack);
             /* Clear the retained set command once applied. HA drives the
-               control's state from the cfg topic (republished below), not
+               control's state from its group topic (cfg / cfg_timer / cfg_alarm, republished below), not
                from this command topic, so clearing it is invisible to HA
                but stops a stale set from re-overriding the bulk config
                document every window. Leave rejected/unknown values retained

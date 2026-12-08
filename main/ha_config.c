@@ -1060,6 +1060,13 @@ int ha_config_discovery(char *buf, size_t len, const char *dev_id, const char *d
                         const cfg_field_t *f) {
     char dname[128]; /* escaped device name (<=63 raw) */
     int pos = 0;
+    /* No group, no state topic: signal failure as a truncation (>= len) so
+       the caller skips the row instead of publishing a "(null)" stat_t. */
+    if (ha_config_group_suffix(f->group) == NULL) {
+        if (len > 0)
+            buf[0] = '\0';
+        return (int)len;
+    }
     /* def_ent_id: "<component>.<uniq_id>", same reason as the entity table
        in stats_json.c — entity_ids must not move when the device is
        renamed. The "<component>." half is required, not decoration: HA

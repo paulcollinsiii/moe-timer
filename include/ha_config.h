@@ -155,7 +155,9 @@ int ha_config_group_field_count(cfg_group_t g);
    state topic); a group with no rows renders "{}". Returns the would-be
    length: >= len means truncated and must not be published. */
 int ha_config_state_json_group(cfg_group_t g, char *buf, size_t len);
-/* Discovery topic + payload for one editable entity. */
+/* Discovery topic + payload for one editable entity. ha_config_discovery
+   returns the would-be length (>= len means truncated); a row with
+   CFG_GROUP_UNSET also returns len and writes "" (no state topic exists). */
 int ha_config_discovery_topic(char *buf, size_t len, const char *dev_id, const cfg_field_t *f);
 int ha_config_discovery(char *buf, size_t len, const char *dev_id, const char *dev_name, const char *fw,
                         const cfg_field_t *f);
