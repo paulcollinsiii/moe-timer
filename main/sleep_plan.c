@@ -98,8 +98,6 @@ sleep_plan_in_t sleep_plan_from_timer(const sleep_plan_timer_in_t *in) {
         int64_t rem = (int64_t)in->alarm_wake_wall - (int64_t)in->now;
         if (rem < SLEEP_PLAN_MIN_SEC)
             rem = SLEEP_PLAN_MIN_SEC;
-        if (rem > INT32_MAX)
-            rem = INT32_MAX;
         out.alarm_remaining_sec = (int32_t)rem;
     }
     return out;

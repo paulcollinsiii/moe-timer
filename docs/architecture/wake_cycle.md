@@ -173,11 +173,13 @@ before sleep, so no tick can lose the edge and none can chime it twice (S10).
 
 ## Choosing the next wake
 
-`enter_deep_sleep()` takes the timer readings from `wake_flow_sleep_readings()`
-and passes them to the planner in `main/sleep_plan.c`, which is pure and
+`enter_deep_sleep()` calls `wake_flow_sleep_outcome()`, which gathers the timer
+readings and passes them to the planner in `main/sleep_plan.c`, which is pure and
 host-tested. The readings include the next alarm wake, read from an RTC cache
-that `wake_flow` refreshes at the top of every wake and at sleep entry, because
-NVS is already closed when the readings are taken:
+that `wake_flow` refreshes at the top of every wake and whenever the network
+window applies a config change, because NVS is already closed when the readings
+are taken. The sleep funnel itself, which the failsafe also reaches, only reads
+the cache:
 
 | State | Wakes on |
 |-------|----------|

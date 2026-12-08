@@ -62,13 +62,12 @@ int32_t sleep_plan_seconds(const sleep_plan_in_t *in);
 #define SLEEP_PLAN_SYNC_LOOKAHEAD_SEC 90
 
 /* Everything the plan assembly reads from the timer module at sleep
-   entry, taken raw. main.c reads all of it unconditionally — each of
-   these is a side-effect-free getter — so that the branching over which
-   readings matter lives in sleep_plan_from_timer() below rather than in
-   the one file with no host test.
-   Do NOT pre-digest these at the call site: the moment main.c decides
-   which reading is relevant, the decision is back where it cannot be
-   tested. */
+   entry, taken raw. wake_flow_sleep_outcome() reads all of it
+   unconditionally — each of these is a side-effect-free getter (the alarm
+   wake is an RTC cache) — so that the branching over which readings matter
+   lives in sleep_plan_from_timer() below rather than at the gathering site.
+   Do NOT pre-digest these there: the moment the gatherer decides which
+   reading is relevant, the decision is back where it is not tested. */
 typedef struct {
     timer_state_t state;         /* timer_get_state() — the SELECTED slot */
     time_t now;                  /* the single clock read the whole plan folds against */

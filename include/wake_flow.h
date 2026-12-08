@@ -449,15 +449,20 @@ void wake_flow_set_setup_ops(const setup_session_ops_t *ops);
    here so the RTC-memory pair has exactly one owner. */
 void wake_flow_note_sleep_entry(void);
 
-/* Everything the sleep plan reads at sleep entry, taken raw: the timer's
-   side-effect-free getters, `now` (the single clock read the whole plan
-   folds against), and the cached next alarm wake. sleep_plan_from_timer()
-   decides which of them matter; do not pre-digest here (sleep_plan.h).
+/* The network window applied a config change (net_apply's on_config_applied):
+   drops the wake-scoped config caches and recomputes the alarm wake cache
+   while NVS is still open. */
+void wake_flow_on_config_applied(void);
+
+/* The whole sleep decision: reads everything the plan needs raw (the timer's
+   side-effect-free getters, `now`, the cached next alarm wake), assembles the
+   plan (sleep_plan_from_timer decides which readings matter) and applies the
+   mode (sleep_plan_outcome).
 
    Called by enter_deep_sleep() AFTER hal_nvs_close(), so it reads no
-   setting: the alarm wake is the RTC cache wake_flow_note_sleep_entry() and
-   the top of every wake refresh while NVS is open. */
-sleep_plan_timer_in_t wake_flow_sleep_readings(time_t now);
+   setting: the alarm wake is the RTC cache the top of every wake and the
+   config-applied hook refresh while NVS is open. */
+sleep_outcome_t wake_flow_sleep_outcome(wake_sleep_mode_t mode, time_t now);
 
 /* Collect and hand the HA stats snapshot to the open network window; a
    no-op when no window is open. Released only AFTER the wake's paint has

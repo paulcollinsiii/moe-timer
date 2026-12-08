@@ -944,6 +944,11 @@ int config_cache_bedtime_minutes(void) {
     return flow_bed_min;
 }
 
+static int flow_cfg_invalidate_calls;
+void config_cache_invalidate(void) {
+    flow_cfg_invalidate_calls++;
+}
+
 void lock_gate_bedtime_engage(time_t now, bool alert) {
     flow_log_push(EV_BEDTIME_ENGAGE);
     flow_bed_engaged = true;
@@ -2393,6 +2398,7 @@ void setUp(void) {
     s_wake_start_ms = hal_time_now_ms(); /* headroom: this wake has only just begun */
     memset(&s_alarm, 0, sizeof s_alarm); /* RTC state: a cold boot's zeros */
     s_alarm_wake_wall = 0;
+    flow_cfg_invalidate_calls = 0;
     memset(flow_al_on, 0, sizeof flow_al_on);
     for (int i = 0; i < 4; i++)
         flow_al_time[i] = 700;
@@ -14517,33 +14523,33 @@ void test_sleep_readings_carry_the_timer_getters(void) {
     TEST_ASSERT_EQUAL_UINT32(0, r.alarm_wake_wall); /* no alarm: the cache is empty */
 }
 
-void test_sleep_readings_include_alarm_wake(void) {
-    time_t now = flow_at(15, 0);
-    alarm_ring_guard(&s_alarm);
-    s_alarm.phase = ALARM_PH_SNOOZED;
-    s_alarm.alarm_wall = (uint32_t)now - 60;
-    s_alarm.ring_at = (uint32_t)now + 300;
-
-    wake_flow_alarm_refresh_wake(now);
-    sleep_plan_timer_in_t r = wake_flow_sleep_readings(now);
-
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)now + 300, r.alarm_wake_wall);
-}
-
-/* The gatherer is called after hal_nvs_close(): it must serve the cache and
-   never see a setting, whatever NVS holds now. */
-void test_sleep_readings_serve_the_cache_not_nvs(void) {
+void test_sleep_outcome_serves_the_cache_not_nvs(void) {
     time_t now = flow_at(6, 0);
     flow_al_on[0] = 1;
     flow_al_time[0] = 630;
-    s_alarm_wake_wall = 12345; /* deliberately NOT what NVS would compute */
+    s_alarm_wake_wall = (uint32_t)now + 1234; /* deliberately NOT what NVS would compute */
 
-    TEST_ASSERT_EQUAL_UINT32(12345, wake_flow_sleep_readings(now).alarm_wake_wall);
+    sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_BEDTIME, now);
+
+    TEST_ASSERT_EQUAL_UINT32(1234, out.seconds); /* the bed-time chunk cut to the cached wake */
+}
+
+/* An alarm that is already due (a snooze that expired while awake, a late
+   wake) clamps to the planner's floor; it must not sleep the whole bed-time
+   chunk through it. */
+void test_sleep_outcome_bedtime_with_an_already_due_alarm_sleeps_the_minimum(void) {
+    time_t now = flow_at(6, 0);
+    s_alarm_wake_wall = (uint32_t)now - 30;
+
+    sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_BEDTIME, now);
+
+    TEST_ASSERT_EQUAL_UINT32(SLEEP_PLAN_MIN_SEC, out.seconds);
 }
 
 /* The network window can change the alarm after the wake's first compute;
-   the sleep-entry hook (before hal_nvs_close) refreshes the cache. */
-void test_sleep_entry_recomputes_alarm_cache_after_config_change(void) {
+   the config-applied hook (NVS still open) refreshes the cache, and drops the
+   config cache as it always did. */
+void test_config_applied_recomputes_the_alarm_cache(void) {
     time_t now = flow_at(6, 0);
     mock_time_set(now);
     wake_flow_alarm_refresh_wake(now); /* the wake's top: alarms off */
@@ -14551,14 +14557,14 @@ void test_sleep_entry_recomputes_alarm_cache_after_config_change(void) {
 
     flow_al_on[0] = 1; /* HA turned the weekday alarm on in the window */
     flow_al_time[0] = 630;
-    wake_flow_note_sleep_entry();
+    wake_flow_on_config_applied();
 
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 30), s_alarm_wake_wall);
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 30), wake_flow_sleep_readings(now).alarm_wake_wall);
+    TEST_ASSERT_EQUAL_INT(1, flow_cfg_invalidate_calls);
 }
 
 /* ...and clears it when the alarm was turned off. */
-void test_sleep_entry_clears_the_cache_when_the_alarm_is_turned_off(void) {
+void test_config_applied_clears_the_cache_when_the_alarm_is_turned_off(void) {
     time_t now = flow_at(6, 0);
     mock_time_set(now);
     flow_al_on[0] = 1;
@@ -14567,13 +14573,27 @@ void test_sleep_entry_clears_the_cache_when_the_alarm_is_turned_off(void) {
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 30), s_alarm_wake_wall);
 
     flow_al_on[0] = 0;
-    wake_flow_note_sleep_entry();
+    wake_flow_on_config_applied();
 
     TEST_ASSERT_EQUAL_UINT32(0, s_alarm_wake_wall);
 }
 
-/* Every wake computes it before anything else runs, so a failsafe sleep that
-   skips the sleep-entry recompute still has a good value. */
+/* The sleep funnel also runs from the failsafe's esp_timer context, so the
+   entry hook reads RTC only: it must not recompute from settings. */
+void test_note_sleep_entry_does_not_read_the_alarm_settings(void) {
+    time_t now = flow_at(6, 0);
+    mock_time_set(now);
+    s_alarm_wake_wall = 777;
+    flow_al_on[0] = 1;
+    flow_al_time[0] = 630;
+
+    wake_flow_note_sleep_entry();
+
+    TEST_ASSERT_EQUAL_UINT32(777, s_alarm_wake_wall); /* untouched: a recompute would give 6:30 */
+}
+
+/* Every wake computes it before anything else runs, so every sleep that wake
+   ends in has an alarm wake to plan around. */
 void test_a_wake_computes_the_alarm_cache_at_its_top(void) {
     time_t now = flow_at(15, 0);
     flow_tick_clock(now);
@@ -14592,10 +14612,11 @@ void test_a_wake_computes_the_alarm_cache_at_its_top(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_sleep_readings_carry_the_timer_getters);
-    RUN_TEST(test_sleep_readings_include_alarm_wake);
-    RUN_TEST(test_sleep_readings_serve_the_cache_not_nvs);
-    RUN_TEST(test_sleep_entry_recomputes_alarm_cache_after_config_change);
-    RUN_TEST(test_sleep_entry_clears_the_cache_when_the_alarm_is_turned_off);
+    RUN_TEST(test_sleep_outcome_serves_the_cache_not_nvs);
+    RUN_TEST(test_sleep_outcome_bedtime_with_an_already_due_alarm_sleeps_the_minimum);
+    RUN_TEST(test_config_applied_recomputes_the_alarm_cache);
+    RUN_TEST(test_config_applied_clears_the_cache_when_the_alarm_is_turned_off);
+    RUN_TEST(test_note_sleep_entry_does_not_read_the_alarm_settings);
     RUN_TEST(test_a_wake_computes_the_alarm_cache_at_its_top);
     RUN_TEST(test_ev_a_b_press_in_the_final_minute_expiry_window_is_repainted_and_published);
     RUN_TEST(test_ev_a_b_press_in_the_break_tail_start_window_is_repainted_and_published);

@@ -193,16 +193,12 @@ void enter_deep_sleep(wake_sleep_mode_t mode) {
        NTP early-wake lead, the expiry/break-end event lead, and which of
        the readings below each state actually uses. Alignment precision is
        bounded by the S2's RC-oscillator sleep drift — the periodic NTP
-       sync keeps it honest. The readings are wake_flow's (every one a
+       sync keeps it honest. wake_flow gathers the readings (every one a
        side-effect-free getter, plus the alarm wake cached in RTC because
-       NVS is closed by now). */
-    sleep_plan_timer_in_t plan_readings = wake_flow_sleep_readings(time(NULL));
-    sleep_plan_in_t plan_in = sleep_plan_from_timer(&plan_readings);
-    /* The mode picks between the planner and a lock's fixed interval, and
-       carries the button decision with it — the readings above are pure
-       getters, so gathering them on a locked wake costs nothing and keeps
-       this path straight. */
-    sleep_outcome_t out = sleep_plan_outcome(mode, &plan_in);
+       NVS is closed by now), plans, and applies the mode, which picks
+       between the planner and a lock's fixed interval and carries the
+       button decision with it. */
+    sleep_outcome_t out = wake_flow_sleep_outcome(mode, time(NULL));
     buttons_configure_wakeup_if(out.enable_buttons);
     sleep_plan_arm_timer(out.seconds);
     ESP_LOGI(TAG, "Entering deep sleep (%s%lu s)", out.reason, (unsigned long)out.seconds);
@@ -233,7 +229,7 @@ static void poll_button_b_cb(void) {
    pointing the other way. */
 static const net_apply_ops_t NET_APPLY_OPS = {
     .join_poll = poll_button_b_cb,
-    .on_config_applied = config_cache_invalidate,
+    .on_config_applied = wake_flow_on_config_applied,
     .on_active_reset_chirp = audio_break_over_chime,
     .on_active_expired_alert = wake_flow_fire_expiry_alert,
     .post_stats = wake_flow_post_stats_snapshot,

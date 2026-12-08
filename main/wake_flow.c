@@ -3261,9 +3261,10 @@ static RTC_DATA_ATTR int64_t s_sleep_entry_time;
    (0 = none). Its own struct, not rtc_state_t: the day rollover's memset
    must not reach a snoozed alarm. The cache exists because the sleep
    readings are gathered AFTER hal_nvs_close() and the settings live in NVS:
-   it is computed where NVS is still open (the top of every wake, and sleep
-   entry) and served to the planner as a plain value. RTC, so a failsafe
-   sleep that skips the sleep-entry recompute still has the last good one. */
+   it is computed where NVS is still open (the top of every wake, and again
+   when the network window applies a config change) and served to the
+   planner as a plain value. RTC, so the sleep funnel, which also runs from
+   the failsafe's esp_timer context, only ever reads it. */
 static RTC_DATA_ATTR alarm_rtc_t s_alarm;
 static RTC_DATA_ATTR uint32_t s_alarm_wake_wall;
 
@@ -3278,16 +3279,23 @@ static void wake_flow_alarm_refresh_wake(time_t now) {
 
 /* Why enter_deep_sleep() calls this rather than wake_flow doing it itself
    is on the declaration in wake_flow.h: the read must happen while the
-   pads are still digital. It also refreshes the alarm wake cache, here
-   because this runs before hal_nvs_close() and after any setting the
-   network window applied. */
+   pads are still digital. It reads RTC and the pads only: the alarm wake
+   cache is NOT recomputed here (the failsafe reaches this from esp_timer
+   context). */
 void wake_flow_note_sleep_entry(void) {
     s_held_mask_at_sleep = buttons_scan_held();
     s_sleep_entry_time = (int64_t)hal_time_now();
-    wake_flow_alarm_refresh_wake((time_t)s_sleep_entry_time);
 }
 
-sleep_plan_timer_in_t wake_flow_sleep_readings(time_t now) {
+/* The network window applied a config change: drop the wake-scoped config
+   caches and recompute the alarm wake, so an alarm changed from HA during the
+   window is what this wake sleeps to. NVS is still open here. */
+void wake_flow_on_config_applied(void) {
+    config_cache_invalidate();
+    wake_flow_alarm_refresh_wake((time_t)hal_time_now());
+}
+
+static sleep_plan_timer_in_t wake_flow_sleep_readings(time_t now) {
     return (sleep_plan_timer_in_t){
         .state = timer_get_state(),
         .now = now,
@@ -3298,6 +3306,12 @@ sleep_plan_timer_in_t wake_flow_sleep_readings(time_t now) {
         .extra_running = timer_any_extra_running(),
         .alarm_wake_wall = s_alarm_wake_wall, /* the cache: NVS is closed by now */
     };
+}
+
+sleep_outcome_t wake_flow_sleep_outcome(wake_sleep_mode_t mode, time_t now) {
+    sleep_plan_timer_in_t readings = wake_flow_sleep_readings(now);
+    sleep_plan_in_t plan_in = sleep_plan_from_timer(&readings);
+    return sleep_plan_outcome(mode, &plan_in);
 }
 
 /* ---- setup mode ---------------------------------------------------------
@@ -4029,8 +4043,8 @@ void wake_flow_handle_button_wake(void) {
 
 void wake_flow_handle_wake(uint32_t causes) {
     s_wake_start_ms = hal_time_now_ms(); /* the follow-up window's headroom reads it */
-    /* First, so every sleep this wake ends in (including a failsafe one that
-       skips the sleep-entry recompute) has an alarm wake to plan around. */
+    /* First, so every sleep this wake ends in (including a failsafe one,
+       which reads only RTC) has an alarm wake to plan around. */
     wake_flow_alarm_refresh_wake((time_t)hal_time_now());
     /* A BITMASK, not a value: the silicon can report several sources for
        one wake, so a press that coincided with the RTC alarm carries the
