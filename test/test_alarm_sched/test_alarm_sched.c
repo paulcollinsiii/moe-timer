@@ -173,6 +173,82 @@ void test_grace_window_lookback_finds_just_passed_alarm(void) {
                              alarm_sched_next(&c, now - ALARM_FIRE_GRACE_SEC, fake_dt, NULL));
 }
 
+void test_summer_time_weekday_0645(void) {
+    /* PDT: a wall_on() that forced tm_isdst = 0 would land an hour off. */
+    alarm_cfg_t c = cfg_weekday_645();
+    time_t from = mk(2026, 7, 6, 5, 0); /* a Monday in July */
+    time_t want = mk(2026, 7, 6, 6, 45);
+    struct tm tm;
+    localtime_r(&want, &tm);
+    TEST_ASSERT_EQUAL_INT(1, tm.tm_isdst);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)want, alarm_sched_next(&c, from, fake_dt, NULL));
+}
+
+void test_override_exactly_at_from_counts(void) {
+    alarm_cfg_t c = cfg_weekday_645();
+    c.override_wall = (uint32_t)mk(2026, 12, 8, 5, 0);
+    TEST_ASSERT_EQUAL_UINT32(c.override_wall, alarm_sched_next(&c, (time_t)c.override_wall, fake_dt, NULL));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 12, 9, 6, 45),
+                             alarm_sched_next(&c, (time_t)c.override_wall + 1, fake_dt, NULL));
+}
+
+void test_dst_fall_back_ambiguous_0130_resolves_once(void) {
+    alarm_cfg_t c = cfg_weekday_645();
+    c.day[DAY_WEEKEND].on = true;
+    c.day[DAY_WEEKEND].hhmm = 130;
+    /* 2026-11-01 (Sunday): 01:30 happens twice in Los Angeles. One instance,
+       the PST one (09:30 UTC); the PDT one (08:30 UTC) is never returned. */
+    time_t from = mk(2026, 11, 1, 0, 0);
+    uint32_t w = alarm_sched_next(&c, from, fake_dt, NULL);
+    TEST_ASSERT_EQUAL_UINT32(1793525400u, w);
+    /* ...and once that instance is past, the next alarm is a later date */
+    uint32_t after = alarm_sched_next(&c, (time_t)w + 1, fake_dt, NULL);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 11, 2, 6, 45), after);
+}
+
+void test_midnight_dst_zone_noon_probe(void) {
+    /* America/Santiago springs forward AT midnight (00:00 -> 01:00), so
+       local 00:00 does not exist that day; the noon probe still names the
+       right date. 2026-09-06 is a Sunday. */
+    setenv("TZ", "America/Santiago", 1);
+    tzset();
+    alarm_cfg_t c = cfg_weekday_645();
+    c.day[DAY_WEEKEND].on = true;
+    c.day[DAY_WEEKEND].hhmm = 30; /* 00:30, nonexistent on the jump day */
+    time_t from = mk(2026, 9, 5, 12, 0);
+    uint32_t w = alarm_sched_next(&c, from, fake_dt, NULL);
+    TEST_ASSERT_NOT_EQUAL(0, w);
+    time_t t = (time_t)w;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    TEST_ASSERT_EQUAL_INT(6, tm.tm_mday); /* never the 5th or 7th */
+    TEST_ASSERT_EQUAL_INT(1, tm.tm_hour);
+}
+
+void test_load_clamps_corrupt_values(void) {
+    /* raw writes: cppcheck mistakes a 0 argument to the macro-built setters for a null getter pointer */
+    hal_nvs_write_u16(NVS_KEY_ALARM_SNOOZE, 0);
+    hal_nvs_write_u16(NVS_KEY_ALARM_RING, 0);
+    nvs_config_set_alarm_rerings(500);
+    nvs_config_set_alarm_wd_time(2575);
+    nvs_config_set_alarm_we_tone(TONE_COUNT + 3);
+    nvs_config_set_alarm_hol_art(99);
+    alarm_cfg_t c;
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_SNOOZE_LO, c.snooze_min);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_RING_LO, c.ring_min);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_RERINGS_HI, c.rerings);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TIME, c.day[DAY_WEEKDAY].hhmm);
+    TEST_ASSERT_EQUAL_UINT8(NVS_DEFAULT_ALARM_TONE, c.day[DAY_WEEKEND].tone);
+    TEST_ASSERT_EQUAL_UINT8(CFG_BOUND_ALARM_ART_HI, c.day[DAY_HOLIDAY].art);
+
+    nvs_config_set_alarm_snooze_min(500);
+    nvs_config_set_alarm_ring_min(500);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_SNOOZE_HI, c.snooze_min);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_RING_HI, c.ring_min);
+}
+
 void test_midnight_alarm_in_horizon(void) {
     alarm_cfg_t c = cfg_weekday_645();
     c.day[DAY_WEEKDAY].hhmm = 0; /* 00:00 is a valid alarm time */
@@ -196,14 +272,14 @@ void test_load_defaults_and_values(void) {
 
     nvs_config_set_alarm_hol_on(1);
     nvs_config_set_alarm_hol_time(1015);
-    nvs_config_set_alarm_sum_tone(6);
+    nvs_config_set_alarm_sum_tone(TONE_GRANVALS);
     nvs_config_set_alarm_we_art(9);
     nvs_config_set_alarm_snooze_min(5);
     nvs_config_set_alarm_next_at(1800000000u);
     alarm_cfg_load(&c);
     TEST_ASSERT_TRUE(c.day[DAY_HOLIDAY].on);
     TEST_ASSERT_EQUAL_UINT16(1015, c.day[DAY_HOLIDAY].hhmm);
-    TEST_ASSERT_EQUAL_UINT8(6, c.day[DAY_SUMMER].tone);
+    TEST_ASSERT_EQUAL_UINT8(TONE_GRANVALS, c.day[DAY_SUMMER].tone);
     TEST_ASSERT_EQUAL_UINT8(9, c.day[DAY_WEEKEND].art);
     TEST_ASSERT_EQUAL_UINT16(5, c.snooze_min);
     TEST_ASSERT_EQUAL_UINT32(1800000000u, c.override_wall);
@@ -225,6 +301,11 @@ int main(void) {
     RUN_TEST(test_dst_fall_back_next_day_still_at_wall_time);
     RUN_TEST(test_from_equal_to_alarm_counts);
     RUN_TEST(test_grace_window_lookback_finds_just_passed_alarm);
+    RUN_TEST(test_summer_time_weekday_0645);
+    RUN_TEST(test_override_exactly_at_from_counts);
+    RUN_TEST(test_dst_fall_back_ambiguous_0130_resolves_once);
+    RUN_TEST(test_midnight_dst_zone_noon_probe);
+    RUN_TEST(test_load_clamps_corrupt_values);
     RUN_TEST(test_midnight_alarm_in_horizon);
     RUN_TEST(test_load_defaults_and_values);
     return UNITY_END();

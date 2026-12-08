@@ -2,21 +2,30 @@
 
 #include <string.h>
 
+#include "config_validate.h"
 #include "nvs_config.h"
+#include "nvs_defaults.h"
+#include "tones.h"
+
+static uint16_t clamp_u16(uint16_t v, uint16_t lo, uint16_t hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
 
 /* The nvs_config getters write the default into *out before reading, so a
-   failed read leaves that field at its default. */
+   failed read leaves that field at its default. A corrupt stored value is
+   clamped to the config bounds (an unusable hhmm or tone falls back to its
+   default) so it cannot give a zero-length snooze or ring. */
 static void load_day(alarm_day_cfg_t *d, esp_err_t (*on)(uint16_t *), esp_err_t (*t)(uint16_t *),
                      esp_err_t (*tone)(uint16_t *), esp_err_t (*art)(uint16_t *)) {
     uint16_t v = 0;
     on(&v);
     d->on = v != 0;
     t(&v);
-    d->hhmm = v;
+    d->hhmm = (v / 100 <= 23 && v % 100 <= 59) ? v : NVS_DEFAULT_ALARM_TIME;
     tone(&v);
-    d->tone = (uint8_t)v;
+    d->tone = v < TONE_COUNT ? (uint8_t)v : (uint8_t)NVS_DEFAULT_ALARM_TONE;
     art(&v);
-    d->art = (uint8_t)v;
+    d->art = (uint8_t)clamp_u16(v, 0, CFG_BOUND_ALARM_ART_HI);
 }
 
 void alarm_cfg_load(alarm_cfg_t *out) {
@@ -32,6 +41,9 @@ void alarm_cfg_load(alarm_cfg_t *out) {
     nvs_config_get_alarm_snooze_min(&out->snooze_min);
     nvs_config_get_alarm_ring_min(&out->ring_min);
     nvs_config_get_alarm_rerings(&out->rerings);
+    out->snooze_min = clamp_u16(out->snooze_min, CFG_BOUND_ALARM_SNOOZE_LO, CFG_BOUND_ALARM_SNOOZE_HI);
+    out->ring_min = clamp_u16(out->ring_min, CFG_BOUND_ALARM_RING_LO, CFG_BOUND_ALARM_RING_HI);
+    out->rerings = clamp_u16(out->rerings, 0, CFG_BOUND_ALARM_RERINGS_HI);
     nvs_config_get_alarm_next_at(&out->override_wall);
 }
 
