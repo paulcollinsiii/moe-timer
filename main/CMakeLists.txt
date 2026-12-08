@@ -141,6 +141,7 @@ idf_component_register(
         "quiet_hours.c"
         "bedtime.c"
         "sleep_plan.c"
+        "alarm_sched.c"
         "lock_gate.c"
         "chores.c"
         "chore_store.c"

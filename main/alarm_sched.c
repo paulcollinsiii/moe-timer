@@ -1,0 +1,111 @@
+#include "alarm_sched.h"
+
+#include <string.h>
+
+#include "nvs_config.h"
+
+/* The nvs_config getters write the default into *out before reading, so a
+   failed read leaves that field at its default. */
+static void load_day(alarm_day_cfg_t *d, esp_err_t (*on)(uint16_t *), esp_err_t (*t)(uint16_t *),
+                     esp_err_t (*tone)(uint16_t *), esp_err_t (*art)(uint16_t *)) {
+    uint16_t v = 0;
+    on(&v);
+    d->on = v != 0;
+    t(&v);
+    d->hhmm = v;
+    tone(&v);
+    d->tone = (uint8_t)v;
+    art(&v);
+    d->art = (uint8_t)v;
+}
+
+void alarm_cfg_load(alarm_cfg_t *out) {
+    memset(out, 0, sizeof *out);
+    load_day(&out->day[DAY_WEEKDAY], nvs_config_get_alarm_wd_on, nvs_config_get_alarm_wd_time,
+             nvs_config_get_alarm_wd_tone, nvs_config_get_alarm_wd_art);
+    load_day(&out->day[DAY_WEEKEND], nvs_config_get_alarm_we_on, nvs_config_get_alarm_we_time,
+             nvs_config_get_alarm_we_tone, nvs_config_get_alarm_we_art);
+    load_day(&out->day[DAY_HOLIDAY], nvs_config_get_alarm_hol_on, nvs_config_get_alarm_hol_time,
+             nvs_config_get_alarm_hol_tone, nvs_config_get_alarm_hol_art);
+    load_day(&out->day[DAY_SUMMER], nvs_config_get_alarm_sum_on, nvs_config_get_alarm_sum_time,
+             nvs_config_get_alarm_sum_tone, nvs_config_get_alarm_sum_art);
+    nvs_config_get_alarm_snooze_min(&out->snooze_min);
+    nvs_config_get_alarm_ring_min(&out->ring_min);
+    nvs_config_get_alarm_rerings(&out->rerings);
+    nvs_config_get_alarm_next_at(&out->override_wall);
+}
+
+/* Local wall time `hhmm` on the local date of `base`, `add_days` later.
+   mktime() normalises a time that does not exist (spring-forward 02:30 ->
+   03:30). Returns -1 when mktime fails. */
+static time_t wall_on(const struct tm *base, int add_days, uint16_t hhmm) {
+    struct tm tm = *base;
+    tm.tm_mday += add_days;
+    tm.tm_hour = hhmm / 100;
+    tm.tm_min = hhmm % 100;
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    return mktime(&tm);
+}
+
+static bool same_local_date(time_t a, time_t b) {
+    struct tm ta, tb;
+    localtime_r(&a, &ta);
+    localtime_r(&b, &tb);
+    return ta.tm_year == tb.tm_year && ta.tm_yday == tb.tm_yday;
+}
+
+uint32_t alarm_sched_next(const alarm_cfg_t *c, time_t from, alarm_day_type_fn dt, alarm_day_cfg_t *day_cfg_out) {
+    time_t best = 0;
+    const alarm_day_cfg_t *best_cfg = NULL;
+
+    /* The override: a candidate of its own, and it suppresses its date's
+       scheduled alarm for as long as override_wall is non-zero (past or not,
+       so a handled override cannot hand the date back to the schedule). */
+    time_t ov = (time_t)c->override_wall;
+    if (ov != 0 && ov >= from) {
+        day_type_t t = dt(ov);
+        if ((unsigned)t < SCHEDULE_DAY_TYPES) {
+            best = ov;
+            best_cfg = &c->day[t];
+        }
+    }
+
+    struct tm base;
+    localtime_r(&from, &base);
+    for (int d = 0; d < ALARM_HORIZON_DAYS; d++) {
+        time_t probe = wall_on(&base, d, 1200); /* noon: any day's date, DST-safe */
+        if (probe == (time_t)-1)
+            continue;
+        day_type_t t = dt(probe);
+        if ((unsigned)t >= SCHEDULE_DAY_TYPES || !c->day[t].on)
+            continue;
+        if (ov != 0 && same_local_date(ov, probe))
+            continue; /* replaced by the override */
+        time_t w = wall_on(&base, d, c->day[t].hhmm);
+        if (w == (time_t)-1 || w < from)
+            continue;
+        if (best == 0 || w < best) {
+            best = w;
+            best_cfg = &c->day[t];
+        }
+        break; /* later dates only get later */
+    }
+
+    if (best == 0)
+        return 0;
+    if (day_cfg_out)
+        *day_cfg_out = *best_cfg;
+    return (uint32_t)best;
+}
+
+uint32_t alarm_sched_resolve_override(uint16_t hhmm, time_t now) {
+    if (hhmm == 0)
+        return 0;
+    struct tm base;
+    localtime_r(&now, &base);
+    time_t w = wall_on(&base, 0, hhmm);
+    if (w != (time_t)-1 && w <= now)
+        w = wall_on(&base, 1, hhmm);
+    return w == (time_t)-1 ? 0 : (uint32_t)w;
+}
