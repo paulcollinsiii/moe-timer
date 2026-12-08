@@ -1,3 +1,4 @@
+#include <string.h>
 #include <unity.h>
 
 /* Single-TU: the alert engine compiled straight in, with FreeRTOS, the
@@ -99,6 +100,36 @@ uint8_t buttons_scan_held(void) {
     return alrt_held;
 }
 
+/* The alarm's poll: a scripted press lands in the latch at a given poll
+   (1 = the first), then is consumed through the mask exactly as the real
+   latch does, so a bit outside the mask would stay latched. */
+static int alrt_mask_polls;     /* buttons_take_pressed_mask() calls so far */
+static uint8_t alrt_mask_asked; /* the mask the alarm last asked for */
+static int alrt_script_poll[4]; /* poll number each entry fires on, 0 = unused */
+static uint8_t alrt_script_bits[4];
+
+uint8_t buttons_take_pressed_mask(uint8_t mask) {
+    alrt_mask_polls++;
+    alrt_mask_asked = mask;
+    for (int i = 0; i < 4; i++) {
+        if (alrt_script_poll[i] == alrt_mask_polls)
+            alrt_latched |= alrt_script_bits[i];
+    }
+    uint8_t v = (uint8_t)(alrt_latched & mask);
+    alrt_latched = (uint8_t)(alrt_latched & ~mask);
+    return v;
+}
+
+static void alrt_press_at(int poll, uint8_t bits) {
+    for (int i = 0; i < 4; i++) {
+        if (alrt_script_poll[i] == 0) {
+            alrt_script_poll[i] = poll;
+            alrt_script_bits[i] = bits;
+            return;
+        }
+    }
+}
+
 /* Every alert round begins here, which makes this the one place that
    sees each iteration of the locate loop.
 
@@ -179,6 +210,19 @@ void audio_locate_alarm(void) {
 
 void audio_stop(void) {
     alrt_log_push(EV_AUDIO_STOP);
+}
+
+/* The alarm's tone: which id, how many cycles and what volume it was asked
+   for, and how many times the tone (re)started. */
+static int alrt_tone_starts;
+static int alrt_tone_id, alrt_tone_cycles, alrt_tone_volume;
+
+void audio_play_tone_at(int tone_id, int cycles, int volume_pct) {
+    alrt_tone_starts++;
+    alrt_tone_id = tone_id;
+    alrt_tone_cycles = cycles;
+    alrt_tone_volume = volume_pct;
+    alrt_log_push(EV_AUDIO_RUN);
 }
 
 /* ---- the FreeRTOS model --------------------------------------------------
@@ -278,6 +322,11 @@ void setUp(void) {
     s_alert_active = NULL;
     s_audio_done = false;
     s_audio_task_exited = false;
+    alrt_mask_polls = 0;
+    alrt_mask_asked = 0;
+    memset(alrt_script_poll, 0, sizeof alrt_script_poll);
+    memset(alrt_script_bits, 0, sizeof alrt_script_bits);
+    alrt_tone_starts = alrt_tone_id = alrt_tone_cycles = alrt_tone_volume = 0;
 }
 
 void tearDown(void) {}
@@ -501,8 +550,117 @@ void test_a_failed_audio_task_still_alarms_visually_and_still_dismisses(void) {
     TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_NEOPIXEL_STOP));
 }
 
+/* ---- the alarm alert ------------------------------------------------------
+
+   B snoozes, D dismisses, and A and C are taken and dropped: they must not
+   count as a dismiss (a child's stray press must not silence an alarm) and
+   must not stay latched for the tick-wake drain. The cap is polled in 100 ms
+   steps, so cap_ms / 100 polls is the timeout. */
+
+#define ALRT_B (1u << BTN_B)
+#define ALRT_D (1u << BTN_D)
+
+void test_alarm_b_snoozes(void) {
+    alrt_press_at(3, ALRT_B);
+
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_SNOOZE, alert_run_alarm(3, 100, 120000));
+
+    TEST_ASSERT_EQUAL_INT(3, alrt_mask_polls); /* ended on the press, not the cap */
+    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_AUDIO_STOP));
+    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_PULSE_END));
+}
+
+void test_alarm_d_dismisses(void) {
+    alrt_press_at(2, ALRT_D);
+
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alert_run_alarm(3, 100, 120000));
+
+    TEST_ASSERT_EQUAL_INT(2, alrt_mask_polls);
+    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_AUDIO_STOP));
+}
+
+void test_alarm_d_wins_over_b_in_the_same_poll(void) {
+    alrt_press_at(1, ALRT_B | ALRT_D);
+
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alert_run_alarm(3, 100, 120000));
+}
+
+void test_alarm_a_and_c_ignored_then_timeout(void) {
+    alrt_press_at(2, (uint8_t)(1u << BTN_A));
+    alrt_press_at(4, (uint8_t)(1u << BTN_C));
+
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 100, 1000));
+
+    TEST_ASSERT_EQUAL_INT(10, alrt_mask_polls); /* 1000 ms / 100 ms: the whole cap */
+    TEST_ASSERT_EQUAL_HEX8(0, alrt_latched);    /* taken and dropped, not left latched */
+    /* the mask covers A..D, or A and C would stay latched */
+    TEST_ASSERT_EQUAL_HEX8((1u << BTN_A) | (1u << BTN_B) | (1u << BTN_C) | (1u << BTN_D), alrt_mask_asked);
+}
+
+void test_alarm_a_and_c_do_not_pre_empt_a_later_b(void) {
+    alrt_press_at(2, (uint8_t)(1u << BTN_A));
+    alrt_press_at(3, ALRT_B);
+
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_SNOOZE, alert_run_alarm(3, 100, 120000));
+    TEST_ASSERT_EQUAL_INT(3, alrt_mask_polls);
+}
+
+/* A press from BEFORE the ring, left latched, must not pre-dismiss it (the
+   same drain run_alert does). */
+void test_alarm_press_before_start_drained(void) {
+    alrt_latched = ALRT_D;
+
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 100, 500));
+
+    TEST_ASSERT_EQUAL_HEX8(ALRT_D, alrt_first_drain); /* the drain ate it */
+    TEST_ASSERT_EQUAL_INT(5, alrt_mask_polls);
+}
+
+/* The tone restarts each time it finishes, until the cap. The model's audio
+   task completes on the first delay, so it finishes many times in the cap. */
+void test_alarm_tone_loops_until_cap(void) {
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(4, 150, 3000));
+
+    TEST_ASSERT_TRUE(alrt_tone_starts >= 2);
+    TEST_ASSERT_EQUAL_INT(4, alrt_tone_id);
+    TEST_ASSERT_EQUAL_INT(1, alrt_tone_cycles); /* one pass per start: the loop is the engine's */
+    TEST_ASSERT_EQUAL_INT(150, alrt_tone_volume);
+    TEST_ASSERT_EQUAL_INT(30, alrt_mask_polls);
+}
+
+void test_alarm_pulses_amber_once_and_cleans_up(void) {
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 100, 1000));
+
+    TEST_ASSERT_EQUAL_UINT8(255, alrt_pulse_r);
+    TEST_ASSERT_EQUAL_UINT8(120, alrt_pulse_g);
+    TEST_ASSERT_EQUAL_UINT8(0, alrt_pulse_b);
+    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_PULSE_BEGIN)); /* one pulse for the whole ring */
+    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_PULSE_END));
+    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_AUDIO_STOP));
+}
+
+void test_alarm_without_an_audio_task_still_rings_visually_and_ends(void) {
+    alrt_task_create_fails = true;
+    alrt_press_at(3, ALRT_D);
+
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alert_run_alarm(3, 100, 120000));
+
+    TEST_ASSERT_EQUAL_INT(1, alrt_task_create_calls); /* tried once, not every poll */
+    TEST_ASSERT_EQUAL_INT(0, alrt_tone_starts);
+    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_PULSE_BEGIN));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_alarm_b_snoozes);
+    RUN_TEST(test_alarm_d_dismisses);
+    RUN_TEST(test_alarm_d_wins_over_b_in_the_same_poll);
+    RUN_TEST(test_alarm_a_and_c_ignored_then_timeout);
+    RUN_TEST(test_alarm_a_and_c_do_not_pre_empt_a_later_b);
+    RUN_TEST(test_alarm_press_before_start_drained);
+    RUN_TEST(test_alarm_tone_loops_until_cap);
+    RUN_TEST(test_alarm_pulses_amber_once_and_cleans_up);
+    RUN_TEST(test_alarm_without_an_audio_task_still_rings_visually_and_ends);
     RUN_TEST(test_the_installed_extender_runs_once_with_the_full_budget);
     RUN_TEST(test_the_extension_lands_before_the_first_pulse);
     RUN_TEST(test_the_locate_round_uses_the_red_locate_pattern);

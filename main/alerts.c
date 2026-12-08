@@ -167,6 +167,92 @@ bool alert_run(alert_kind_t kind) {
     }
 }
 
+/* ---- the alarm-clock ring -------------------------------------------------
+
+   Its own loop rather than a run_alert pattern: it rings until a CAP
+   (minutes, not a pattern length), restarts the tone each time it finishes,
+   and tells B from D, where every other alert is dismissed by any button.
+   It shares the audio task and the pulse teardown with run_alert. */
+
+#define ALARM_POLL_MS 100
+/* Phase 1: the existing pulse in amber. Phase 2 replaces it with the
+   ramp-tracked breathing. */
+#define ALARM_PULSE_R 255
+#define ALARM_PULSE_G 120
+#define ALARM_PULSE_B 0
+
+static int s_alarm_tone;
+static int s_alarm_volume;
+
+/* One pass of the captured tone at the captured volume. */
+static void alarm_audio_once(void) {
+    audio_play_tone_at(s_alarm_tone, 1, s_alarm_volume);
+}
+
+static const alert_pattern_t ALERT_PAT_ALARM = {
+    .r = ALARM_PULSE_R,
+    .g = ALARM_PULSE_G,
+    .b = ALARM_PULSE_B,
+    .audio_fn = alarm_audio_once,
+    .max_poll_iters = 0, /* unused: the cap is the caller's */
+    .task_name = "alarm",
+    .dismiss_log = "Alarm dismissed by button",
+};
+
+#define ALARM_BTN_ALL ((uint8_t)((1u << BTN_A) | (1u << BTN_B) | (1u << BTN_C) | (1u << BTN_D)))
+
+/* Start one more pass of the tone. False when the task could not be created
+   (the ring then continues visually only, and is not retried every poll). */
+static bool alarm_spawn_audio(void) {
+    s_audio_done = false;
+    s_audio_task_exited = false;
+    if (xTaskCreate(alert_audio_task, ALERT_PAT_ALARM.task_name, 3072, NULL, 5, NULL) != pdPASS) {
+        ESP_LOGW(TAG, "alarm audio task create failed - visual-only ring");
+        s_audio_task_exited = true;
+        return false;
+    }
+    return true;
+}
+
+alarm_ring_result_t alert_run_alarm(int tone, int volume_pct, uint32_t cap_ms) {
+    s_alarm_tone = tone;
+    s_alarm_volume = volume_pct;
+    s_alert_active = &ALERT_PAT_ALARM;
+    buttons_take_pressed(); /* drain: a press from BEFORE the ring must not pre-answer it */
+    neopixel_alert_pulse_begin(ALARM_PULSE_R, ALARM_PULSE_G, ALARM_PULSE_B);
+    bool audio_ok = alarm_spawn_audio();
+    alarm_ring_result_t result = ALARM_RES_TIMEOUT;
+    for (uint32_t i = 0; i < cap_ms / ALARM_POLL_MS; i++) {
+        /* A and C are consumed here and dropped, so they neither answer the
+           alarm nor stay latched for the next wake's drain. */
+        uint8_t got = buttons_take_pressed_mask(ALARM_BTN_ALL);
+        if (got & (1u << BTN_D)) {
+            result = ALARM_RES_DISMISS;
+            break;
+        }
+        if (got & (1u << BTN_B)) {
+            result = ALARM_RES_SNOOZE;
+            break;
+        }
+        /* The previous pass has fully exited (the DAC is free): start the next. */
+        if (audio_ok && s_audio_done && s_audio_task_exited)
+            audio_ok = alarm_spawn_audio();
+        vTaskDelay(pdMS_TO_TICKS(ALARM_POLL_MS));
+    }
+    ESP_LOGI(TAG, "Alarm ring ended (result %d)", (int)result);
+    audio_stop();
+    neopixel_alert_pulse_end();
+    /* Join the audio task (bounded), as run_alert does: the next ring or
+       alert must not start while a stale task still drives the DAC. */
+    for (int i = 0; i < 20 && !s_audio_task_exited; i++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (!s_audio_task_exited) {
+        ESP_LOGW(TAG, "alarm audio task did not exit after stop");
+    }
+    return result;
+}
+
 #define LOCATE_MAX_SEC 600
 
 /* Installed once at boot by main.c, which owns the esp_timer handle

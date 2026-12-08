@@ -12,6 +12,10 @@ void audio_init(void);
    assets-partition WAV and falls back to the chime when absent/invalid. */
 void audio_play_tone(int tone_id, int cycles);
 
+/* Same at an explicit volume in percent (clamped to [0, TONES_VOLUME_MAX]),
+   not the HA alert volume: the alarm clock supplies the volume it captured. */
+void audio_play_tone_at(int tone_id, int cycles, int volume_pct);
+
 /* Alert wrappers: tone comes from the HA-configurable NVS selection. */
 void audio_beep_sequence(void);    /* timer expiry alarm */
 void audio_break_alarm(void);      /* screen-break alarm */

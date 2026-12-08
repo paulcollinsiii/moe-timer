@@ -238,6 +238,14 @@ void audio_play_tone(int tone_id, int cycles) {
     play_tone_at(tone_id, cycles, alert_volume());
 }
 
+void audio_play_tone_at(int tone_id, int cycles, int volume_pct) {
+    if (volume_pct < 0)
+        volume_pct = 0;
+    if (volume_pct > TONES_VOLUME_MAX)
+        volume_pct = TONES_VOLUME_MAX;
+    play_tone_at(tone_id, cycles, volume_pct);
+}
+
 /* Per-alert tone from NVS (HA select); clamp shields against a stored
    index from a future/older firmware. */
 static int cfg_tone(esp_err_t (*get)(uint16_t *), int fallback) {
