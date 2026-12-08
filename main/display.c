@@ -426,6 +426,13 @@ void display_bedtime(void) {
     paint(DISPLAY_PAINT_TAKEOVER);
 }
 
+void display_alarm(const display_alarm_t *a) {
+    if (!s_initialized)
+        display_init();
+    display_screens_build_alarm(a, sprite_variant(SPRITE_ALARM_VARIANTS, SPRITE_ALARM_VARIANT_COUNT, a->art));
+    paint(DISPLAY_PAINT_TAKEOVER);
+}
+
 void display_config_error(day_type_t day_type, uint16_t chore_free_min, uint16_t alloc_min) {
     if (!s_initialized)
         display_init();

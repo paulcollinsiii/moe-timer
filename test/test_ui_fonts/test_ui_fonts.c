@@ -272,9 +272,10 @@ void test_the_28_and_48_labels_stay_inside_their_ranges(void) {
     int dyn28, dyn48;
     scan_labels(28, &dyn28);
     scan_labels(48, &dyn48);
-    /* One non-literal label each: the remaining-time digits at 28 and the
-       break countdown at 48, both "0-9" and ':' from snprintf. */
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, dyn28, "a 28 px label with computed text: audit its characters");
+    /* Non-literal labels: the remaining-time digits and the alarm screen's
+       clock ("6:45") at 28, and the break countdown at 48, all "0-9" and
+       ':' from snprintf. */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, dyn28, "a 28 px label with computed text: audit its characters");
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, dyn48, "a 48 px label with computed text: audit its characters");
     for (uint32_t c = '0'; c <= '9'; c++) {
         TEST_ASSERT_TRUE(in_list(UI_RANGE_28, c));

@@ -32,6 +32,9 @@ void display_screens_build_sync_failed(void);
 void display_screens_build_no_clock(void);
 void display_screens_build_charge_me(const sprite_t *art);
 void display_screens_build_bedtime(const sprite_t *art);
+/* The alarm ringing or snoozed. `art` is the variant to paint (NULL = the
+   slot's base sprite); the caller passes the CAPTURED one, see display_alarm_t. */
+void display_screens_build_alarm(const display_alarm_t *a, const sprite_t *art);
 /* The config-error lock screen (design 5.3). Both numbers are MINUTES, as
    stored, and are rendered as given — this screen is the report of a pair
    that is already wrong, so nothing here clamps, reorders or "corrects"

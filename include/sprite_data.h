@@ -7,6 +7,9 @@
    initialise a static. Read it at run time. The header never changes when a
    variant is added; only the C does. */
 
+extern const sprite_t SPRITE_ALARM;
+extern const sprite_t *const SPRITE_ALARM_VARIANTS[];
+extern const unsigned SPRITE_ALARM_VARIANT_COUNT;
 extern const sprite_t SPRITE_BEDTIME;
 extern const sprite_t *const SPRITE_BEDTIME_VARIANTS[];
 extern const unsigned SPRITE_BEDTIME_VARIANT_COUNT;

@@ -109,7 +109,7 @@ MAX_DIM = 0xFFFF  # sprite_t.w and .h are uint16_t
 #   "top"     break (BREAK_ART_X/_Y) and bedtime (BEDTIME_ART_X/_Y): the
 #             top-left corner is fixed; the image goes at the top (less the
 #             slot's top inset, below), padded below
-#   "middle"  charge, y = (DISP_VER - h) / 2: padded above and below, the
+#   "middle"  charge and alarm, y = (DISP_VER - h) / 2: padded above and below, the
 #             odd row below, which is the rounding of that division
 #   "bottom"  timesup, y = DISP_VER - h (flush with the bottom edge):
 #             padded above
@@ -128,7 +128,7 @@ MAX_DIM = 0xFFFF  # sprite_t.w and .h are uint16_t
 # and only a larger one reaches into the new room. Everything else in the
 # image's placement is padding on the right and bottom. A slot not listed
 # has no inset.
-SLOT_ANCHOR = {"break": "top", "bedtime": "top", "charge": "middle", "timesup": "bottom"}
+SLOT_ANCHOR = {"break": "top", "bedtime": "top", "charge": "middle", "timesup": "bottom", "alarm": "middle"}
 SLOT_INSET = {"charge": (6, 0), "break": (2, 2), "bedtime": (2, 2)}
 
 # break and bedtime were once drawn scaled, from small art: break 2x from

@@ -3673,6 +3673,69 @@ void test_no_lock_art_box_can_grow_by_one_art_pixel(void) {
     assert_art_box_cannot_grow("break", BREAK_ART_X, BREAK_ART_Y, SPRITE_BREAK.w, SPRITE_BREAK.h, true, 2, false);
 }
 
+/* ---- the alarm screens and the next-alarm marker ------------------------
+   WALL is Mon 2026-01-05 15:04:05 UTC (TZ is UTC0 here); ALARM_WALL below is
+   the Tue 06:45 the marker and the ring screens name. Every existing main_*
+   golden still byte-matches with next_alarm_wall = 0 (base_state leaves it
+   zero), which is the "marker absent changes nothing" test. */
+#define ALARM_WALL ((time_t)1767681900) /* Tue 2026-01-06 06:45 UTC */
+
+void test_alarm_ringing(void) {
+    display_alarm_t a = {.now = ALARM_WALL, .day_type = DAY_WEEKDAY, .art = 0, .snoozed = false, .ring_at = 0};
+    display_screens_build_alarm(&a, NULL);
+    assert_matches_golden("alarm_ringing");
+}
+
+void test_alarm_snoozed(void) {
+    display_alarm_t a = {
+        .now = ALARM_WALL, .day_type = DAY_WEEKDAY, .art = 0, .snoozed = true, .ring_at = ALARM_WALL + 9 * 60};
+    display_screens_build_alarm(&a, NULL);
+    assert_matches_golden("alarm_snoozed");
+}
+
+void test_main_next_alarm(void) {
+    display_state_t st = base_state();
+    st.next_alarm_wall = ALARM_WALL;
+    display_screens_build_main(&st);
+    assert_matches_golden("main_next_alarm");
+}
+
+void test_main_next_alarm_long_version(void) {
+    display_state_t st = base_state();
+    st.next_alarm_wall = ALARM_WALL;
+    st.fw_version = "1.5.0-rc4-abcdef0";
+    display_screens_build_main(&st);
+    assert_matches_golden("main_next_alarm_long_version");
+}
+
+/* The clip that makes room for the marker is display-only: the state's
+   version string is neither shortened nor replaced. */
+void test_version_clip_does_not_alter_state(void) {
+    const char *ver = "1.5.0-rc4-abcdef0-dirty-20261208-0123456789";
+    display_state_t st = base_state();
+    st.next_alarm_wall = ALARM_WALL;
+    st.fw_version = ver;
+    display_screens_build_main(&st);
+    lv_refr_now(s_disp);
+    TEST_ASSERT_TRUE(st.fw_version == ver);
+    TEST_ASSERT_EQUAL_STRING("1.5.0-rc4-abcdef0-dirty-20261208-0123456789", st.fw_version);
+}
+
+/* The marker never reaches the 28 pt remaining time, whatever the version. */
+void test_next_alarm_marker_clears_the_remaining_time(void) {
+    display_state_t st = base_state();
+    st.battery_pct = 100;
+    st.remaining_sec = 359999;
+    st.next_alarm_wall = ALARM_WALL;
+    st.fw_version = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    display_screens_build_main(&st);
+    lv_refr_now(s_disp);
+    /* no ink in the corridor between the marker's cap and the time's left edge */
+    for (int y = 64; y < 80; y++)
+        for (int x = BATT_ROW_CAP_RIGHT + 1; x < TIME_LABEL_LEFT; x++)
+            TEST_ASSERT_FALSE_MESSAGE(captured_ink(x, y), "ink in the gap between the battery row and the time");
+}
+
 /* ---- sheet-only frames (MAGTAG_DUMP_DIR) -------------------------------
    Worst-case text for judging the fonts by eye. They have no golden: with
    MAGTAG_DUMP_DIR unset they render and pass, with it set they dump. */
@@ -3793,6 +3856,12 @@ int main(void) {
     RUN_TEST(test_the_28pt_titles_keep_their_vertical_placement);
     RUN_TEST(test_the_charge_me_screen_paints_the_art_at_the_left);
     RUN_TEST(test_timesup_screen);
+    RUN_TEST(test_alarm_ringing);
+    RUN_TEST(test_alarm_snoozed);
+    RUN_TEST(test_main_next_alarm);
+    RUN_TEST(test_main_next_alarm_long_version);
+    RUN_TEST(test_version_clip_does_not_alter_state);
+    RUN_TEST(test_next_alarm_marker_clears_the_remaining_time);
     RUN_TEST(test_the_timesup_screen_fits_the_panel_but_for_the_art_bottom_bleed);
     RUN_TEST(test_the_timesup_screen_paints_the_art_at_the_left_and_the_words_at_the_right);
     RUN_TEST(test_a_sprite_paints_each_art_pixel_as_one_panel_pixel);

@@ -229,6 +229,10 @@ resolution and the size below is also the size on the panel.
 | `timesup.png` | 187x126, flush with the bottom edge | x 2..188, y 2..127 | to the bottom-left corner | black on white | the expiry screen: `TIME'S UP!` beside it | a shocked alarm clock, cut off by the bottom edge |
 | `break.png` | 94x106 | x 2..95, y 2..107 | 2 px in from the left and top (none on a side where it is full size) | white on black | the screen break: countdown and bar beside it | a meditating figure with sparkles |
 | `bedtime.png` | 131x105 | x 2..132, y 2..106 | 2 px in from the left and top (none on a side where it is full size) | white on black | the Bed Time lock: `Bed Time` and `Goodnight!` beside it | a bed with zzz |
+| `alarm.png` | 180x108 | x 0..179, y 2..109 | centred vertically, flush left | black on white | the alarm screen (ringing and snoozed): the time, a greeting and the day type beside it; not a lock | a ringing alarm clock |
+
+The alarm slot is not a lock screen: it is the picture on the alarm that rings,
+and it takes variants (`alarm.1.png` ...) like the others.
 
 The charge, break and bed-time slots grew past where their art used to start
 (charge was 148 wide at x 8; break was 46x52 art drawn at 2x, so 92x104 at

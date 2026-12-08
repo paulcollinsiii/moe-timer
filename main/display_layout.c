@@ -413,6 +413,21 @@ void display_format_version(char *buf, size_t len, const char *version) {
     copy_bounded(buf, len, version, DISPLAY_VERSION_MAX);
 }
 
+void display_format_next_alarm(char *buf, size_t len, uint32_t wall) {
+    if (len == 0)
+        return;
+    buf[0] = '\0';
+    if (wall == 0)
+        return;
+    static const char *const DAYS[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    const time_t t = (time_t)wall;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    /* newlib's C locale renders strftime %p empty: format by hand */
+    const int h12 = (tm.tm_hour % 12 == 0) ? 12 : tm.tm_hour % 12;
+    snprintf(buf, len, "%s %d:%02d %s", DAYS[tm.tm_wday], h12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+}
+
 void display_format_remaining(char *buf, size_t len, int32_t remaining_sec) {
     if (remaining_sec < 0)
         remaining_sec = 0;

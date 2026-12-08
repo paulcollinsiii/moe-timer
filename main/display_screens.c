@@ -392,6 +392,38 @@ static void build_main_bar(lv_obj_t *scr, const display_state_t *st) {
     }
 }
 
+/* The next-alarm marker: a bell and "Tue 6:45 AM" in the battery row, after
+   the version. Its right end never passes ALARM_MARK_RIGHT, the right edge of
+   the battery row's own cap (BATT_ROW_MAX_W from x=4), so it stays clear of
+   the 28 pt remaining time. When the version leaves it no room there it moves
+   left to that edge and the battery label is clipped to the space it leaves.
+   The clip is the label's cap only: display_state_t.fw_version is untouched. */
+#define ALARM_MARK_RIGHT (4 + BATT_ROW_MAX_W)
+#define BELL_GAP 3        /* bell to text */
+#define MARK_GAP 4        /* battery label to bell, when it is clipped */
+#define MARK_AFTER_GAP 10 /* version to bell, when there is room */
+
+/* A 10x10 bell, 1-bit, row-major runs from background (sprite.h). Not a
+   generated slot: it is fixed and tiny. */
+static const uint8_t BELL_RLE[] = {4, 2, 7, 4, 5, 6, 4, 6, 4, 6, 3, 8, 2, 8, 1, 10, 14, 2, 4};
+static const sprite_t BELL = {.w = 10, .h = 10, .rle = BELL_RLE, .rle_len = sizeof(BELL_RLE)};
+
+static void build_next_alarm_marker(lv_obj_t *scr, lv_obj_t *batt, uint32_t wall) {
+    char buf[24];
+    display_format_next_alarm(buf, sizeof(buf), wall);
+    lv_obj_t *txt = make_label(scr, buf, UI_FONT_12, LV_ALIGN_TOP_LEFT, 0, 66);
+    lv_obj_update_layout(scr);
+    const int32_t span = BELL.w + BELL_GAP + lv_obj_get_width(txt); /* bell + text */
+    const int32_t batt_right = lv_obj_get_x(batt) + lv_obj_get_width(batt);
+    int32_t x = batt_right + MARK_AFTER_GAP;
+    if (x + span > ALARM_MARK_RIGHT) {
+        x = ALARM_MARK_RIGHT - span;
+        cap_width(batt, x - MARK_GAP - lv_obj_get_x(batt));
+    }
+    build_sprite(scr, &BELL, x, 68, lv_color_black());
+    lv_obj_align(txt, LV_ALIGN_TOP_LEFT, x + BELL.w + BELL_GAP, 66);
+}
+
 /* Row 58-86 + status row: battery, remaining time, mode line, state */
 static void build_main_status(lv_obj_t *scr, const display_state_t *st) {
     char buf[64];
@@ -418,6 +450,8 @@ static void build_main_status(lv_obj_t *scr, const display_state_t *st) {
              (unsigned)st->battery_pct, (ver[0] != '\0') ? "   v" : "", ver);
     lv_obj_t *batt = make_label(scr, buf, UI_FONT_12, LV_ALIGN_TOP_LEFT, 4, 66);
     cap_width(batt, BATT_ROW_MAX_W);
+    if (st->next_alarm_wall != 0)
+        build_next_alarm_marker(scr, batt, st->next_alarm_wall);
 
     display_format_remaining(buf, sizeof(buf), st->remaining_sec);
     make_label(scr, buf, UI_FONT_28, LV_ALIGN_TOP_RIGHT, -4, 58);
@@ -1124,6 +1158,59 @@ void display_screens_build_charge_me(const sprite_t *art) {
     lv_obj_set_style_text_line_space(words, CHARGE_LINE_SPACE, 0);
 
     build_empty_battery(scr, BATT_X, BATT_Y);
+}
+
+/* ---- Alarm: ringing, or snoozed ------------------------------------------
+
+   The alarm art (SPRITE_ALARM, a 180x108 slot, tools/sprites/alarm.png; the
+   template is a ringing clock) at the left, x 0..179, y 2..109: the 2 px top
+   margin the other slots keep, and above the 16 pt button labels, whose ink
+   starts at row 108 at the earliest (the B cell is the nearest). A 116 px
+   column x 180..295 holds the time in 28 pt ("6:45"), then the greeting and
+   the day type in 16 pt (School day for a weekday). B says Snooze, D says
+   Dismiss: the two buttons the alarm answers (A and C do nothing). Snoozed,
+   the greeting line becomes "Again 6:54" (when it rings next), B's label goes
+   and D still dismisses. Full refresh only, so no CLEAN_BANDS entry (as the
+   other takeover screens). Not inverted: 16 pt white-on-black shreds. */
+#define ALARM_ART_X 0
+#define ALARM_ART_Y 2
+#define ALARM_COL_X 180
+#define ALARM_COL_W 116
+
+static void format_clock_12h(char *buf, size_t len, time_t t) {
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(buf, len, "%d:%02d", (tm.tm_hour % 12 == 0) ? 12 : tm.tm_hour % 12, tm.tm_min);
+}
+
+static void make_alarm_col_label(lv_obj_t *scr, const char *text, const lv_font_t *font, int32_t y) {
+    lv_obj_t *l = make_label(scr, text, font, LV_ALIGN_TOP_LEFT, ALARM_COL_X, y);
+    lv_obj_set_width(l, ALARM_COL_W);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+void display_screens_build_alarm(const display_alarm_t *a, const sprite_t *art) {
+    lv_obj_t *scr = fresh_screen(false);
+    build_sprite(scr, art ? art : &SPRITE_ALARM, ALARM_ART_X, ALARM_ART_Y, lv_color_black());
+
+    char buf[16];
+    char line[24];
+    format_clock_12h(buf, sizeof(buf), a->now);
+    make_alarm_col_label(scr, buf, UI_FONT_28, 8);
+    if (a->snoozed) {
+        char again[16];
+        format_clock_12h(again, sizeof(again), (time_t)a->ring_at);
+        snprintf(line, sizeof(line), "Again %s", again);
+    } else {
+        snprintf(line, sizeof(line), "Good morning!");
+    }
+    make_alarm_col_label(scr, line, UI_FONT_16, 50);
+    make_alarm_col_label(scr, a->day_type == DAY_WEEKDAY ? "School day" : schedule_day_type_name(a->day_type),
+                         UI_FONT_16, 72);
+
+    if (!a->snoozed)
+        make_label(scr, "Snooze", UI_FONT_16, LV_ALIGN_BOTTOM_MID, BTN_MID_OFS(1), -2);
+    make_label(scr, "Dismiss", UI_FONT_16, LV_ALIGN_BOTTOM_MID, BTN_MID_OFS(3), -2);
 }
 
 /* Bed Time lock: inverted like the break screen (night-appropriate and

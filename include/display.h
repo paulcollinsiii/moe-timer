@@ -202,7 +202,24 @@ typedef struct {
        chip still wins the slot, because it is the louder, time-critical
        thing and the hint is advice that will still be true next wake. */
     const char *status_hint;
+    /* The next alarm's wall-clock instant (alarm_sched_next), 0 = no marker.
+       Non-zero draws a bell and display_format_next_alarm() in the main
+       screen's battery row, after the version; the version is clipped to the
+       room left, on screen only (fw_version itself is never altered). */
+    uint32_t next_alarm_wall;
 } display_state_t;
+
+/* The alarm screen (ringing or snoozed). `art` is the CAPTURED art variant of
+   the ringing instance, not the art of whatever alarm is next. now is the
+   time shown while ringing; ring_at is the time shown on the "Again" line
+   while snoozed. */
+typedef struct {
+    time_t now;
+    day_type_t day_type;
+    uint8_t art;
+    bool snoozed;
+    uint32_t ring_at;
+} display_alarm_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -216,6 +233,7 @@ void display_sync_failed(void);                          /* "No sync - check WiF
 void display_no_clock(void);                             /* no-clock lock (BUG-14), full refresh */
 void display_charge_me(void);                            /* battery lock layout, full refresh */
 void display_bedtime(void);                              /* bed-time lock layout, full refresh */
+void display_alarm(const display_alarm_t *a);            /* alarm ringing / snoozed, full refresh */
 /* A lock's art episode is over (sprite_pick.h): the next paint of that lock
    draws its variant afresh. Called by the owner of the edge that ends the
    lock -- the charge release and the two bed-time releases (lock_gate.c),
@@ -358,6 +376,9 @@ void display_format_swap_hint(char *buf, size_t len, const char *name);
    display_screens.c. */
 #define DISPLAY_VERSION_MAX 12
 void display_format_version(char *buf, size_t len, const char *version);
+/* The next-alarm marker's text, local time: "Tue 6:45 AM", "Tue 12:00 AM".
+   0 writes an empty string. */
+void display_format_next_alarm(char *buf, size_t len, uint32_t wall);
 /* Mode line for an extra timer: "Meditation - 10 min", or with the day's
    completed-run counter ("Meditation (x2) - 10 min") when reloadable.
    Screen (slot 0) uses display_format_day_line below.

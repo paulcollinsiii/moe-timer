@@ -1331,8 +1331,39 @@ void test_a_counter_already_past_the_threshold_refreshes_and_rearms(void) {
     TEST_ASSERT_EQUAL_UINT8(0, count);
 }
 
+/* ---- display_format_next_alarm: the timer screen's marker ---- */
+
+void test_format_next_alarm(void) {
+    char buf[16];
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    display_format_next_alarm(buf, sizeof(buf), 1767681900); /* Tue 2026-01-06 06:45 */
+    TEST_ASSERT_EQUAL_STRING("Tue 6:45 AM", buf);
+    display_format_next_alarm(buf, sizeof(buf), 1767657600); /* Tue 00:00 */
+    TEST_ASSERT_EQUAL_STRING("Tue 12:00 AM", buf);
+    display_format_next_alarm(buf, sizeof(buf), 1767700800); /* Tue 12:00 */
+    TEST_ASSERT_EQUAL_STRING("Tue 12:00 PM", buf);
+    display_format_next_alarm(buf, sizeof(buf), 1767737100); /* Tue 22:05 */
+    TEST_ASSERT_EQUAL_STRING("Tue 10:05 PM", buf);
+}
+
+void test_format_next_alarm_zero_is_empty(void) {
+    char buf[16] = "junk";
+    display_format_next_alarm(buf, sizeof(buf), 0);
+    TEST_ASSERT_EQUAL_STRING("", buf);
+}
+
+void test_format_next_alarm_respects_a_small_buffer(void) {
+    char buf[5];
+    display_format_next_alarm(buf, sizeof(buf), 1767681900);
+    TEST_ASSERT_EQUAL_STRING("Tue ", buf);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_format_next_alarm);
+    RUN_TEST(test_format_next_alarm_zero_is_empty);
+    RUN_TEST(test_format_next_alarm_respects_a_small_buffer);
     RUN_TEST(test_break_chip_is_minutes_and_seconds);
     RUN_TEST(test_break_chip_stays_in_minutes_past_an_hour);
     RUN_TEST(test_break_chip_clamps_at_zero);

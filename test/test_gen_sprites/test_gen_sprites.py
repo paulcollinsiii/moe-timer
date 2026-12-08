@@ -917,7 +917,7 @@ class TestVariants(unittest.TestCase):
 
     def test_the_committed_c_has_one_variant_per_slot(self):
         c = self.text(os.path.join(ROOT, "main", "sprite_data.c"))
-        for slot in ("charge", "timesup", "break", "bedtime"):
+        for slot in ("charge", "timesup", "break", "bedtime", "alarm"):
             self.assertEqual(self.count(c, slot), 1, slot)
             self.assertEqual(self.table(c, slot), ["&SPRITE_%s" % slot.upper()])
 
@@ -1214,7 +1214,7 @@ class TestBlankTemplates(unittest.TestCase):
     the slot's max size, for drawing private art on. It is not a sprite:
     the generator reads only the files directly in tools/sprites/."""
 
-    SLOTS = ("charge", "timesup", "break", "bedtime")
+    SLOTS = ("charge", "timesup", "break", "bedtime", "alarm")
 
     def test_there_is_one_blank_template_per_slot_and_nothing_else(self):
         self.assertEqual(sorted(os.listdir(BLANK_DIR)), sorted(s + ".png" for s in self.SLOTS))
