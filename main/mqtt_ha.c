@@ -83,7 +83,7 @@ static volatile int s_pub_acks;
 
 /* Window-scoped buffers: allocated at window start, freed at teardown —
    the radio is off (and none of this is needed) for the vast majority of
-   every wake, so these ~13.2 KB (sizeof(window_mem_t), which SET_MAX
+   every wake, so these ~15.9 KB (sizeof(window_mem_t), which SET_MAX
    dominates) no longer sit in .bss permanently. The pointer doubles as
    the "window open" flag for the event handler.
 
@@ -105,7 +105,7 @@ typedef struct {
 
 /* Per-window heap budget. CFG_STR_MAX multiplies through the sets array
    (x SET_MAX), so the ceiling silently controls this figure: at 128 the
-   struct is ~13.2 KB, at 512 it would be ~30 KB with nothing else failing.
+   struct is ~15.9 KB, at 512 it would be ~40 KB with nothing else failing.
    Allocation failure here disables the whole MQTT window, so the growth
    has to be a deliberate edit rather than a side effect.
 
@@ -128,6 +128,12 @@ typedef struct {
    leaves 320 B under 13824 — the headroom it had before. cfg_state stays
    1536: it is now a PER-GROUP ceiling (HA_CONFIG_STATE_MAX), and the
    groups are published one after another through this one buffer.
+
+   RAISED AGAIN 13824 -> 16384 (alarm-clock phase 1): the twenty alarm
+   controls took HA_CONFIG_SET_SLOTS from 48 to 64, which is 16 * 152 = 2432 B
+   more of sets[], so the sum is now 128 + 1280 + 256 + 1536 + 2560 + 256 + 96
+   + 96 + 64*152 = 15936 B, which leaves 448 B under 16384. That is peak heap
+   for the window with the radio up, on top of the esp-mqtt buffers below.
 
    THE ASSERT CANNOT SEE THE WHOLE COST, so the rest is written down here.
    The same change also grows esp-mqtt's own receive buffer: .buffer.size
@@ -153,7 +159,7 @@ typedef struct {
    either way: the calloc below is checked and logs its size, and a failed
    in_buffer malloc makes esp_mqtt_client_init return NULL, which is
    checked too. */
-_Static_assert(sizeof(window_mem_t) <= 13824, "window_mem_t outgrew its per-window heap budget");
+_Static_assert(sizeof(window_mem_t) <= 16384, "window_mem_t outgrew its per-window heap budget");
 /* config_apply.h says callers must not pass less than CONFIG_ACK_MIN; this
    is the only caller, and it was exactly 256 by coincidence. */
 _Static_assert(sizeof(((window_mem_t *)0)->ack) >= CONFIG_ACK_MIN, "ack buffer is below CONFIG_ACK_MIN");

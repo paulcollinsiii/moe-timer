@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "config_validate.h"
+#include "hal_time.h"
 #include "nvs_config.h"
 #include "nvs_defaults.h"
 #include "tones.h"
@@ -120,4 +121,20 @@ uint32_t alarm_sched_resolve_override(uint16_t hhmm, time_t now) {
     if (w != (time_t)-1 && w <= now)
         w = wall_on(&base, 1, hhmm);
     return w == (time_t)-1 ? 0 : (uint32_t)w;
+}
+
+/* The epoch is written first and the HHMM second, so "pending" (HHMM != 0)
+   never shows without its epoch. hhmm 0 resolves to epoch 0, so the same two
+   writes clear both. */
+esp_err_t alarm_sched_set_override(uint16_t hhmm, time_t now) {
+    esp_err_t err = nvs_config_set_alarm_next_at(alarm_sched_resolve_override(hhmm, now));
+    return err != ESP_OK ? err : nvs_config_set_alarm_next(hhmm);
+}
+
+esp_err_t alarm_sched_set_override_now(uint16_t hhmm) {
+    return alarm_sched_set_override(hhmm, hal_time_now());
+}
+
+bool alarm_next_hhmm_valid(int hhmm) {
+    return hhmm >= 0 && hhmm <= 2359 && hhmm % 100 <= 59;
 }

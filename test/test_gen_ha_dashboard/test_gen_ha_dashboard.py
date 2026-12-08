@@ -401,6 +401,18 @@ sections:
             - binary_sensor.magtag_1a0a5c_chore_2
             - binary_sensor.magtag_1a0a5c_chore_3
             - binary_sensor.magtag_1a0a5c_screen_break
+            - number.magtag_1a0a5c_alarm_hol_art
+            - number.magtag_1a0a5c_alarm_hol_time
+            - number.magtag_1a0a5c_alarm_next
+            - number.magtag_1a0a5c_alarm_rerings
+            - number.magtag_1a0a5c_alarm_ring_min
+            - number.magtag_1a0a5c_alarm_snooze_min
+            - number.magtag_1a0a5c_alarm_sum_art
+            - number.magtag_1a0a5c_alarm_sum_time
+            - number.magtag_1a0a5c_alarm_wd_art
+            - number.magtag_1a0a5c_alarm_wd_time
+            - number.magtag_1a0a5c_alarm_we_art
+            - number.magtag_1a0a5c_alarm_we_time
             - number.magtag_1a0a5c_alert_volume
             - number.magtag_1a0a5c_bedtime
             - number.magtag_1a0a5c_break_duration_min
@@ -420,6 +432,10 @@ sections:
             - number.magtag_1a0a5c_timer4_min
             - number.magtag_1a0a5c_weekday_min
             - number.magtag_1a0a5c_weekend_min
+            - select.magtag_1a0a5c_alarm_hol_tone
+            - select.magtag_1a0a5c_alarm_sum_tone
+            - select.magtag_1a0a5c_alarm_wd_tone
+            - select.magtag_1a0a5c_alarm_we_tone
             - select.magtag_1a0a5c_tone_bed
             - select.magtag_1a0a5c_tone_break
             - select.magtag_1a0a5c_tone_chores
@@ -471,6 +487,10 @@ sections:
             - sensor.magtag_1a0a5c_stack_main
             - sensor.magtag_1a0a5c_stack_net
             - sensor.magtag_1a0a5c_state
+            - switch.magtag_1a0a5c_alarm_hol_on
+            - switch.magtag_1a0a5c_alarm_sum_on
+            - switch.magtag_1a0a5c_alarm_wd_on
+            - switch.magtag_1a0a5c_alarm_we_on
             - switch.magtag_1a0a5c_locate
             - switch.magtag_1a0a5c_ota_on_sync
             - switch.magtag_1a0a5c_timer1_break
@@ -686,7 +706,10 @@ class TestCoverage(unittest.TestCase):
 
     def test_left_out_is_exactly_the_owners_list(self):
         self.assertEqual(set(g.LEFT_OUT), {f"limit_{n}" for n in g.SLOTS} | {f"chore_{n}" for n in g.CHORES}
-                         | {"screen_used_day", "day_chores"})
+                         | {"screen_used_day", "day_chores"} | set(g.ALARM_KEYS))
+        # the alarm controls are exactly the firmware's cfg_alarm registry rows
+        self.assertEqual(set(g.ALARM_KEYS),
+                         set(re.findall(r'"(alarm_\w+)"', read("main/ha_config.c"))))
 
     def test_chore_flags_are_left_out_with_a_true_reason(self):
         # "the to-do card names the chores (not the device's ticks)": the

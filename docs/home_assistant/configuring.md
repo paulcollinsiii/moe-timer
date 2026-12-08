@@ -24,8 +24,8 @@ Pick one of the two for each setting. The two interact
 
 Edit a control and the device applies the change at its next window. It then
 republishes what it now holds on the setting's group topic (`magtag/<id>/cfg`
-for global settings, `cfg_timer` for timer settings), and the control shows
-that. A control that snaps back was refused;
+for global settings, `cfg_timer` for timer settings, `cfg_alarm` for the
+alarm), and the control shows that. A control that snaps back was refused;
 [Troubleshooting](troubleshooting.md#a-control-snapped-back) says how to
 find out why. Most settings take effect in the window that delivers them.
 The timezone takes effect at the next wake.
@@ -54,6 +54,14 @@ value until the device applies the new one.
 | Timezone | `tz` | POSIX TZ string, up to 47 bytes | For example `EST5EDT,M3.2.0,M11.1.0`. Blank means UTC. |
 | OTA manifest URL | `ota_url` | `https://…`, up to 127 bytes, or blank | Blank turns updates off. See [below](#firmware-updates). |
 | OTA check on sync | `ota_on_sync` | on / off | |
+| Weekday / Weekend / Holiday / Summer alarm | `alarm_wd_on`, `alarm_we_on`, `alarm_hol_on`, `alarm_sum_on` | on / off | Each day type has its own alarm, off by default. The day type is the one the timer uses (holiday, then weekend, then summer, then weekday). |
+| … alarm time (HHMM) | `alarm_wd_time`, `alarm_we_time`, `alarm_hol_time`, `alarm_sum_time` | a real time, 0–2359 | Default 0700. |
+| … alarm tone | `alarm_wd_tone`, `alarm_we_tone`, `alarm_hol_tone`, `alarm_sum_tone` | the same tones as the Expiry tone | Plays at **Alert volume**: phase 1 has no separate alarm volume. |
+| … alarm art | `alarm_wd_art`, `alarm_we_art`, `alarm_hol_art`, `alarm_sum_art` | 0–15 | Which picture the alarm screen shows. An art number the firmware does not have shows picture 0. |
+| Alarm snooze | `alarm_snooze_min` | 1–60 min | Default 9. |
+| Alarm ring time | `alarm_ring_min` | 1–30 min | How long one ring lasts before it counts as unattended. Default 2. |
+| Alarm re-rings | `alarm_rerings` | 0–10 | How many unattended rings in a row are repeated before the alarm counts as missed. Default 3. A manual snooze resets the count. |
+| Next alarm override (HHMM, 0=none) | `alarm_next` | 0, or a real time | A one-shot alarm at the next occurrence of that time. **0 means none**: it clears the override, so midnight cannot be an override. Once the override rings, is dismissed or passes, the control returns to 0. An override replaces that date's scheduled alarm. |
 
 The key is also the entity ID's last part
 ([Reference](reference.md#entity-ids)) and, except for the timers, the
@@ -172,6 +180,7 @@ or shorten it (the holiday list is usually the reason).
   "quiet_start": 2230, "quiet_end": 800, "bedtime": 2100,
   "break_interval_min": 30, "break_duration_min": 15,
   "tone_expiry": "Classic beep", "alert_volume": 150,
+  "alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio", "art": 0}, "snz": 9, "ring": 2, "rr": 3},
   "summer_start": "2026-05-29", "school_start": "2026-08-20", "school_end": "2027-05-28",
   "ota_url": "https://example.com/magtag/manifest.json", "ota_on_sync": false,
   "holidays": ["2026-10-16", "2026-11-03"],
@@ -212,6 +221,35 @@ So **state `"break": false` explicitly** when you turn a slot into a screen
 activity: otherwise it can inherit "break eligible" from the slot's old
 activity or from the build, and run during a Screen Break. A flag the
 document states also survives anything that wipes the stored table.
+
+**`alarm`** holds the alarm settings, nested, with short keys. Every key is
+optional and an absent one leaves the stored value alone:
+
+```json
+"alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio", "art": 0},
+          "we": {…}, "hol": {…}, "sum": {…},
+          "snz": 9, "ring": 2, "rr": 3, "next": 0}
+```
+
+- **`wd`, `we`, `hol`, `sum`** are the four day types. In each, `on` is a JSON
+  `true` or `false`, `t` is the time as an HHMM number (`645` is 06:45), `tone`
+  is the tone's name exactly as the control's option, and `art` is 0–15.
+- **`snz`**, **`ring`** and **`rr`** are the snooze minutes (1–60), the ring
+  minutes (1–30) and the re-rings (0–10).
+- **`next`** is the one-shot override, resolved exactly as the control
+  resolves it. **`0` (or `0000`) means no override**, and clears a pending
+  one, so midnight cannot be an override.
+- A bad value is named by its path in the ack: `alarm.wd.t`, `alarm.snz`,
+  `alarm.next`.
+
+**Keep `next` out of a document you leave retained.** A retained document is
+applied again at every `ver` change, so one that carries `next` re-arms the
+override each time, including after the device already used it. The
+config-publishing automation does not send `alarm` at all: every alarm setting
+has a control, and `next` is expressible in the document only so that the
+controls and the document describe the same settings. An override is stored
+as the instant it resolved to in the timezone in force when it was set, so a
+`tz` change afterwards leaves an already-set override at the old zone's time.
 
 `ota_on_sync` must be a JSON `true` or `false`. A chore-free value must be a
 JSON number (`"30"` in quotes is refused).

@@ -2112,6 +2112,16 @@ esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
     *w = flow_al_next_at;
     return ESP_OK;
 }
+/* alarm_sched_set_override() links these; the wake flow never writes the
+   override in this suite. */
+esp_err_t nvs_config_set_alarm_next(uint16_t v) {
+    (void)v;
+    return ESP_OK;
+}
+esp_err_t nvs_config_set_alarm_next_at(uint32_t w) {
+    flow_al_next_at = w;
+    return ESP_OK;
+}
 
 /* Every date is a weekday here: the alarm tests do not exercise day types. */
 day_type_t schedule_get_day_type(time_t t) {

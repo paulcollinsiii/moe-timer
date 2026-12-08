@@ -61,6 +61,7 @@
 #include "../../main/bedtime.c"
 #include "../../main/config_validate.c"
 #include "../../main/tones.c"
+#include "../../main/alarm_sched.c"
 #include "../../main/config_apply.c"
 #include "../../main/ha_config.c"
 #include "../../main/timer_defs.c"

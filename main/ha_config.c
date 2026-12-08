@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "alarm_sched.h" /* alarm_sched_set_override_now / alarm_next_hhmm_valid: the alarm_next row */
 #include "bedtime.h"
 #include "chore_store.h" /* ha_config_discovery_gate: the window's one read of the list */
 #include "config_validate.h"
@@ -263,6 +264,54 @@ static const cfg_field_t FIELDS[] = {
            config_is_ota_url, CFG_GROUP_GLOBAL),
     BOOL_SWITCH("ota_on_sync", "OTA check on sync", nvs_config_set_ota_on_sync, nvs_config_get_ota_on_sync,
                 CFG_GROUP_GLOBAL),
+    /* The alarm clock (CFG_GROUP_ALARM). Each is also a key of the bulk
+       document's "alarm" object (config_apply.c apply_alarm), per the
+       durability rule above; test_alarm_entities_durable proves it. */
+    /* One block per day type, written out rather than macro-expanded:
+       tools/gen_ha_dashboard.py reads each row as a single macro call. */
+    BOOL_SWITCH("alarm_wd_on", "Weekday alarm", nvs_config_set_alarm_wd_on, nvs_config_get_alarm_wd_on,
+                CFG_GROUP_ALARM),
+    NUM_HHMM("alarm_wd_time", "Weekday alarm time (HHMM)", nvs_config_set_alarm_wd_time, nvs_config_get_alarm_wd_time,
+             CFG_GROUP_ALARM),
+    TONE_SELECT("alarm_wd_tone", "Weekday alarm tone", nvs_config_set_alarm_wd_tone, nvs_config_get_alarm_wd_tone,
+                CFG_GROUP_ALARM),
+    NUM_U16("alarm_wd_art", "Weekday alarm art", NULL, 0, CFG_BOUND_ALARM_ART_HI, 1, nvs_config_set_alarm_wd_art,
+            nvs_config_get_alarm_wd_art, CFG_GROUP_ALARM),
+    BOOL_SWITCH("alarm_we_on", "Weekend alarm", nvs_config_set_alarm_we_on, nvs_config_get_alarm_we_on,
+                CFG_GROUP_ALARM),
+    NUM_HHMM("alarm_we_time", "Weekend alarm time (HHMM)", nvs_config_set_alarm_we_time, nvs_config_get_alarm_we_time,
+             CFG_GROUP_ALARM),
+    TONE_SELECT("alarm_we_tone", "Weekend alarm tone", nvs_config_set_alarm_we_tone, nvs_config_get_alarm_we_tone,
+                CFG_GROUP_ALARM),
+    NUM_U16("alarm_we_art", "Weekend alarm art", NULL, 0, CFG_BOUND_ALARM_ART_HI, 1, nvs_config_set_alarm_we_art,
+            nvs_config_get_alarm_we_art, CFG_GROUP_ALARM),
+    BOOL_SWITCH("alarm_hol_on", "Holiday alarm", nvs_config_set_alarm_hol_on, nvs_config_get_alarm_hol_on,
+                CFG_GROUP_ALARM),
+    NUM_HHMM("alarm_hol_time", "Holiday alarm time (HHMM)", nvs_config_set_alarm_hol_time,
+             nvs_config_get_alarm_hol_time, CFG_GROUP_ALARM),
+    TONE_SELECT("alarm_hol_tone", "Holiday alarm tone", nvs_config_set_alarm_hol_tone, nvs_config_get_alarm_hol_tone,
+                CFG_GROUP_ALARM),
+    NUM_U16("alarm_hol_art", "Holiday alarm art", NULL, 0, CFG_BOUND_ALARM_ART_HI, 1, nvs_config_set_alarm_hol_art,
+            nvs_config_get_alarm_hol_art, CFG_GROUP_ALARM),
+    BOOL_SWITCH("alarm_sum_on", "Summer alarm", nvs_config_set_alarm_sum_on, nvs_config_get_alarm_sum_on,
+                CFG_GROUP_ALARM),
+    NUM_HHMM("alarm_sum_time", "Summer alarm time (HHMM)", nvs_config_set_alarm_sum_time, nvs_config_get_alarm_sum_time,
+             CFG_GROUP_ALARM),
+    TONE_SELECT("alarm_sum_tone", "Summer alarm tone", nvs_config_set_alarm_sum_tone, nvs_config_get_alarm_sum_tone,
+                CFG_GROUP_ALARM),
+    NUM_U16("alarm_sum_art", "Summer alarm art", NULL, 0, CFG_BOUND_ALARM_ART_HI, 1, nvs_config_set_alarm_sum_art,
+            nvs_config_get_alarm_sum_art, CFG_GROUP_ALARM),
+    NUM_U16("alarm_snooze_min", "Alarm snooze", "min", CFG_BOUND_ALARM_SNOOZE_LO, CFG_BOUND_ALARM_SNOOZE_HI, 1,
+            nvs_config_set_alarm_snooze_min, nvs_config_get_alarm_snooze_min, CFG_GROUP_ALARM),
+    NUM_U16("alarm_ring_min", "Alarm ring time", "min", CFG_BOUND_ALARM_RING_LO, CFG_BOUND_ALARM_RING_HI, 1,
+            nvs_config_set_alarm_ring_min, nvs_config_get_alarm_ring_min, CFG_GROUP_ALARM),
+    NUM_U16("alarm_rerings", "Alarm re-rings", NULL, 0, CFG_BOUND_ALARM_RERINGS_HI, 1, nvs_config_set_alarm_rerings,
+            nvs_config_get_alarm_rerings, CFG_GROUP_ALARM),
+    /* One-shot next-alarm override: 0 = none (so midnight cannot be one). Its
+       setter stores the HHMM and the epoch it resolves to as one write;
+       config_apply.c's "alarm.next" calls the same function. */
+    NUM_HHMM_V("alarm_next", "Next alarm override (HHMM, 0=none)", alarm_sched_set_override_now,
+               nvs_config_get_alarm_next, alarm_next_hhmm_valid, CFG_GROUP_ALARM),
 };
 
 /* The window's set buffer has to hold every field at once (all of them can

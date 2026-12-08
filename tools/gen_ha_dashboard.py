@@ -449,6 +449,16 @@ ALLOC_PAIRS = (
 # screen_used_day and day_chores are daily summary sensors whose graphs the
 # owner dropped. HA still records their long-term statistics
 # (state_class total), so a statistics graph can be added back by hand.
+ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in ("on", "time", "tone", "art")] + [
+    "alarm_snooze_min",
+    "alarm_ring_min",
+    "alarm_rerings",
+    "alarm_next",
+]
+ALARM_WHY = (
+    "an alarm-clock control; the owner's tab has no alarm card yet, so it is set from the device page, "
+    "the bulk document's alarm object or an automation, and the Activity Log still lists it"
+)
 LEFT_OUT: dict[str, str] = {
     **{
         f"limit_{n}": (
@@ -465,6 +475,11 @@ LEFT_OUT: dict[str, str] = {
         )
         for n in CHORES
     },
+    # The twenty alarm-clock controls (phase 1): not on the owner's tab yet.
+    # They are set from the device page (the cfg_alarm entities), the config
+    # document or an automation; a dashboard card is the owner's call, since
+    # this tab is his saved layout.
+    **{k: ALARM_WHY for k in ALARM_KEYS},
     "screen_used_day": (
         "the finished day's screen minutes (daily summary); its graph was dropped, but HA still records "
         "its statistics, so a statistics graph (change, per day) can be added by hand"

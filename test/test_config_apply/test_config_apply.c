@@ -25,6 +25,7 @@
 #include "../../main/bedtime.c"
 #include "../../main/config_validate.c"
 #include "../../main/tones.c"
+#include "../../main/alarm_sched.c"
 #include "../../main/config_apply.c"
 #include "../../main/timer_defs.c"
 // clang-format on
@@ -1233,6 +1234,99 @@ void test_a_full_chore_document_applies_whole(void) {
     TEST_ASSERT_EQUAL_STRING("12345678901234567890", names[2]);
 }
 
+/* ---- the alarm object ("alarm": {"wd": {...}, ..., "snz", "ring", "rr", "next"}) ---- */
+
+static void alarm_defaults_expected(void) {
+    uint16_t v;
+    nvs_config_get_alarm_wd_time(&v);
+    TEST_ASSERT_EQUAL_UINT16(700, v);
+    nvs_config_get_alarm_snooze_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(9, v);
+}
+
+void test_alarm_doc_rejects_bad_hhmm_names_path(void) {
+    char ack[CONFIG_ACK_MIN];
+    apply("{\"ver\":\"a1\",\"alarm\":{\"wd\":{\"t\":2460},\"hol\":{\"art\":16},\"snz\":0,\"next\":1260}}", ack,
+          sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.wd.t\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.hol.art\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.snz\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.next\""), ack);
+    alarm_defaults_expected(); /* nothing invalid was stored */
+    uint16_t next = 99;
+    nvs_config_get_alarm_next(&next);
+    TEST_ASSERT_EQUAL_UINT16(0, next);
+}
+
+void test_alarm_doc_names_wrong_types_and_shapes(void) {
+    char ack[CONFIG_ACK_MIN];
+    apply("{\"ver\":\"a2\",\"alarm\":{\"wd\":5,\"we\":{\"on\":1,\"tone\":3,\"t\":\"x\"},\"ring\":\"x\"}}", ack,
+          sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.wd\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.we.on\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.we.tone\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.we.t\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.ring\""), ack);
+    apply("{\"ver\":\"a3\",\"alarm\":7}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm\""), ack);
+}
+
+/* Every key is optional and absent means unchanged: a document that says
+   nothing about the alarm, or only part of it, leaves the rest alone. */
+void test_alarm_doc_absent_keys_unchanged(void) {
+    char ack[CONFIG_ACK_MIN];
+    apply("{\"ver\":\"b1\",\"alarm\":{\"wd\":{\"on\":true,\"t\":545,\"art\":2},\"we\":{\"t\":830},\"snz\":15}}", ack,
+          sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
+    /* a document without an alarm object */
+    apply("{\"ver\":\"b2\",\"weekday_min\":45}", ack, sizeof(ack));
+    /* and a partial one that names other keys only */
+    apply("{\"ver\":\"b3\",\"alarm\":{\"wd\":{\"t\":600},\"ring\":5}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
+    uint16_t v;
+    nvs_config_get_alarm_wd_on(&v);
+    TEST_ASSERT_EQUAL_UINT16(1, v);
+    nvs_config_get_alarm_wd_time(&v);
+    TEST_ASSERT_EQUAL_UINT16(600, v); /* changed by b3 */
+    nvs_config_get_alarm_wd_art(&v);
+    TEST_ASSERT_EQUAL_UINT16(2, v); /* untouched by b3 */
+    nvs_config_get_alarm_wd_tone(&v);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TONE, v);
+    nvs_config_get_alarm_we_time(&v);
+    TEST_ASSERT_EQUAL_UINT16(830, v);
+    nvs_config_get_alarm_we_on(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    nvs_config_get_alarm_snooze_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(15, v);
+    nvs_config_get_alarm_ring_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(5, v);
+    nvs_config_get_alarm_rerings(&v);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_RERINGS, v);
+}
+
+/* "next" resolves exactly as the HA set path does: HHMM plus its epoch;
+   0 means none and clears both. */
+void test_alarm_doc_next_resolves_and_zero_clears(void) {
+    char ack[CONFIG_ACK_MIN];
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    mock_time_set(1767225600 + 7 * 3600); /* 2026-01-01 07:00 UTC */
+    apply("{\"ver\":\"c1\",\"alarm\":{\"next\":645}}", ack, sizeof(ack));
+    uint16_t hhmm = 0;
+    uint32_t at = 0;
+    nvs_config_get_alarm_next(&hhmm);
+    nvs_config_get_alarm_next_at(&at);
+    TEST_ASSERT_EQUAL_UINT16(645, hhmm);
+    TEST_ASSERT_EQUAL_UINT32(1767225600 + 86400 + 6 * 3600 + 45 * 60, at);
+    apply("{\"ver\":\"c2\",\"alarm\":{\"next\":0}}", ack, sizeof(ack));
+    nvs_config_get_alarm_next(&hhmm);
+    nvs_config_get_alarm_next_at(&at);
+    TEST_ASSERT_EQUAL_UINT16(0, hhmm);
+    TEST_ASSERT_EQUAL_UINT32(0, at);
+    mock_time_reset();
+}
+
 /* ---- the receive-buffer ceiling (CONFIG_BUF_MAX) ---- */
 
 static size_t wc_pos;
@@ -1329,6 +1423,19 @@ static size_t build_worst_case_document(void) {
     wc_cat("\"ota_url\":\"");
     wc_cat(url);
     wc_cat("\",\"ota_on_sync\":false,"); /* false is the longer boolean */
+    /* The alarm object at its widest: false is the longer boolean, every time
+       2359, the longest tone, art at its 2-digit bound, and the three limits
+       and the override at their widest values. */
+    wc_cat("\"alarm\":{");
+    static const char *const alarm_days[] = {"wd", "we", "hol", "sum"};
+    for (size_t i = 0; i < sizeof(alarm_days) / sizeof(alarm_days[0]); i++) {
+        snprintf(kv, sizeof(kv), "\"%s\":{\"on\":false,\"t\":2359,\"tone\":\"%s\",\"art\":%d},", alarm_days[i], tone,
+                 CFG_BOUND_ALARM_ART_HI);
+        wc_cat(kv);
+    }
+    snprintf(kv, sizeof(kv), "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"next\":2359},", CFG_BOUND_ALARM_SNOOZE_HI,
+             CFG_BOUND_ALARM_RING_HI, CFG_BOUND_ALARM_RERINGS_HI);
+    wc_cat(kv);
     wc_cat("\"holidays\":[");
     for (int i = 0; i < HOLIDAY_BLOB_CAP / 11; i++)
         wc_cat(i ? ",\"2026-12-25\"" : "\"2026-12-25\"");
@@ -1495,6 +1602,10 @@ int main(void) {
     RUN_TEST(test_a_pair_the_document_does_not_touch_is_not_revalidated);
     RUN_TEST(test_a_field_that_fails_both_checks_is_named_once);
     RUN_TEST(test_a_full_chore_document_applies_whole);
+    RUN_TEST(test_alarm_doc_rejects_bad_hhmm_names_path);
+    RUN_TEST(test_alarm_doc_names_wrong_types_and_shapes);
+    RUN_TEST(test_alarm_doc_absent_keys_unchanged);
+    RUN_TEST(test_alarm_doc_next_resolves_and_zero_clears);
     RUN_TEST(test_receive_buffer_is_2560);
     RUN_TEST(test_the_worst_case_document_fits_the_receive_buffer);
     RUN_TEST(test_the_too_long_ack_states_the_size_and_the_ceiling);

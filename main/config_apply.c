@@ -14,7 +14,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "bedtime.h" /* bedtime_hhmm_valid */
+#include "alarm_sched.h" /* alarm_next_hhmm_valid, alarm_sched_set_override_now: the "alarm" object */
+#include "bedtime.h"     /* bedtime_hhmm_valid */
 #include "cJSON.h"
 #include "chore_store.h"
 #include "chores.h"
@@ -152,6 +153,105 @@ static void apply_bool(const cJSON *root, const char *field, esp_err_t (*setter)
     }
     if (setter(cJSON_IsTrue(item) ? 1 : 0) != ESP_OK)
         err_add(e, field);
+}
+
+/* ---- the "alarm" object ----------------------------------------------------
+   "alarm":{"wd":{"on":true,"t":645,"tone":"Marimba arpeggio","art":0},
+            "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"next":0}
+   Every key is optional and absent means unchanged. A bad value is named by
+   its dotted path in the ack ("alarm.wd.t"), via a scratch accumulator: the
+   shared apply_* helpers name a failure by the key they looked up, which here
+   is the bare "t", not the path. These are the document side of the twenty
+   alarm entities in ha_config.c (the durability rule).
+
+   "next" is the one-shot override, resolved by the same
+   alarm_sched_set_override_now() the HA set path uses (0 = none, clears both the HHMM and its epoch). It is
+   expressible here only to satisfy the durability rule: a retained document
+   that carries "next" re-arms the override at every `ver` change, so a
+   published document should leave it out (docs/home_assistant/configuring.md).
+   A `tz` change leaves an already-resolved override epoch in the old zone. */
+
+typedef struct {
+    const char *key;
+    esp_err_t (*set_on)(uint16_t);
+    esp_err_t (*set_time)(uint16_t);
+    esp_err_t (*set_tone)(uint16_t);
+    esp_err_t (*set_art)(uint16_t);
+} alarm_day_setters_t;
+
+static const alarm_day_setters_t k_alarm_days[] = {
+    {"wd", nvs_config_set_alarm_wd_on, nvs_config_set_alarm_wd_time, nvs_config_set_alarm_wd_tone,
+     nvs_config_set_alarm_wd_art},
+    {"we", nvs_config_set_alarm_we_on, nvs_config_set_alarm_we_time, nvs_config_set_alarm_we_tone,
+     nvs_config_set_alarm_we_art},
+    {"hol", nvs_config_set_alarm_hol_on, nvs_config_set_alarm_hol_time, nvs_config_set_alarm_hol_tone,
+     nvs_config_set_alarm_hol_art},
+    {"sum", nvs_config_set_alarm_sum_on, nvs_config_set_alarm_sum_time, nvs_config_set_alarm_sum_tone,
+     nvs_config_set_alarm_sum_art},
+};
+
+/* Name `leaf` (under day `day`, or directly under "alarm" when day is NULL)
+   in the ack when the scratch accumulator caught a failure. */
+static void err_alarm(err_acc_t *e, const err_acc_t *scratch, const char *day, const char *leaf) {
+    if (scratch->count == 0)
+        return;
+    char path[32];
+    if (day != NULL)
+        snprintf(path, sizeof(path), "alarm.%s.%s", day, leaf);
+    else
+        snprintf(path, sizeof(path), "alarm.%s", leaf);
+    err_add(e, path);
+}
+
+static void apply_alarm(const cJSON *root, err_acc_t *e) {
+    const cJSON *al = cJSON_GetObjectItemCaseSensitive(root, "alarm");
+    if (al == NULL)
+        return;
+    if (!cJSON_IsObject(al)) {
+        err_add(e, "alarm");
+        return;
+    }
+    for (size_t i = 0; i < sizeof(k_alarm_days) / sizeof(k_alarm_days[0]); i++) {
+        const alarm_day_setters_t *d = &k_alarm_days[i];
+        const cJSON *day = cJSON_GetObjectItemCaseSensitive(al, d->key);
+        if (day == NULL)
+            continue;
+        if (!cJSON_IsObject(day)) {
+            char path[16];
+            snprintf(path, sizeof(path), "alarm.%s", d->key);
+            err_add(e, path);
+            continue;
+        }
+        err_acc_t s = {.errors = {0}, .count = 0, .truncated = false};
+        apply_bool(day, "on", d->set_on, &s);
+        err_alarm(e, &s, d->key, "on");
+        s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
+        apply_hhmm(day, "t", quiet_hhmm_valid, d->set_time, &s);
+        err_alarm(e, &s, d->key, "t");
+        s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
+        apply_enum(day, "tone", tones_names, TONE_COUNT, d->set_tone, &s);
+        err_alarm(e, &s, d->key, "tone");
+        s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
+        apply_u16(day, "art", 0, CFG_BOUND_ALARM_ART_HI, d->set_art, &s);
+        err_alarm(e, &s, d->key, "art");
+    }
+    static const struct {
+        const char *key;
+        int lo, hi;
+        esp_err_t (*set)(uint16_t);
+    } singles[] = {
+        {"snz", CFG_BOUND_ALARM_SNOOZE_LO, CFG_BOUND_ALARM_SNOOZE_HI, nvs_config_set_alarm_snooze_min},
+        {"ring", CFG_BOUND_ALARM_RING_LO, CFG_BOUND_ALARM_RING_HI, nvs_config_set_alarm_ring_min},
+        {"rr", 0, CFG_BOUND_ALARM_RERINGS_HI, nvs_config_set_alarm_rerings},
+    };
+    for (size_t i = 0; i < sizeof(singles) / sizeof(singles[0]); i++) {
+        err_acc_t s = {.errors = {0}, .count = 0, .truncated = false};
+        apply_u16(al, singles[i].key, singles[i].lo, singles[i].hi, singles[i].set, &s);
+        err_alarm(e, &s, NULL, singles[i].key);
+    }
+    err_acc_t s = {.errors = {0}, .count = 0, .truncated = false};
+    apply_hhmm(al, "next", alarm_next_hhmm_valid, alarm_sched_set_override_now, &s);
+    err_alarm(e, &s, NULL, "next");
 }
 
 #define HOLIDAY_BLOB_CAP 512
@@ -825,6 +925,7 @@ config_result_t config_apply(const char *json, char *ack, size_t ack_len) {
        plain http would make the update channel unauthenticated. */
     apply_str(root, "ota_url", CFG_BOUND_OTA_URL_MAX, config_is_ota_url, nvs_config_set_ota_url, &e);
     apply_bool(root, "ota_on_sync", nvs_config_set_ota_on_sync, &e);
+    apply_alarm(root, &e);
     apply_holidays(root, &e);
     apply_chores(root, &e);
     apply_timers(root, &e);

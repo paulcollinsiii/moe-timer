@@ -16,7 +16,7 @@ address in hex (for example `magtag-1a0a5c`).
 | `magtag/<id>/summary` | device → HA | yes | The finished day's totals, at the first window after midnight ([Dashboard](dashboard.md#graphs-and-statistics)). |
 | `magtag/<id>/cfg` | device → HA | yes | The global settings' current values, every window. The controls show it. |
 | `magtag/<id>/cfg_timer` | device → HA | yes | The timer settings' current values, every window. |
-| `magtag/<id>/cfg_alarm` | device → HA | yes | The alarm settings' current values. Not published until the alarm feature lands (phase 1). |
+| `magtag/<id>/cfg_alarm` | device → HA | yes | The alarm settings' current values, every window. The twenty alarm controls show it. |
 | `magtag/<id>/act` | device → HA | yes | Screen adjust and Find my timer state. |
 | `magtag/<id>/config_ack` | device → HA | yes | The result of the last bulk document applied ([Troubleshooting](troubleshooting.md#a-document-did-not-take)). |
 | `magtag/<id>/event` | device → HA | no | The result of a raw command. |

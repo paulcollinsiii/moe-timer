@@ -311,7 +311,15 @@ ALARM_DAY_ACCESSORS(sum, SUM)
 ALARM_U16_ACCESSORS(snooze_min, NVS_KEY_ALARM_SNOOZE, NVS_DEFAULT_ALARM_SNOOZE_MIN)
 ALARM_U16_ACCESSORS(ring_min, NVS_KEY_ALARM_RING, NVS_DEFAULT_ALARM_RING_MIN)
 ALARM_U16_ACCESSORS(rerings, NVS_KEY_ALARM_RERINGS, NVS_DEFAULT_ALARM_RERINGS)
-ALARM_U16_ACCESSORS(next, NVS_KEY_ALARM_NEXT, NVS_DEFAULT_ALARM_NEXT)
+/* Written out, not through the macro: cppcheck's whole-program pass mapped a
+   literal-0 call of the macro-made setter onto the getter's pointer argument
+   (a ctunullpointer false positive), and this setter IS called with 0 (none). */
+esp_err_t nvs_config_get_alarm_next(uint16_t *out) {
+    return get_u16_with_default(NVS_KEY_ALARM_NEXT, out, NVS_DEFAULT_ALARM_NEXT);
+}
+esp_err_t nvs_config_set_alarm_next(uint16_t hhmm) {
+    return hal_nvs_write_u16(NVS_KEY_ALARM_NEXT, hhmm);
+}
 
 esp_err_t nvs_config_get_alarm_next_at(uint32_t *wall) {
     return get_u32_with_default(NVS_KEY_ALARM_NEXT_AT, wall, 0);

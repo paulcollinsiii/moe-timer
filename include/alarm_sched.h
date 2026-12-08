@@ -13,7 +13,8 @@
 #include <stdint.h>
 #include <time.h>
 
-#include "schedule.h" /* day_type_t, SCHEDULE_DAY_TYPES */
+#include "esp_compat.h" /* esp_err_t */
+#include "schedule.h"   /* day_type_t, SCHEDULE_DAY_TYPES */
 
 typedef struct {
     bool on;
@@ -51,5 +52,18 @@ uint32_t alarm_sched_next(const alarm_cfg_t *c, time_t from, alarm_day_type_fn d
 /* Resolve an HHMM override to the next occurrence strictly after now
    (0 for hhmm == 0). */
 uint32_t alarm_sched_resolve_override(uint16_t hhmm, time_t now);
+
+/* The one writer of the override pair: stores the HHMM and the epoch it
+   resolved to against `now`. 0 means "none" and clears both. (A consumed
+   override clears only the HHMM, which is the wake flow's, not this.) The HA
+   set path and the bulk document both call it. */
+esp_err_t alarm_sched_set_override(uint16_t hhmm, time_t now);
+/* The same against hal_time_now(), shaped as an nvs_config setter so a
+   registry row and the document parser can take it as their `set` function. */
+esp_err_t alarm_sched_set_override_now(uint16_t hhmm);
+
+/* A valid override HHMM: 0 (none) or a real time of day. Midnight cannot be an
+   override, since 0000 means none. */
+bool alarm_next_hhmm_valid(int hhmm);
 
 #endif

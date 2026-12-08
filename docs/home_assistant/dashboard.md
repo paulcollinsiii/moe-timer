@@ -122,6 +122,10 @@ Each tab is a sections view, top to bottom:
 - **Activity Log**: a logbook of every entity on the device over the last
   48 hours.
 
+The alarm-clock controls ([Configuring](configuring.md#the-controls)) have no
+card on the tab yet: set them from the device page. The Activity Log still
+lists them.
+
 A card with nothing to show is left out, so a tab built for older firmware
 has no empty cards. For example, firmware that gives Battery no state class
 gets no Battery Charge graph, and Battery moves onto the Status card instead.

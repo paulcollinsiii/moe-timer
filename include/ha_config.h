@@ -107,8 +107,7 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    select's own list: its default "Off" is the SHORTEST, "Zelda secret" the
    longest), and every string field maxed AND filled with characters the
    escaper doubles. After it the per-group maxima are 469 B
-   (global) and 725 B (timer); the alarm group is empty until
-   phase 1 adds its rows.
+   (global) and 725 B (timer); phase 1 adds the alarm group at 490 B.
 
    The value stays 1536 — it was raised from 1280 when 116 B proved to be
    less than one more string field, and the alarm group will fill part of
@@ -124,8 +123,12 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    top of its retained copy, and neither may be dropped. ha_config.c
    static-asserts the registry against this, so adding a field trips the
    build instead of silently dropping edits at the far end; the previous
-   hand-maintained count had already gone stale twice. */
-#define HA_CONFIG_SET_SLOTS 48
+   hand-maintained count had already gone stale twice.
+
+   48 -> 64 with the twenty alarm rows (registry 38 -> 58, so 60 slots are
+   spoken for and 4 are margin). Each slot is 152 B of window heap, so this
+   cost 2432 B; mqtt_ha.c's window_mem_t budget moved with it. */
+#define HA_CONFIG_SET_SLOTS 64
 
 const cfg_field_t *ha_config_fields(int *count);
 /* Validate `value` (a string from MQTT) for `key` and persist via the

@@ -39,8 +39,10 @@ typedef enum {
    that test can see the real value.
 
    2048 -> 2560 so the alarm-clock settings (phase 1) fit the one document:
-   the worst case measured today is 1746 B, and the alarm fields add
-   roughly 500 B. test_receive_buffer_is_2560 pins the number. */
+   the worst case was 1746 B before them. With the phase-1 alarm object (four
+   day types, the limits and the override, at their widest) it is MEASURED at
+   2045 B, 514 B under the 2559 usable; the later phases' fields fit in that.
+   test_receive_buffer_is_2560 pins the number. */
 #define CONFIG_BUF_MAX 2560
 
 /* Writes an ack JSON document into ack for publishing on config_ack:

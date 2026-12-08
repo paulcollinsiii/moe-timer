@@ -7,6 +7,7 @@
 #include "../../main/alarm_sched.c"
 #include "../../main/nvs_config.c"
 #include "mock_hal_nvs.c"
+#include "mock_hal_time.c"
 
 static int s_holiday_ymd; /* y*10000+m*100+d of the fake holiday, 0 = none */
 
@@ -116,6 +117,56 @@ void test_override_adds_on_off_day(void) {
     time_t from = mk(2026, 12, 11, 7, 0);
     TEST_ASSERT_EQUAL_UINT32(c.override_wall, alarm_sched_next(&c, from, fake_dt, &d));
     TEST_ASSERT_EQUAL_UINT8(3, d.tone); /* weekend config's tone */
+}
+
+/* The one writer of the override pair, shared by the HA set path and the bulk
+   document: HHMM and the epoch it resolved to go together. */
+void test_set_override_stores_hhmm_and_resolved_epoch(void) {
+    const time_t now = mk(2026, 12, 7, 21, 0);
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override(630, now));
+    uint16_t hhmm = 0;
+    uint32_t at = 0;
+    nvs_config_get_alarm_next(&hhmm);
+    nvs_config_get_alarm_next_at(&at);
+    TEST_ASSERT_EQUAL_UINT16(630, hhmm);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 12, 8, 6, 30), at);
+}
+
+void test_set_override_zero_clears_both(void) {
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override(630, mk(2026, 12, 7, 21, 0)));
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override(0, mk(2026, 12, 7, 21, 0)));
+    uint16_t hhmm = 99;
+    uint32_t at = 99;
+    nvs_config_get_alarm_next(&hhmm);
+    nvs_config_get_alarm_next_at(&at);
+    TEST_ASSERT_EQUAL_UINT16(0, hhmm);
+    TEST_ASSERT_EQUAL_UINT32(0, at);
+}
+
+void test_set_override_now_uses_the_hal_clock(void) {
+    mock_time_set(mk(2026, 12, 7, 21, 0));
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override_now(630));
+    uint32_t at = 0;
+    nvs_config_get_alarm_next_at(&at);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 12, 8, 6, 30), at);
+    mock_time_reset();
+}
+
+void test_set_override_reports_a_failed_write(void) {
+    mock_nvs_fail_writes(1);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, alarm_sched_set_override(630, mk(2026, 12, 7, 21, 0)));
+}
+
+/* 0 is "none", so midnight cannot be an override; everything else must be a
+   real time of day. */
+void test_next_hhmm_valid(void) {
+    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(0));
+    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(1));
+    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(645));
+    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(2359));
+    TEST_ASSERT_FALSE(alarm_next_hhmm_valid(60));
+    TEST_ASSERT_FALSE(alarm_next_hhmm_valid(2400));
+    TEST_ASSERT_FALSE(alarm_next_hhmm_valid(-1));
 }
 
 void test_resolve_override_next_occurrence(void) {
@@ -305,6 +356,11 @@ int main(void) {
     RUN_TEST(test_override_exactly_at_from_counts);
     RUN_TEST(test_dst_fall_back_ambiguous_0130_resolves_once);
     RUN_TEST(test_midnight_dst_zone_noon_probe);
+    RUN_TEST(test_set_override_stores_hhmm_and_resolved_epoch);
+    RUN_TEST(test_set_override_zero_clears_both);
+    RUN_TEST(test_set_override_now_uses_the_hal_clock);
+    RUN_TEST(test_set_override_reports_a_failed_write);
+    RUN_TEST(test_next_hhmm_valid);
     RUN_TEST(test_load_clamps_corrupt_values);
     RUN_TEST(test_midnight_alarm_in_horizon);
     RUN_TEST(test_load_defaults_and_values);
