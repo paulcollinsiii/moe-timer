@@ -7,7 +7,8 @@
 
 /* Editable Home Assistant config entities. A single field registry drives
    three things — MQTT-discovery payloads (number/text/switch), the current-
-   value state JSON (magtag/<id>/cfg), and per-field command apply
+   value state JSON (one retained topic per group: magtag/<id>/cfg,
+   cfg_timer, cfg_alarm — see cfg_group_t), and per-field command apply
    (magtag/<id>/set/<key>). Over nvs_config + the shared validators, and —
    since BUG-8 — over the timer module's INSTALLED slot table: when the
    timer-defs blob cannot be read, the state JSON and the discovery
@@ -43,8 +44,22 @@ typedef enum {
     CFG_BOOL,
 } cfg_kind_t;
 
+/* Which retained state topic a row's current value is published on. The
+   device -> HA state is split so no single document has to hold every
+   setting: magtag/<id>/cfg (global), cfg_timer, cfg_alarm. UNSET is 0 so a
+   row added without a group is caught by test_every_field_has_a_group
+   instead of silently landing on some topic. */
+typedef enum {
+    CFG_GROUP_UNSET = 0,
+    CFG_GROUP_GLOBAL,
+    CFG_GROUP_TIMER,
+    CFG_GROUP_ALARM,
+    CFG_GROUP_COUNT,
+} cfg_group_t;
+
 typedef struct {
     const char *key;       /* "weekday_min", "timer1_name", ... */
+    cfg_group_t group;     /* state topic this row is published on */
     const char *component; /* "number" / "text" / "switch" / "select" */
     const char *name;      /* HA display name */
     const char *unit;      /* number unit; NULL to omit */
@@ -76,26 +91,30 @@ typedef struct {
 
 typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
 
-/* Buffer size the firmware must give ha_config_state_json: the whole field
-   registry serialized, plus headroom. Callers must check the return value
-   against this before publishing — a truncated document is never
-   published, which knocks every editable control offline, so the headroom
-   is deliberate and test_state_json_worst_case_fits_firmware_buffer prints
-   the live figure.
+/* Buffer size the firmware must give ha_config_state_json_group: ONE
+   group's rows serialized, plus headroom (the groups are rendered one after
+   another through a single buffer, so this is a per-group ceiling). Callers
+   must check the return value against this before publishing — a truncated
+   document is never published, which knocks that group's editable controls
+   offline, so the headroom is deliberate and
+   test_state_json_worst_case_fits_firmware_buffer prints the live figure
+   for each group.
 
-   The worst case is 1193 B, MEASURED by that test with every axis at its
-   widest: 65535 on all fourteen u16/HHMM keys, 65535 on all four timer
-   minutes, "OFF" on all nine switches, the longest option string on all
-   four selects (three alert tones, plus the chores select's own list: its
-   default "Off" is the SHORTEST, "Zelda secret" the longest), and every
-   string field maxed AND filled with characters
-   the escaper doubles. (An earlier version of this comment said "~860 B",
-   which was a hand estimate from before the fixture maxed every axis.)
+   Before the split the whole registry was one document, 1193 B MEASURED
+   with every axis at its widest: 65535 on all fourteen u16/HHMM keys,
+   65535 on all four timer minutes, "OFF" on all nine switches, the longest
+   option string on all four selects (three alert tones, plus the chores
+   select's own list: its default "Off" is the SHORTEST, "Zelda secret" the
+   longest), and every string field maxed AND filled with characters the
+   escaper doubles. After it the per-group maxima are 469 B
+   (global) and 725 B (timer); the alarm group is empty until
+   phase 1 adds its rows.
 
-   1280 left 116 B — under one more string field — so this is 1536, for
-   343 B of headroom (it was 1164 B / 372 B before the tone_chores select).
-   It is part of the per-window heap struct in mqtt_ha.c, which static-asserts
-   the total; growing it again is a deliberate edit there as well as here. */
+   The value stays 1536 — it was raised from 1280 when 116 B proved to be
+   less than one more string field, and the alarm group will fill part of
+   the headroom the split freed. It is part of the per-window heap struct
+   in mqtt_ha.c, which static-asserts the total; growing it again is a
+   deliberate edit there as well as here. */
 #define HA_CONFIG_STATE_MAX 1536
 
 /* Set-buffer slots the MQTT window must provide (mqtt_ha.c's SET_MAX).
@@ -127,8 +146,15 @@ ha_cfg_result_t ha_config_set(const char *key, const char *value, char *ack, siz
    NULL passes through as NULL. Applied by ha_config_set to text controls
    only (component "text" — the same predicate that emits the template). */
 const char *ha_config_decode_text(const char *value);
-/* Current values of every field as one JSON object (the cfg state topic). */
-int ha_config_state_json(char *buf, size_t len);
+/* Topic suffix of a group's state topic under magtag/<id>/: "cfg",
+   "cfg_timer", "cfg_alarm". NULL for CFG_GROUP_UNSET / out of range. */
+const char *ha_config_group_suffix(cfg_group_t g);
+/* Number of registry rows in group `g`. */
+int ha_config_group_field_count(cfg_group_t g);
+/* Current values of group `g`'s fields as one JSON object (that group's
+   state topic); a group with no rows renders "{}". Returns the would-be
+   length: >= len means truncated and must not be published. */
+int ha_config_state_json_group(cfg_group_t g, char *buf, size_t len);
 /* Discovery topic + payload for one editable entity. */
 int ha_config_discovery_topic(char *buf, size_t len, const char *dev_id, const cfg_field_t *f);
 int ha_config_discovery(char *buf, size_t len, const char *dev_id, const char *dev_name, const char *fw,

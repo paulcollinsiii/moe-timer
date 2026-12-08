@@ -207,7 +207,11 @@ add_host_test(test_setup_session
                    ${CMAKE_CURRENT_SOURCE_DIR}/../lib/qrcodegen)
 # The captive portal's DNS answer builder: pure bytes in, bytes out.
 add_host_test(test_dns_reply)
-add_host_test(test_ha_config EXTRA_LIBS m) # m: tones.c sine LUT
+# m: tones.c sine LUT. cJSON: the per-group state test parses each group's
+# document to prove it holds exactly its own keys.
+add_host_test(test_ha_config EXTRA_LIBS m
+    EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../lib/cJSON/cJSON.c
+    EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../lib/cJSON)
 add_host_test(test_tones EXTRA_LIBS m)
 add_host_test(test_wav_header)
 

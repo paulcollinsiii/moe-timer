@@ -36,6 +36,7 @@
 #include "../../main/timer_defs.c"
 #include "../../main/chores.c"
 #include "../../main/chore_store.c"
+#include "cJSON.h"
 // clang-format on
 /* chores.c + chore_store.c: ha_config_discovery_chores() reads the chore
    list through the real loader over the mock flash, so the mapping the
@@ -68,6 +69,21 @@ void setUp(void) {
     store_empty_table();
 }
 void tearDown(void) {}
+
+static const cfg_field_t *field_by_key(const char *key); /* defined with the discovery tests below */
+
+/* Render the state document of whichever group holds `key`. The state
+   topic is split per group, so a test asserting on one key renders the
+   document that key actually lives in. */
+static int render_group_of(const char *key, char *buf, size_t len) {
+    int n = 0;
+    const cfg_field_t *f = ha_config_fields(&n);
+    for (int i = 0; i < n; i++)
+        if (strcmp(f[i].key, key) == 0)
+            return ha_config_state_json_group(f[i].group, buf, len);
+    TEST_FAIL_MESSAGE("render_group_of: unknown key");
+    return -1;
+}
 
 /* ---- ha_config_set: validate + persist per kind ---- */
 
@@ -200,7 +216,7 @@ void test_state_json_escapes_specials(void) {
        set path rejects one — the state builder must still escape it. */
     nvs_config_set_dev_name("a\"b\\c");
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("name", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"name\":\"a\\\"b\\\\c\""));
 }
 
@@ -310,28 +326,117 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
     url[sizeof(url) - 1] = '\0';
     ha_config_set("ota_url", url, ack, sizeof(ack));
 
-    char buf[HA_CONFIG_STATE_MAX];
-    int ret = ha_config_state_json(buf, sizeof(buf));
-    TEST_ASSERT_TRUE(ret < HA_CONFIG_STATE_MAX); /* not truncated */
-    TEST_ASSERT_EQUAL_INT((int)strlen(buf), ret);
-    /* Headroom the firmware buffer actually has, so a future field
-       addition trips here rather than silently knocking every editable
-       control offline (a truncated doc is never published).
+    /* Each group is its own document on its own topic, published through
+       the one cfg_state buffer, so the ceiling applies per group. */
+    static const char *const group_name[CFG_GROUP_COUNT] = {"unset", "global", "timer", "alarm"};
+    for (cfg_group_t g = CFG_GROUP_GLOBAL; g < CFG_GROUP_COUNT; g++) {
+        char buf[HA_CONFIG_STATE_MAX];
+        int ret = ha_config_state_json_group(g, buf, sizeof(buf));
+        TEST_ASSERT_TRUE(ret < HA_CONFIG_STATE_MAX); /* not truncated */
+        TEST_ASSERT_EQUAL_INT((int)strlen(buf), ret);
+        /* Headroom the firmware buffer actually has, so a future field
+           addition trips here rather than silently knocking that group's
+           controls offline (a truncated doc is never published).
 
-       THE REACHABLE MAXIMUM IS 1193 / 1536 B — headroom 343 (1164 / 372 before the tone_chores
-       select). It was 116
-       against the old 1280 ceiling (and 146 by an earlier, wronger shape
-       of this fixture); 1280 was raised because 116 B is less than one
-       more string field. Every axis above is at
-       its widest: 65535 on all fourteen u16/HHMM keys, 65535 on all four
-       timer minutes, "OFF" on all nine switches, the longest option string
-       on all four selects (the chores one from its own list), and every
-       string maxed AND filled with
-       characters the escaper doubles. A fixture that renders the SHORTER
-       option on an axis it controls does not understate the document
-       harmlessly — it inflates the headroom a future field is measured
-       against, which is the number this printf exists to publish. */
-    printf("  worst-case cfg state: %d / %d bytes\n", ret, HA_CONFIG_STATE_MAX);
+           MEASURED MAXIMA (HA_CONFIG_STATE_MAX 1536 per group):
+           global 469 B, timer 725 B, alarm 2 B ("{}",
+           no rows yet). Before the split the single document was
+           1193 B (headroom 343). Every axis above is at its widest:
+           65535 on all fourteen u16/HHMM keys, 65535 on all four timer
+           minutes, "OFF" on all nine switches, the longest option string
+           on all four selects (the chores one from its own list), and every
+           string maxed AND filled with characters the escaper doubles. A
+           fixture that renders the SHORTER option on an axis it controls
+           does not understate the document harmlessly — it inflates the
+           headroom a future field is measured against, which is the number
+           this printf exists to publish. */
+        printf("  worst-case cfg state %s: %d / %d bytes\n", group_name[g], ret, HA_CONFIG_STATE_MAX);
+    }
+}
+
+/* ---- field groups: which state topic a row belongs to ---- */
+
+void test_every_field_has_a_group(void) {
+    int n = 0;
+    const cfg_field_t *f = ha_config_fields(&n);
+    for (int i = 0; i < n; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(f[i].group > CFG_GROUP_UNSET && f[i].group < CFG_GROUP_COUNT, f[i].key);
+    }
+}
+
+void test_group_classification(void) {
+    static const char *const global_keys[] = {"name",     "tz",          "quiet_start",  "quiet_end", "bedtime",
+                                              "tone_bed", "tone_chores", "alert_volume", "ota_url",   "ota_on_sync"};
+    static const char *const timer_base[] = {"weekday_min",        "weekend_min",    "holiday_min",
+                                             "summer_min",         "chore_free_wd",  "chore_free_we",
+                                             "chore_free_hol",     "chore_free_sum", "break_interval_min",
+                                             "break_duration_min", "tone_expiry",    "tone_break"};
+    for (unsigned i = 0; i < sizeof(global_keys) / sizeof(global_keys[0]); i++) {
+        const cfg_field_t *f = field_by_key(global_keys[i]);
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, global_keys[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_GLOBAL, f->group, global_keys[i]);
+    }
+    for (unsigned i = 0; i < sizeof(timer_base) / sizeof(timer_base[0]); i++) {
+        const cfg_field_t *f = field_by_key(timer_base[i]);
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, timer_base[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_TIMER, f->group, timer_base[i]);
+    }
+    static const char *const suffix[] = {"_name", "_min", "_reload", "_break"};
+    for (int s = 1; s <= 4; s++) {
+        for (unsigned k = 0; k < 4; k++) {
+            char key[24];
+            snprintf(key, sizeof(key), "timer%d%s", s, suffix[k]);
+            const cfg_field_t *f = field_by_key(key);
+            TEST_ASSERT_NOT_NULL_MESSAGE(f, key);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_TIMER, f->group, key);
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(0, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_INT(10, ha_config_group_field_count(CFG_GROUP_GLOBAL));
+    TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_TIMER));
+}
+
+void test_group_suffixes(void) {
+    TEST_ASSERT_EQUAL_STRING("cfg", ha_config_group_suffix(CFG_GROUP_GLOBAL));
+    TEST_ASSERT_EQUAL_STRING("cfg_timer", ha_config_group_suffix(CFG_GROUP_TIMER));
+    TEST_ASSERT_EQUAL_STRING("cfg_alarm", ha_config_group_suffix(CFG_GROUP_ALARM));
+    TEST_ASSERT_NULL(ha_config_group_suffix(CFG_GROUP_UNSET));
+    TEST_ASSERT_NULL(ha_config_group_suffix(CFG_GROUP_COUNT));
+}
+
+void test_empty_group_renders_empty_object(void) {
+    char buf[HA_CONFIG_STATE_MAX];
+    int ret = ha_config_state_json_group(CFG_GROUP_ALARM, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(2, ret);
+    TEST_ASSERT_EQUAL_STRING("{}", buf);
+}
+
+void test_group_json_holds_exactly_its_keys(void) {
+    int n = 0;
+    const cfg_field_t *f = ha_config_fields(&n);
+    for (cfg_group_t g = CFG_GROUP_GLOBAL; g < CFG_GROUP_COUNT; g++) {
+        char buf[HA_CONFIG_STATE_MAX];
+        TEST_ASSERT_TRUE(ha_config_state_json_group(g, buf, sizeof(buf)) < (int)sizeof(buf));
+        cJSON *root = cJSON_Parse(buf);
+        TEST_ASSERT_NOT_NULL_MESSAGE(root, buf);
+        for (int i = 0; i < n; i++) {
+            bool present = cJSON_GetObjectItemCaseSensitive(root, f[i].key) != NULL;
+            TEST_ASSERT_EQUAL_INT_MESSAGE(f[i].group == g, present, f[i].key);
+        }
+        cJSON_Delete(root);
+    }
+}
+
+void test_discovery_stat_t_matches_group_topic(void) {
+    int n = 0;
+    const cfg_field_t *f = ha_config_fields(&n);
+    for (int i = 0; i < n; i++) {
+        char buf[900];
+        char want[96];
+        ha_config_discovery(buf, sizeof(buf), "magtag-a1b2c3", "K", "fw", &f[i]);
+        snprintf(want, sizeof(want), "\"stat_t\":\"magtag/magtag-a1b2c3/%s\"", ha_config_group_suffix(f[i].group));
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, want), f[i].key);
+    }
 }
 
 /* ---- ha_config_state_json ---- */
@@ -339,9 +444,10 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
 void test_state_json_reports_current_values(void) {
     ha_config_set("weekday_min", "45", (char[128]){0}, 128);
     ha_config_set("name", "Kitchen", (char[128]){0}, 128);
-    char buf[512];
-    ha_config_state_json(buf, sizeof(buf));
+    char buf[HA_CONFIG_STATE_MAX];
+    render_group_of("weekday_min", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"weekday_min\":45"));
+    render_group_of("name", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"name\":\"Kitchen\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"quiet_start\":")); /* default present */
 }
@@ -363,7 +469,7 @@ void test_discovery_number_has_command_bounds_and_config_category(void) {
     char buf[700];
     ha_config_discovery(buf, sizeof(buf), "magtag-a1b2c3", "Kitchen MagTag", "fw", f);
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"cmd_t\":\"magtag/magtag-a1b2c3/set/weekday_min\""));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "\"stat_t\":\"magtag/magtag-a1b2c3/cfg\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"stat_t\":\"magtag/magtag-a1b2c3/cfg_timer\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "value_json.weekday_min"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"min\":1"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"max\":1440"));
@@ -479,16 +585,17 @@ void test_set_tone_select_rejects_unknown_and_wrong_case(void) {
 
 void test_state_json_emits_tone_option_strings(void) {
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf)); /* defaults */
+    render_group_of("tone_expiry", buf, sizeof(buf)); /* defaults */
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"tone_expiry\":\"Marimba arpeggio\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"tone_break\":\"Gentle chime\""));
+    render_group_of("tone_bed", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"tone_bed\":\"Gran Vals\""));
 }
 
 void test_state_json_clamps_out_of_range_tone_index(void) {
     nvs_config_set_tone_expiry(999); /* e.g. stored by a future firmware */
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("tone_expiry", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"tone_expiry\":\"Classic beep\""));
 }
 
@@ -525,7 +632,7 @@ void test_tone_chores_select_has_its_own_option_list(void) {
 
 void test_tone_chores_defaults_off_and_sets_each_option(void) {
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("tone_chores", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"tone_chores\":\"Off\""));
     char ack[128];
     const struct {
@@ -556,7 +663,7 @@ void test_tone_chores_rejects_alert_tone_names(void) {
 void test_state_json_clamps_out_of_range_tone_chores_to_off(void) {
     nvs_config_set_tone_chores(999);
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("tone_chores", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"tone_chores\":\"Off\""));
 }
 
@@ -592,7 +699,7 @@ void test_alert_volume_discovery_and_state(void) {
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"max\":200"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"unit_of_meas\":\"%\""));
     char state[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(state, sizeof(state));
+    render_group_of("alert_volume", state, sizeof(state));
     char expect[48];
     snprintf(expect, sizeof(expect), "\"alert_volume\":%u", (unsigned)NVS_DEFAULT_ALERT_VOLUME);
     TEST_ASSERT_NOT_NULL(strstr(state, expect));
@@ -689,8 +796,8 @@ void test_set_timer_min_out_of_range_rejected(void) {
 
 void test_state_json_includes_timer_fields(void) {
     seed_blob();
-    char buf[768];
-    ha_config_state_json(buf, sizeof(buf));
+    char buf[HA_CONFIG_STATE_MAX];
+    render_group_of("timer1_name", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer1_name\":\"Piano\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer1_min\":15"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer1_reload\":\"ON\""));
@@ -787,13 +894,13 @@ void test_state_json_includes_ota_fields(void) {
     ha_config_set("ota_url", "https://example.com/ota.json", ack, sizeof(ack));
     ha_config_set("ota_on_sync", "ON", ack, sizeof(ack));
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("ota_url", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"ota_url\":\"https://example.com/ota.json\""));
     /* CFG_BOOL renders as the discovery pl_on/pl_off strings, like the
        slot-bound switches — not as 0/1. */
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"ota_on_sync\":\"ON\""));
     ha_config_set("ota_on_sync", "OFF", ack, sizeof(ack));
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("ota_on_sync", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"ota_on_sync\":\"OFF\""));
 }
 
@@ -802,7 +909,7 @@ void test_state_json_includes_ota_fields(void) {
 void test_state_json_ota_on_sync_nonzero_reads_as_on(void) {
     nvs_config_set_ota_on_sync(7);
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("ota_on_sync", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"ota_on_sync\":\"ON\""));
 }
 
@@ -1665,7 +1772,7 @@ void test_discovery_hash_tolerates_an_unterminated_slot_name(void) {
     nvs_config_set_timer_defs(&b);
     ha_config_discovery_hash("Kitchen", "1.5.0", NULL); /* ASan catches an overrun */
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf)); /* same field, via jesc */
+    render_group_of("timer1_name", buf, sizeof(buf)); /* same field, via jesc */
 }
 
 /* ---- BUG-8: load_defs()'s fallback when the blob cannot be read ----
@@ -1854,7 +1961,7 @@ void test_state_json_falls_back_to_the_installed_table(void) {
     timer_set_defs(INSTALLED, TIMER_SLOT_COUNT);
     store_unreadable_blob();
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("timer1_name", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer1_name\":\"Piano\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer1_min\":15"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer1_break\":\"ON\""));
@@ -1899,7 +2006,7 @@ void test_state_json_shows_a_name_only_slot(void) {
     timer_set_defs(INSTALLED_NAME_ONLY, TIMER_SLOT_COUNT);
     store_unreadable_blob();
     char buf[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(buf, sizeof(buf));
+    render_group_of("timer3_name", buf, sizeof(buf));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer3_name\":\"Reading\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"timer3_min\":0"));
 }
@@ -2367,7 +2474,7 @@ void test_chore_free_discovery_advertises_the_gated_bounds(void) {
     TEST_ASSERT_EQUAL(HA_CFG_OK, ha_config_set("weekday_min", "120", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL(HA_CFG_OK, ha_config_set("chore_free_wd", "45", ack, sizeof(ack)));
     char state[HA_CONFIG_STATE_MAX];
-    ha_config_state_json(state, sizeof(state));
+    render_group_of("chore_free_wd", state, sizeof(state));
     TEST_ASSERT_NOT_NULL(strstr(state, "\"chore_free_wd\":45"));
     TEST_ASSERT_NOT_NULL(strstr(state, "\"chore_free_we\":0"));
     TEST_ASSERT_NOT_NULL(strstr(state, "\"chore_free_hol\":0"));
@@ -2418,7 +2525,9 @@ void test_config_registry_count_moves_with_the_discovery_schema(void) {
     int n = 0;
     (void)ha_config_fields(&n);
     TEST_ASSERT_EQUAL_INT(38, n);
-    /* 25 with the registry count at 38: the tone_chores select (the chore
+    /* 26 with the registry count unchanged: the state topics were split per
+       group, so every row's stat_t moved (no field added or removed).
+       25 with the registry count at 38: the tone_chores select (the chore
        reward chime's Off / jingle choice) is field #38.
        24 with the registry count unchanged: BUG-13 CHANGED this registry's
        payloads (cmd_tpl on every text control) without adding a field — a
@@ -2430,7 +2539,7 @@ void test_config_registry_count_moves_with_the_discovery_schema(void) {
        day_chores, and the battery's state_class), not editable fields —
        the mirror of v21, which moved this registry and left ENTITIES
        alone. test_stats_json's joint pin records that side. */
-    TEST_ASSERT_EQUAL_INT(25, STATS_JSON_DISC_SCHEMA_VER);
+    TEST_ASSERT_EQUAL_INT(26, STATS_JSON_DISC_SCHEMA_VER);
 }
 
 int main(void) {
@@ -2461,6 +2570,12 @@ int main(void) {
     RUN_TEST(test_set_timer_nvs_failure_rejected);
     RUN_TEST(test_state_json_escapes_specials);
     RUN_TEST(test_state_json_worst_case_fits_firmware_buffer);
+    RUN_TEST(test_every_field_has_a_group);
+    RUN_TEST(test_group_classification);
+    RUN_TEST(test_group_suffixes);
+    RUN_TEST(test_empty_group_renders_empty_object);
+    RUN_TEST(test_group_json_holds_exactly_its_keys);
+    RUN_TEST(test_discovery_stat_t_matches_group_topic);
     RUN_TEST(test_state_json_reports_current_values);
     RUN_TEST(test_discovery_number_has_command_bounds_and_config_category);
     RUN_TEST(test_every_config_discovery_payload_carries_def_ent_id_and_fits);

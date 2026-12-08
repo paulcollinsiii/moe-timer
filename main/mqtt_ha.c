@@ -577,14 +577,25 @@ static int apply_sets(esp_mqtt_client_handle_t client, const stats_snapshot_t *s
         published += publish(client, topic, act, 1);
     else
         ESP_LOGW(TAG, "act payload truncated, not published");
-    /* cfg state: current editable-config values. Skip a truncated doc —
-       publishing invalid JSON would knock every editable control offline. */
-    mqtt_topic(topic, sizeof(s_mem->topic), device_id(), "cfg");
-    if (ha_config_state_json(s_mem->cfg_state, sizeof(s_mem->cfg_state)) >= (int)sizeof(s_mem->cfg_state)) {
-        ESP_LOGW(TAG, "cfg state JSON truncated (%d B buffer), not published", (int)sizeof(s_mem->cfg_state));
-        return published;
+    /* cfg state: current editable-config values, one retained topic per
+       group, rendered one after another through the single cfg_state
+       buffer. A group with no rows publishes nothing (no empty retained
+       topic). A truncated group is skipped ALONE — publishing invalid JSON
+       would knock that group's controls offline, but the other groups'
+       documents are independent and still go out. */
+    for (cfg_group_t g = CFG_GROUP_GLOBAL; g < CFG_GROUP_COUNT; g++) {
+        if (ha_config_group_field_count(g) == 0)
+            continue;
+        const char *suffix = ha_config_group_suffix(g);
+        if (ha_config_state_json_group(g, s_mem->cfg_state, sizeof(s_mem->cfg_state)) >=
+            (int)sizeof(s_mem->cfg_state)) {
+            ESP_LOGW(TAG, "%s state JSON truncated (%d B buffer), not published", suffix,
+                     (int)sizeof(s_mem->cfg_state));
+            continue;
+        }
+        mqtt_topic(topic, sizeof(s_mem->topic), device_id(), suffix);
+        published += publish(client, topic, s_mem->cfg_state, 1);
     }
-    published += publish(client, topic, s_mem->cfg_state, 1);
     return published;
 }
 

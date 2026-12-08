@@ -399,8 +399,15 @@ typedef struct {
         ha_config REGISTRY row (37 -> 38), so ENTITIES does not move. Its
         option list is its OWN (Off, Zelda secret, Mario coin, Mario 1-up),
         not the alert tones'. Until a device republishes at v25, HA does
-        not know the control exists. */
-#define STATS_JSON_DISC_SCHEMA_VER 25
+        not know the control exists.
+
+   v26: state topics split per group. Every ha_config REGISTRY row's
+        "stat_t" moves from magtag/<id>/cfg to its group's topic (cfg for
+        global, cfg_timer for timer; cfg_alarm has no rows yet). No row is
+        added or removed, so neither count moves. Until a device
+        republishes at v26, HA reads timer controls from the global topic,
+        which no longer carries them, and shows them "unknown". */
+#define STATS_JSON_DISC_SCHEMA_VER 26
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).
    Named here because stats_json_stat is what can outgrow it, and a stat

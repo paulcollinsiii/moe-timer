@@ -43,7 +43,7 @@ Scanned 2026-10-01.
 | `buttons.c` | `timer_swap_allowed`, `lock_gate_config_locked`, `lock_gate_clock_locked` | Reads, to fill the `buttons_policy` input. The two lock flags are separate fields because the policy keeps BOOT dark for one lock and arms it for the other. |
 | `mqtt_ha.c` | `timer_slot_def` | Read, for discovery. |
 | `mqtt_ha.c` | `ota_flow_stat` | Read at publish time, because the stats snapshot is built before the OTA check runs ([architecture/ota.md](../architecture/ota.md)). |
-| `mqtt_ha.c` | `ha_config_discovery_gate`, `ha_config_discovery`, `ha_config_discovery_topic`, `ha_config_fields`, `ha_config_json_escape`, `ha_config_state_json`, `ha_config_set`, `config_apply`, `cmd_apply_for_snapshot` | The densest caller, and an ordinary shape there rather than an exception: the HA session is where the documents arrive. `ha_config_set`, `config_apply` and `cmd_apply_for_snapshot` are mutators. The parsing and validation they delegate to is host-tested. |
+| `mqtt_ha.c` | `ha_config_discovery_gate`, `ha_config_discovery`, `ha_config_discovery_topic`, `ha_config_fields`, `ha_config_json_escape`, `ha_config_group_suffix`, `ha_config_group_field_count`, `ha_config_state_json_group`, `ha_config_set`, `config_apply`, `cmd_apply_for_snapshot` | The densest caller, and an ordinary shape there rather than an exception: the HA session is where the documents arrive. `ha_config_set`, `config_apply` and `cmd_apply_for_snapshot` are mutators. The parsing and validation they delegate to is host-tested. |
 
 ## Layer 1 → out
 

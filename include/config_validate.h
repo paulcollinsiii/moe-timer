@@ -237,7 +237,7 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 /* ---- string-field ceiling ------------------------------------------
    ONE number that every buffer on a string field's path is sized from:
    the MQTT set/<key> transport slot (mqtt_set_kv_t.value in mqtt_rx.h)
-   and ha_config_state_json's render scratch. Every CFG_BOUND_*_MAX below
+   and ha_config_state_json_group's render scratch. Every CFG_BOUND_*_MAX below
    is asserted against it, so a new TEXT() field cannot outgrow either the
    transport that has to deliver it or the buffer that has to render it.
 
@@ -250,7 +250,7 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 
    AN INDEPENDENT LITERAL, NOT `CFG_BOUND_OTA_URL_MAX`. Four things float
    with this number: the set transport (x HA_CONFIG_SET_SLOTS, on the
-   window heap) and ha_config_state_json's raw[]/esc[] scratch (on the
+   window heap) and ha_config_state_json_group's raw[]/esc[] scratch (on the
    10 KB net_win task STACK). Defining it as the OTA bound made the assert
    below read `X <= X`, so raising that bound to 512 would have taken the
    render frame from 384 B to 1.5 KB and the sets array to 24 KB with

@@ -72,95 +72,100 @@ uint16_t ha_config_device_hash(const char *dev_name, const char *fw) {
 
 /* Designated initializers so adding/reordering fields can't silently
    misalign the function pointers. */
-#define NUM_U16(k, nm, un, lo_, hi_, st, set, get)                                                                  \
-    {                                                                                                               \
-        .key = k, .component = "number", .name = nm, .unit = un, .kind = CFG_U16, .lo = lo_, .hi = hi_, .step = st, \
-        .set_u16 = set, .get_u16 = get                                                                              \
+#define NUM_U16(k, nm, un, lo_, hi_, st, set, get, grp)                                                               \
+    {                                                                                                                 \
+        .key = k, .group = grp, .component = "number", .name = nm, .unit = un, .kind = CFG_U16, .lo = lo_, .hi = hi_, \
+        .step = st, .set_u16 = set, .get_u16 = get                                                                    \
     }
 /* A chore-gate free slice: a bounded u16 that also NAMES the allocation it
    is carved out of. Bounds are not parameters — both come from the shared
    CFG_BOUND_CHORE_FREE_*, so discovery advertises exactly what
    ha_config_set accepts, and all four rows are identical but for the key,
    the label and the partner. */
-#define NUM_CHORE_FREE(k, nm, alloc, set, get)                                                                      \
-    {                                                                                                               \
-        .key = k, .component = "number", .name = nm, .unit = "min", .kind = CFG_U16, .lo = CFG_BOUND_CHORE_FREE_LO, \
-        .hi = CFG_BOUND_CHORE_FREE_HI, .step = 1, .set_u16 = set, .get_u16 = get, .alloc_key = alloc                \
+#define NUM_CHORE_FREE(k, nm, alloc, set, get)                                                                   \
+    {                                                                                                            \
+        .key = k, .group = CFG_GROUP_TIMER, .component = "number", .name = nm, .unit = "min", .kind = CFG_U16,   \
+        .lo = CFG_BOUND_CHORE_FREE_LO, .hi = CFG_BOUND_CHORE_FREE_HI, .step = 1, .set_u16 = set, .get_u16 = get, \
+        .alloc_key = alloc                                                                                       \
     }
-#define NUM_HHMM(k, nm, set, get)                                                                                      \
-    {                                                                                                                  \
-        .key = k, .component = "number", .name = nm, .kind = CFG_HHMM, .lo = 0, .hi = 2359, .step = 1, .set_u16 = set, \
-        .get_u16 = get                                                                                                 \
+#define NUM_HHMM(k, nm, set, get, grp)                                                                               \
+    {                                                                                                                \
+        .key = k, .group = grp, .component = "number", .name = nm, .kind = CFG_HHMM, .lo = 0, .hi = 2359, .step = 1, \
+        .set_u16 = set, .get_u16 = get                                                                               \
     }
 /* HHMM with a field-specific validity rule (advertised bounds stay
    0-2359; the device is the gatekeeper and the cfg republish corrects
    an optimistic HA edit that was rejected). */
-#define NUM_HHMM_V(k, nm, set, get, val)                                                                               \
-    {                                                                                                                  \
-        .key = k, .component = "number", .name = nm, .kind = CFG_HHMM, .lo = 0, .hi = 2359, .step = 1, .set_u16 = set, \
-        .get_u16 = get, .validate = val                                                                                \
+#define NUM_HHMM_V(k, nm, set, get, val, grp)                                                                        \
+    {                                                                                                                \
+        .key = k, .group = grp, .component = "number", .name = nm, .kind = CFG_HHMM, .lo = 0, .hi = 2359, .step = 1, \
+        .set_u16 = set, .get_u16 = get, .validate = val                                                              \
     }
-#define TEXT(k, nm, maxlen, set, get) \
-    { .key = k, .component = "text", .name = nm, .kind = CFG_STR, .hi = maxlen, .set_str = set, .get_str = get }
+#define TEXT(k, nm, maxlen, set, get, grp)                                                                      \
+    {                                                                                                           \
+        .key = k, .group = grp, .component = "text", .name = nm, .kind = CFG_STR, .hi = maxlen, .set_str = set, \
+        .get_str = get                                                                                          \
+    }
 /* Text with a field-specific content rule on top of length + cleanliness;
    the same predicate config_apply.c uses, so the per-entity and bulk
    paths accept exactly the same values. */
-#define TEXT_V(k, nm, maxlen, set, get, val)                                                                      \
-    {                                                                                                             \
-        .key = k, .component = "text", .name = nm, .kind = CFG_STR, .hi = maxlen, .set_str = set, .get_str = get, \
-        .validate_str = val                                                                                       \
+#define TEXT_V(k, nm, maxlen, set, get, val, grp)                                                               \
+    {                                                                                                           \
+        .key = k, .group = grp, .component = "text", .name = nm, .kind = CFG_STR, .hi = maxlen, .set_str = set, \
+        .get_str = get, .validate_str = val                                                                     \
     }
 /* Standalone on/off setting: a switch backed by a u16 0/1 accessor pair
    (no timer slot). See CFG_BOOL in ha_config.h. */
-#define BOOL_SWITCH(k, nm, set, get) \
-    { .key = k, .component = "switch", .name = nm, .kind = CFG_BOOL, .set_u16 = set, .get_u16 = get }
+#define BOOL_SWITCH(k, nm, set, get, grp) \
+    { .key = k, .group = grp, .component = "switch", .name = nm, .kind = CFG_BOOL, .set_u16 = set, .get_u16 = get }
 /* Extra-timer slot fields — read-modify-write the timer_defs blob by slot. */
 /* Derived from the blob field, not written out: `hi` is what discovery
    advertises to HA *and* what ha_config_set rejects on, so the two can
    never drift apart. */
 #define CFG_TIMER_NAME_CAP ((int)sizeof(((nvs_timer_defs_blob_t *)0)->defs[0].name))
-#define TIMER_NAME(n)                                                                                   \
-    {                                                                                                   \
-        .key = "timer" #n "_name", .component = "text", .name = "Timer " #n " name", .kind = CFG_TNAME, \
-        .hi = CFG_TIMER_NAME_CAP, .slot = n                                                             \
+#define TIMER_NAME(n)                                                                                          \
+    {                                                                                                          \
+        .key = "timer" #n "_name", .group = CFG_GROUP_TIMER, .component = "text", .name = "Timer " #n " name", \
+        .kind = CFG_TNAME, .hi = CFG_TIMER_NAME_CAP, .slot = n                                                 \
     }
-#define TIMER_MIN(n)                                                                                       \
-    {                                                                                                      \
-        .key = "timer" #n "_min", .component = "number", .name = "Timer " #n " minutes", .unit = "min",    \
-        .kind = CFG_TMIN, .lo = CFG_BOUND_TIMER_MIN_LO, .hi = CFG_BOUND_TIMER_MIN_HI, .step = 1, .slot = n \
+#define TIMER_MIN(n)                                                                                               \
+    {                                                                                                              \
+        .key = "timer" #n "_min", .group = CFG_GROUP_TIMER, .component = "number", .name = "Timer " #n " minutes", \
+        .unit = "min", .kind = CFG_TMIN, .lo = CFG_BOUND_TIMER_MIN_LO, .hi = CFG_BOUND_TIMER_MIN_HI, .step = 1,    \
+        .slot = n                                                                                                  \
     }
-#define TIMER_RELOAD(n)                                                                                             \
-    {                                                                                                               \
-        .key = "timer" #n "_reload", .component = "switch", .name = "Timer " #n " reloadable", .kind = CFG_TRELOAD, \
-        .slot = n                                                                                                   \
+#define TIMER_RELOAD(n)                                                               \
+    {                                                                                 \
+        .key = "timer" #n "_reload", .group = CFG_GROUP_TIMER, .component = "switch", \
+        .name = "Timer " #n " reloadable", .kind = CFG_TRELOAD, .slot = n             \
     }
 /* "Break eligible": may be started during a Screen Break, and drains the
    exposure balance instead of feeding it. Key stays clear of the
    per-slot prefixes mqtt_ha.c matches on (stats_json_slot_of). */
-#define TIMER_BREAK(n)                                                                                                \
-    {                                                                                                                 \
-        .key = "timer" #n "_break", .component = "switch", .name = "Timer " #n " break eligible", .kind = CFG_TBREAK, \
-        .slot = n                                                                                                     \
+#define TIMER_BREAK(n)                                                               \
+    {                                                                                \
+        .key = "timer" #n "_break", .group = CFG_GROUP_TIMER, .component = "switch", \
+        .name = "Timer " #n " break eligible", .kind = CFG_TBREAK, .slot = n         \
     }
 /* Alert-tone selects: option string in HA, stored as its u16 index. */
-#define TONE_SELECT(k, nm, set, get)                                                                   \
-    {                                                                                                  \
-        .key = k, .component = "select", .name = nm, .kind = CFG_ENUM, .set_u16 = set, .get_u16 = get, \
-        .options = tones_names, .n_options = TONE_COUNT                                                \
+#define TONE_SELECT(k, nm, set, get, grp)                                                                            \
+    {                                                                                                                \
+        .key = k, .group = grp, .component = "select", .name = nm, .kind = CFG_ENUM, .set_u16 = set, .get_u16 = get, \
+        .options = tones_names, .n_options = TONE_COUNT                                                              \
     }
 
 /* The chore reward select: same CFG_ENUM shape, but its OWN option list
    (reward_tones_names — Off plus the three jingles), not the alert tones. */
-#define REWARD_SELECT(k, nm, set, get)                                                                 \
-    {                                                                                                  \
-        .key = k, .component = "select", .name = nm, .kind = CFG_ENUM, .set_u16 = set, .get_u16 = get, \
-        .options = reward_tones_names, .n_options = REWARD_COUNT                                       \
+#define REWARD_SELECT(k, nm, set, get, grp)                                                                          \
+    {                                                                                                                \
+        .key = k, .group = grp, .component = "select", .name = nm, .kind = CFG_ENUM, .set_u16 = set, .get_u16 = get, \
+        .options = reward_tones_names, .n_options = REWARD_COUNT                                                     \
     }
 
 /* The registry hardcodes extra-timer slots 1..4; if TIMER_EXTRA_SLOTS ever
    shrinks, defs[slot-1] in the state builder would read out of bounds. */
 _Static_assert(TIMER_EXTRA_SLOTS >= 4, "ha_config registry assumes >= 4 extra-timer slots");
-/* ha_config_state_json's render frame is raw[CFG_STR_MAX] plus
+/* ha_config_state_json_group's render frame is raw[CFG_STR_MAX] plus
    esc[2 * CFG_STR_MAX], and it runs on the net_win task (10 KB stack,
    net_window.c) with the MQTT client and TLS beneath it. CFG_STR_MAX
    therefore controls a stack frame, not just a buffer size, so the frame
@@ -188,13 +193,13 @@ static const cfg_field_t FIELDS[] = {
     /* step=1: HA validates entries against min+k*step, so a step of 5 with
        a min of 1 rejects round values (30, 45, 60). Keep it 1. */
     NUM_U16("weekday_min", "Weekday allocation", "min", CFG_BOUND_ALLOC_LO, CFG_BOUND_ALLOC_HI, 1,
-            nvs_config_set_weekday_min, nvs_config_get_weekday_min),
+            nvs_config_set_weekday_min, nvs_config_get_weekday_min, CFG_GROUP_TIMER),
     NUM_U16("weekend_min", "Weekend allocation", "min", CFG_BOUND_ALLOC_LO, CFG_BOUND_ALLOC_HI, 1,
-            nvs_config_set_weekend_min, nvs_config_get_weekend_min),
+            nvs_config_set_weekend_min, nvs_config_get_weekend_min, CFG_GROUP_TIMER),
     NUM_U16("holiday_min", "Holiday allocation", "min", CFG_BOUND_ALLOC_LO, CFG_BOUND_ALLOC_HI, 1,
-            nvs_config_set_holiday_min, nvs_config_get_holiday_min),
+            nvs_config_set_holiday_min, nvs_config_get_holiday_min, CFG_GROUP_TIMER),
     NUM_U16("summer_min", "Summer allocation", "min", CFG_BOUND_ALLOC_LO, CFG_BOUND_ALLOC_HI, 1,
-            nvs_config_set_summer_min, nvs_config_get_summer_min),
+            nvs_config_set_summer_min, nvs_config_get_summer_min, CFG_GROUP_TIMER),
     /* The chore gate's free slice, one per day type, each NAMING the
        allocation directly above it that it is carved out of — that third
        argument is the whole pairing, read from both ends by the two
@@ -212,15 +217,18 @@ static const cfg_field_t FIELDS[] = {
                    nvs_config_get_chore_free_hol),
     NUM_CHORE_FREE("chore_free_sum", "Summer chore-free", "summer_min", nvs_config_set_chore_free_sum,
                    nvs_config_get_chore_free_sum),
-    NUM_HHMM("quiet_start", "Quiet hours start (HHMM)", nvs_config_set_quiet_start, nvs_config_get_quiet_start),
-    NUM_HHMM("quiet_end", "Quiet hours end (HHMM)", nvs_config_set_quiet_end, nvs_config_get_quiet_end),
-    NUM_HHMM_V("bedtime", "Bed time (HHMM, 0=off)", nvs_config_set_bedtime, nvs_config_get_bedtime, bedtime_hhmm_valid),
+    NUM_HHMM("quiet_start", "Quiet hours start (HHMM)", nvs_config_set_quiet_start, nvs_config_get_quiet_start,
+             CFG_GROUP_GLOBAL),
+    NUM_HHMM("quiet_end", "Quiet hours end (HHMM)", nvs_config_set_quiet_end, nvs_config_get_quiet_end,
+             CFG_GROUP_GLOBAL),
+    NUM_HHMM_V("bedtime", "Bed time (HHMM, 0=off)", nvs_config_set_bedtime, nvs_config_get_bedtime, bedtime_hhmm_valid,
+               CFG_GROUP_GLOBAL),
     NUM_U16("break_interval_min", "Break interval", "min", CFG_BOUND_BREAK_INT_LO, CFG_BOUND_BREAK_INT_HI, 1,
-            nvs_config_set_break_interval_min, nvs_config_get_break_interval_min),
+            nvs_config_set_break_interval_min, nvs_config_get_break_interval_min, CFG_GROUP_TIMER),
     NUM_U16("break_duration_min", "Break duration", "min", CFG_BOUND_BREAK_DUR_LO, CFG_BOUND_BREAK_DUR_HI, 1,
-            nvs_config_set_break_duration_min, nvs_config_get_break_duration_min),
-    TEXT("name", "Device name", CFG_BOUND_NAME_MAX, nvs_config_set_dev_name, nvs_config_get_dev_name),
-    TEXT("tz", "Timezone", CFG_BOUND_TZ_MAX, nvs_config_set_tz, nvs_config_get_tz),
+            nvs_config_set_break_duration_min, nvs_config_get_break_duration_min, CFG_GROUP_TIMER),
+    TEXT("name", "Device name", CFG_BOUND_NAME_MAX, nvs_config_set_dev_name, nvs_config_get_dev_name, CFG_GROUP_GLOBAL),
+    TEXT("tz", "Timezone", CFG_BOUND_TZ_MAX, nvs_config_set_tz, nvs_config_get_tz, CFG_GROUP_GLOBAL),
     TIMER_NAME(1),
     TIMER_MIN(1),
     TIMER_RELOAD(1), /* extra-timer slots 1..4 */
@@ -237,13 +245,14 @@ static const cfg_field_t FIELDS[] = {
     TIMER_MIN(4),
     TIMER_RELOAD(4),
     TIMER_BREAK(4),
-    TONE_SELECT("tone_expiry", "Expiry tone", nvs_config_set_tone_expiry, nvs_config_get_tone_expiry),
-    TONE_SELECT("tone_break", "Break tone", nvs_config_set_tone_break, nvs_config_get_tone_break),
-    TONE_SELECT("tone_bed", "Bed time tone", nvs_config_set_tone_bed, nvs_config_get_tone_bed),
-    REWARD_SELECT("tone_chores", "Chores done tone", nvs_config_set_tone_chores, nvs_config_get_tone_chores),
+    TONE_SELECT("tone_expiry", "Expiry tone", nvs_config_set_tone_expiry, nvs_config_get_tone_expiry, CFG_GROUP_TIMER),
+    TONE_SELECT("tone_break", "Break tone", nvs_config_set_tone_break, nvs_config_get_tone_break, CFG_GROUP_TIMER),
+    TONE_SELECT("tone_bed", "Bed time tone", nvs_config_set_tone_bed, nvs_config_get_tone_bed, CFG_GROUP_GLOBAL),
+    REWARD_SELECT("tone_chores", "Chores done tone", nvs_config_set_tone_chores, nvs_config_get_tone_chores,
+                  CFG_GROUP_GLOBAL),
     /* >100% applies clipping gain in the renderer — louder, harsher. */
     NUM_U16("alert_volume", "Alert volume", "%", 0, TONES_VOLUME_MAX, 1, nvs_config_set_alert_volume,
-            nvs_config_get_alert_volume),
+            nvs_config_get_alert_volume, CFG_GROUP_GLOBAL),
     /* OTA. Empty URL = updates disabled, which is why config_is_ota_url
        accepts "" — it is the only off switch HA has for the endpoint.
        Both fields are also parsed from the bulk config document
@@ -251,8 +260,9 @@ static const cfg_field_t FIELDS[] = {
        ("The bulk config document"); all three are required or an applied
        document silently clears them. */
     TEXT_V("ota_url", "OTA manifest URL", CFG_BOUND_OTA_URL_MAX, nvs_config_set_ota_url, nvs_config_get_ota_url,
-           config_is_ota_url),
-    BOOL_SWITCH("ota_on_sync", "OTA check on sync", nvs_config_set_ota_on_sync, nvs_config_get_ota_on_sync),
+           config_is_ota_url, CFG_GROUP_GLOBAL),
+    BOOL_SWITCH("ota_on_sync", "OTA check on sync", nvs_config_set_ota_on_sync, nvs_config_get_ota_on_sync,
+                CFG_GROUP_GLOBAL),
 };
 
 /* The window's set buffer has to hold every field at once (all of them can
@@ -946,15 +956,40 @@ ha_cfg_result_t ha_config_set(const char *key, const char *value, char *ack, siz
     return HA_CFG_OK;
 }
 
-int ha_config_state_json(char *buf, size_t len) {
+const char *ha_config_group_suffix(cfg_group_t g) {
+    switch (g) {
+        case CFG_GROUP_GLOBAL:
+            return "cfg";
+        case CFG_GROUP_TIMER:
+            return "cfg_timer";
+        case CFG_GROUP_ALARM:
+            return "cfg_alarm";
+        default:
+            return NULL;
+    }
+}
+
+int ha_config_group_field_count(cfg_group_t g) {
+    int c = 0;
+    for (size_t i = 0; i < sizeof(FIELDS) / sizeof(FIELDS[0]); i++)
+        if (FIELDS[i].group == g)
+            c++;
+    return c;
+}
+
+int ha_config_state_json_group(cfg_group_t g, char *buf, size_t len) {
     nvs_timer_defs_blob_t defs;
     (void)load_defs(&defs, DEFS_SEED_INSTALLED); /* read-only: publish what the device is running */
     int pos = jcat(buf, len, 0, "{");
     int n = (int)(sizeof(FIELDS) / sizeof(FIELDS[0]));
+    bool first = true;
     for (int i = 0; i < n; i++) {
         const cfg_field_t *f = &FIELDS[i];
-        if (i)
+        if (f->group != g)
+            continue;
+        if (!first)
             pos = jcat(buf, len, pos, ",");
+        first = false;
         /* Worst case is a maxed OTA URL with every character escaped. */
         char esc[2 * CFG_STR_MAX];
         switch (f->kind) {
@@ -1036,9 +1071,10 @@ int ha_config_discovery(char *buf, size_t len, const char *dev_id, const char *d
        def_ent_id dates from 2025.10 and is silently ignored before it.) */
     pos = jcat(buf, len, pos,
                "{\"name\":\"%s\",\"uniq_id\":\"%s_%s\",\"def_ent_id\":\"%s.%s_%s\","
-               "\"stat_t\":\"magtag/%s/cfg\","
+               "\"stat_t\":\"magtag/%s/%s\","
                "\"val_tpl\":\"{{ value_json.%s }}\",\"cmd_t\":\"magtag/%s/set/%s\",\"retain\":true",
-               f->name, dev_id, f->key, f->component, dev_id, f->key, dev_id, f->key, dev_id, f->key);
+               f->name, dev_id, f->key, f->component, dev_id, f->key, dev_id, ha_config_group_suffix(f->group), f->key,
+               dev_id, f->key);
     /* optimistic: the device is asleep, so the cfg state topic lags an edit
        by a whole window. Without this, HA re-renders the control from the
        stale retained state the instant you change it — the switch snaps back
