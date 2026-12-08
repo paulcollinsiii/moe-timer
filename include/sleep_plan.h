@@ -43,6 +43,12 @@ typedef struct {
        break IS the primary event (state == TIMER_BREAK, i.e. Screen
        selected). */
     int32_t break_remaining_sec;
+    /* Seconds to the next alarm wake (a ring, or the end of a snooze). 0 =
+       none. A NORMAL sleep never runs past it and a bed-time sleep is cut to
+       it; the charge and config-error locks ignore it, because those locks do
+       not ring. sleep_plan_from_timer() clamps it to SLEEP_PLAN_MIN_SEC, so a
+       set value is never shorter. */
+    int32_t alarm_remaining_sec;
 } sleep_plan_in_t;
 
 /* Seconds to deep-sleep before the next wake. Pure — host-tested. */
@@ -71,6 +77,7 @@ typedef struct {
     bool break_active;           /* timer_break_active() — slot 0 is on a break */
     int32_t break_remaining_sec; /* timer_break_remaining(now) */
     bool extra_running;          /* timer_any_extra_running() — suppresses the chime */
+    uint32_t alarm_wake_wall;    /* wake_flow's cached next alarm wake (epoch), 0 = none; not an NVS read */
 } sleep_plan_timer_in_t;
 
 /* Fold the timer readings into the planner's input. Pure — host-tested.

@@ -2061,7 +2061,62 @@ uint8_t timer_wifi_join_failures(void) {
     return flow_join_failures;
 }
 
+/* The alarm settings alarm_cfg_load() reads, served from the suite instead of
+   NVS: every day type OFF at 0700 until a case says otherwise. The real
+   alarm_sched.c / alarm_ring.c are compiled in, so the cache a case reads is
+   the shipping decision, not a restatement. Indexed wd, we, hol, sum. */
+static uint16_t flow_al_on[4];
+static uint16_t flow_al_time[4] = {700, 700, 700, 700};
+static uint32_t flow_al_next_at;
+
+#define FLOW_AL_DAY(d, i)                                    \
+    esp_err_t nvs_config_get_alarm_##d##_on(uint16_t *o) {   \
+        *o = flow_al_on[i];                                  \
+        return ESP_OK;                                       \
+    }                                                        \
+    esp_err_t nvs_config_get_alarm_##d##_time(uint16_t *o) { \
+        *o = flow_al_time[i];                                \
+        return ESP_OK;                                       \
+    }                                                        \
+    esp_err_t nvs_config_get_alarm_##d##_tone(uint16_t *o) { \
+        *o = NVS_DEFAULT_ALARM_TONE;                         \
+        return ESP_OK;                                       \
+    }                                                        \
+    esp_err_t nvs_config_get_alarm_##d##_art(uint16_t *o) {  \
+        *o = 0;                                              \
+        return ESP_OK;                                       \
+    }
+FLOW_AL_DAY(wd, 0)
+FLOW_AL_DAY(we, 1)
+FLOW_AL_DAY(hol, 2)
+FLOW_AL_DAY(sum, 3)
+
+esp_err_t nvs_config_get_alarm_snooze_min(uint16_t *o) {
+    *o = NVS_DEFAULT_ALARM_SNOOZE_MIN;
+    return ESP_OK;
+}
+esp_err_t nvs_config_get_alarm_ring_min(uint16_t *o) {
+    *o = NVS_DEFAULT_ALARM_RING_MIN;
+    return ESP_OK;
+}
+esp_err_t nvs_config_get_alarm_rerings(uint16_t *o) {
+    *o = NVS_DEFAULT_ALARM_RERINGS;
+    return ESP_OK;
+}
+esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
+    *w = flow_al_next_at;
+    return ESP_OK;
+}
+
+/* Every date is a weekday here: the alarm tests do not exercise day types. */
+day_type_t schedule_get_day_type(time_t t) {
+    (void)t;
+    return DAY_WEEKDAY;
+}
+
 // clang-format off
+#include "../../main/alarm_ring.c"
+#include "../../main/alarm_sched.c"
 #include "../../main/wake_flow.c"
 // clang-format on
 
@@ -2336,6 +2391,12 @@ void setUp(void) {
     s_gesture_defers_release_publish = false;
     s_release_publish_deferred = false;
     s_wake_start_ms = hal_time_now_ms(); /* headroom: this wake has only just begun */
+    memset(&s_alarm, 0, sizeof s_alarm); /* RTC state: a cold boot's zeros */
+    s_alarm_wake_wall = 0;
+    memset(flow_al_on, 0, sizeof flow_al_on);
+    for (int i = 0; i < 4; i++)
+        flow_al_time[i] = 700;
+    flow_al_next_at = 0;
 
     button_latch_reset();
     flow_edge_us = 1000000;
@@ -14427,8 +14488,115 @@ void test_swap27_a_c_pressed_in_the_grid_wait_opens_the_gesture_at_the_drain(voi
     TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_SELECT_SLOT));
 }
 
+/* ---- the sleep readings, and the alarm wake they carry ------------------
+
+   main.c used to build these itself, AFTER hal_nvs_close(). The alarm wake
+   therefore comes from an RTC cache, never from an NVS read in the gatherer:
+   the cases below pin that the gatherer touches no setting and that the
+   cache is refreshed where NVS is still open. */
+
+/* The gatherer reads each timer getter once and passes `now` through. */
+void test_sleep_readings_carry_the_timer_getters(void) {
+    time_t now = flow_at(15, 0) + 17;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)now + 900;
+    flow_needs_sync = true;
+    flow_extra_running = true;
+    flow_arm_break(now + 100, FLOW_SCREEN, FLOW_SCREEN);
+
+    sleep_plan_timer_in_t r = wake_flow_sleep_readings(now);
+
+    TEST_ASSERT_EQUAL_INT(TIMER_RUNNING, r.state);
+    TEST_ASSERT_EQUAL_INT64((int64_t)now, (int64_t)r.now);
+    TEST_ASSERT_EQUAL_INT64((int64_t)now + 900, r.expiry_wall);
+    TEST_ASSERT_TRUE(r.ntp_recheck_due);
+    TEST_ASSERT_EQUAL_INT64((int64_t)now + SLEEP_PLAN_SYNC_LOOKAHEAD_SEC, (int64_t)flow_needs_sync_arg);
+    TEST_ASSERT_TRUE(r.break_active);
+    TEST_ASSERT_EQUAL_INT32(100, r.break_remaining_sec);
+    TEST_ASSERT_TRUE(r.extra_running);
+    TEST_ASSERT_EQUAL_UINT32(0, r.alarm_wake_wall); /* no alarm: the cache is empty */
+}
+
+void test_sleep_readings_include_alarm_wake(void) {
+    time_t now = flow_at(15, 0);
+    alarm_ring_guard(&s_alarm);
+    s_alarm.phase = ALARM_PH_SNOOZED;
+    s_alarm.alarm_wall = (uint32_t)now - 60;
+    s_alarm.ring_at = (uint32_t)now + 300;
+
+    wake_flow_alarm_refresh_wake(now);
+    sleep_plan_timer_in_t r = wake_flow_sleep_readings(now);
+
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)now + 300, r.alarm_wake_wall);
+}
+
+/* The gatherer is called after hal_nvs_close(): it must serve the cache and
+   never see a setting, whatever NVS holds now. */
+void test_sleep_readings_serve_the_cache_not_nvs(void) {
+    time_t now = flow_at(6, 0);
+    flow_al_on[0] = 1;
+    flow_al_time[0] = 630;
+    s_alarm_wake_wall = 12345; /* deliberately NOT what NVS would compute */
+
+    TEST_ASSERT_EQUAL_UINT32(12345, wake_flow_sleep_readings(now).alarm_wake_wall);
+}
+
+/* The network window can change the alarm after the wake's first compute;
+   the sleep-entry hook (before hal_nvs_close) refreshes the cache. */
+void test_sleep_entry_recomputes_alarm_cache_after_config_change(void) {
+    time_t now = flow_at(6, 0);
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now); /* the wake's top: alarms off */
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm_wake_wall);
+
+    flow_al_on[0] = 1; /* HA turned the weekday alarm on in the window */
+    flow_al_time[0] = 630;
+    wake_flow_note_sleep_entry();
+
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 30), s_alarm_wake_wall);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 30), wake_flow_sleep_readings(now).alarm_wake_wall);
+}
+
+/* ...and clears it when the alarm was turned off. */
+void test_sleep_entry_clears_the_cache_when_the_alarm_is_turned_off(void) {
+    time_t now = flow_at(6, 0);
+    mock_time_set(now);
+    flow_al_on[0] = 1;
+    flow_al_time[0] = 630;
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 30), s_alarm_wake_wall);
+
+    flow_al_on[0] = 0;
+    wake_flow_note_sleep_entry();
+
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm_wake_wall);
+}
+
+/* Every wake computes it before anything else runs, so a failsafe sleep that
+   skips the sleep-entry recompute still has a good value. */
+void test_a_wake_computes_the_alarm_cache_at_its_top(void) {
+    time_t now = flow_at(15, 0);
+    flow_tick_clock(now);
+    flow_al_on[0] = 1;
+    flow_al_time[0] = 1600;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_TIMER)));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(16, 0), s_alarm_wake_wall);
+
+    s_alarm_wake_wall = 0;
+    flow_tick_clock(now);
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1)));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(16, 0), s_alarm_wake_wall);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_sleep_readings_carry_the_timer_getters);
+    RUN_TEST(test_sleep_readings_include_alarm_wake);
+    RUN_TEST(test_sleep_readings_serve_the_cache_not_nvs);
+    RUN_TEST(test_sleep_entry_recomputes_alarm_cache_after_config_change);
+    RUN_TEST(test_sleep_entry_clears_the_cache_when_the_alarm_is_turned_off);
+    RUN_TEST(test_a_wake_computes_the_alarm_cache_at_its_top);
     RUN_TEST(test_ev_a_b_press_in_the_final_minute_expiry_window_is_repainted_and_published);
     RUN_TEST(test_ev_a_b_press_in_the_break_tail_start_window_is_repainted_and_published);
     RUN_TEST(test_ev_a_config_change_in_an_event_window_repaints);

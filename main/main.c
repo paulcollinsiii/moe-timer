@@ -193,20 +193,10 @@ void enter_deep_sleep(wake_sleep_mode_t mode) {
        NTP early-wake lead, the expiry/break-end event lead, and which of
        the readings below each state actually uses. Alignment precision is
        bounded by the S2's RC-oscillator sleep drift — the periodic NTP
-       sync keeps it honest.
-       Every reading is taken unconditionally: all seven are side-effect
-       free getters, so gathering them costs nothing and keeps the choice
-       of which ones matter on the tested side of the seam. */
-    time_t plan_now = time(NULL);
-    sleep_plan_timer_in_t plan_readings = {
-        .state = timer_get_state(),
-        .now = plan_now,
-        .expiry_wall = timer_expiry_wall(),
-        .ntp_recheck_due = timer_needs_ntp_sync(plan_now + SLEEP_PLAN_SYNC_LOOKAHEAD_SEC),
-        .break_active = timer_break_active(),
-        .break_remaining_sec = timer_break_remaining(plan_now),
-        .extra_running = timer_any_extra_running(),
-    };
+       sync keeps it honest. The readings are wake_flow's (every one a
+       side-effect-free getter, plus the alarm wake cached in RTC because
+       NVS is closed by now). */
+    sleep_plan_timer_in_t plan_readings = wake_flow_sleep_readings(time(NULL));
     sleep_plan_in_t plan_in = sleep_plan_from_timer(&plan_readings);
     /* The mode picks between the planner and a lock's fixed interval, and
        carries the button decision with it — the readings above are pure

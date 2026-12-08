@@ -597,8 +597,83 @@ void test_no_planned_sleep_is_ever_mistaken_for_no_timer(void) {
     TEST_ASSERT_TRUE(sleep_plan_timer_armed(sleep_plan_outcome(WAKE_SLEEP_CONFIG_ERR, &in).seconds));
 }
 
+/* ---- the alarm wake ---------------------------------------------------- */
+
+static sleep_plan_in_t idle_with_alarm(int sec, int32_t alarm_remaining) {
+    sleep_plan_in_t in = idle_at(sec);
+    in.alarm_remaining_sec = alarm_remaining;
+    return in;
+}
+
+void test_normal_sleep_capped_at_alarm(void) {
+    /* :17 past the minute -> 43 s to the grid; an alarm in 40 s wins and lands
+       ON the alarm (no event lead). */
+    sleep_plan_in_t in = idle_with_alarm(17, 40);
+    TEST_ASSERT_EQUAL_INT32(40, sleep_plan_seconds(&in));
+    TEST_ASSERT_EQUAL_UINT32(40, sleep_plan_outcome(WAKE_SLEEP_NORMAL, &in).seconds);
+}
+
+void test_normal_sleep_alarm_beyond_minute_unchanged(void) {
+    sleep_plan_in_t in = idle_with_alarm(17, 3600);
+    TEST_ASSERT_EQUAL_INT32(43, sleep_plan_seconds(&in));
+    in.alarm_remaining_sec = 0; /* none */
+    TEST_ASSERT_EQUAL_INT32(43, sleep_plan_seconds(&in));
+}
+
+void test_normal_sleep_capped_at_alarm_while_running(void) {
+    sleep_plan_in_t in = {.state = TIMER_RUNNING, .event_remaining_sec = 3600, .alarm_remaining_sec = 25};
+    TEST_ASSERT_EQUAL_INT32(25, sleep_plan_seconds(&in));
+}
+
+void test_bedtime_sleep_capped_at_alarm(void) {
+    sleep_plan_in_t in = idle_with_alarm(17, 3600);
+    sleep_outcome_t out = sleep_plan_outcome(WAKE_SLEEP_BEDTIME, &in);
+    TEST_ASSERT_EQUAL_UINT32(3600, out.seconds);
+    TEST_ASSERT_FALSE(out.enable_buttons);
+}
+
+void test_bedtime_sleep_alarm_beyond_cap(void) {
+    sleep_plan_in_t in = idle_with_alarm(17, BEDTIME_SLEEP_SEC + 5000);
+    TEST_ASSERT_EQUAL_UINT32(BEDTIME_SLEEP_SEC, sleep_plan_outcome(WAKE_SLEEP_BEDTIME, &in).seconds);
+    in.alarm_remaining_sec = 0;
+    TEST_ASSERT_EQUAL_UINT32(BEDTIME_SLEEP_SEC, sleep_plan_outcome(WAKE_SLEEP_BEDTIME, &in).seconds);
+}
+
+void test_charge_lock_ignores_alarm(void) {
+    sleep_plan_in_t in = idle_with_alarm(17, 40);
+    TEST_ASSERT_EQUAL_UINT32(600, sleep_plan_outcome(WAKE_SLEEP_CHARGE_LOCK, &in).seconds);
+}
+
+void test_config_err_ignores_alarm(void) {
+    sleep_plan_in_t in = idle_with_alarm(17, 40);
+    TEST_ASSERT_EQUAL_UINT32(CONFIG_ERR_SLEEP_SEC, sleep_plan_outcome(WAKE_SLEEP_CONFIG_ERR, &in).seconds);
+}
+
+void test_from_timer_alarm_remaining_folds_the_wake_wall(void) {
+    sleep_plan_timer_in_t t = {.state = TIMER_IDLE, .now = NOW, .alarm_wake_wall = (uint32_t)NOW + 600};
+    TEST_ASSERT_EQUAL_INT32(600, from(t).alarm_remaining_sec);
+    t.alarm_wake_wall = 0;
+    TEST_ASSERT_EQUAL_INT32(0, from(t).alarm_remaining_sec);
+}
+
+void test_from_timer_alarm_already_due_is_clamped_to_the_minimum_nap(void) {
+    sleep_plan_timer_in_t t = {.state = TIMER_IDLE, .now = NOW, .alarm_wake_wall = (uint32_t)NOW - 90};
+    TEST_ASSERT_EQUAL_INT32(SLEEP_PLAN_MIN_SEC, from(t).alarm_remaining_sec);
+    t.alarm_wake_wall = (uint32_t)NOW + 2;
+    TEST_ASSERT_EQUAL_INT32(SLEEP_PLAN_MIN_SEC, from(t).alarm_remaining_sec);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_normal_sleep_capped_at_alarm);
+    RUN_TEST(test_normal_sleep_alarm_beyond_minute_unchanged);
+    RUN_TEST(test_normal_sleep_capped_at_alarm_while_running);
+    RUN_TEST(test_bedtime_sleep_capped_at_alarm);
+    RUN_TEST(test_bedtime_sleep_alarm_beyond_cap);
+    RUN_TEST(test_charge_lock_ignores_alarm);
+    RUN_TEST(test_config_err_ignores_alarm);
+    RUN_TEST(test_from_timer_alarm_remaining_folds_the_wake_wall);
+    RUN_TEST(test_from_timer_alarm_already_due_is_clamped_to_the_minimum_nap);
     RUN_TEST(test_running_never_sleeps_past_the_minute_grid);
     RUN_TEST(test_clock_only_states_stay_minute_aligned);
     RUN_TEST(test_break_secondary_pulls_the_wake_in);

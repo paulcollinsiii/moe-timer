@@ -55,6 +55,11 @@ int32_t sleep_plan_seconds(const sleep_plan_in_t *in) {
             sleep_sec = to_break_wake;
     }
 
+    /* The alarm wants its own minute boundary, so no lead: wake AT it. Only
+       ever pulls the wake in. */
+    if (in->alarm_remaining_sec > 0 && in->alarm_remaining_sec < sleep_sec)
+        sleep_sec = in->alarm_remaining_sec;
+
     if (sleep_sec < SLEEP_PLAN_MIN_SEC)
         sleep_sec = SLEEP_PLAN_MIN_SEC;
     return sleep_sec;
@@ -89,6 +94,14 @@ sleep_plan_in_t sleep_plan_from_timer(const sleep_plan_timer_in_t *in) {
     if (in->break_active && in->state != TIMER_BREAK && !in->extra_running) {
         out.break_remaining_sec = in->break_remaining_sec;
     }
+    if (in->alarm_wake_wall != 0) {
+        int64_t rem = (int64_t)in->alarm_wake_wall - (int64_t)in->now;
+        if (rem < SLEEP_PLAN_MIN_SEC)
+            rem = SLEEP_PLAN_MIN_SEC;
+        if (rem > INT32_MAX)
+            rem = INT32_MAX;
+        out.alarm_remaining_sec = (int32_t)rem;
+    }
     return out;
 }
 
@@ -116,8 +129,13 @@ sleep_outcome_t sleep_plan_outcome(wake_sleep_mode_t mode, const sleep_plan_in_t
         case WAKE_SLEEP_CHARGE_LOCK:
             return (sleep_outcome_t){
                 .seconds = CHARGE_LOCK_SLEEP_SEC, .enable_buttons = false, .reason = "charge lock, "};
-        case WAKE_SLEEP_BEDTIME:
-            return (sleep_outcome_t){.seconds = BEDTIME_SLEEP_SEC, .enable_buttons = false, .reason = "bed time, "};
+        case WAKE_SLEEP_BEDTIME: {
+            /* The alarm rings through Bed Time, so the 2 h chunk is cut to it. */
+            uint32_t sec = BEDTIME_SLEEP_SEC;
+            if (in->alarm_remaining_sec > 0 && (uint32_t)in->alarm_remaining_sec < sec)
+                sec = (uint32_t)in->alarm_remaining_sec;
+            return (sleep_outcome_t){.seconds = sec, .enable_buttons = false, .reason = "bed time, "};
+        }
         case WAKE_SLEEP_CONFIG_ERR:
             /* THE ONE LOCK THAT ARMS ANYTHING, and `true` here is the
                whole of it: buttons_policy.c narrows the mask to D alone

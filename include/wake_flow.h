@@ -6,6 +6,7 @@
 #include "buttons.h"       /* button_id_t */
 #include "setup_session.h" /* setup_session_ops_t */
 #include "setup_trigger.h" /* setup_trigger_reset_class_t */
+#include "sleep_plan.h"    /* sleep_plan_timer_in_t */
 #include "stats_json.h"    /* stats_snapshot_t */
 #include "timer.h"         /* timer_state_t */
 #ifndef NATIVE
@@ -447,6 +448,16 @@ void wake_flow_set_setup_ops(const setup_session_ops_t *ops);
    halves of the guard — this write and the read that consults it — live
    here so the RTC-memory pair has exactly one owner. */
 void wake_flow_note_sleep_entry(void);
+
+/* Everything the sleep plan reads at sleep entry, taken raw: the timer's
+   side-effect-free getters, `now` (the single clock read the whole plan
+   folds against), and the cached next alarm wake. sleep_plan_from_timer()
+   decides which of them matter; do not pre-digest here (sleep_plan.h).
+
+   Called by enter_deep_sleep() AFTER hal_nvs_close(), so it reads no
+   setting: the alarm wake is the RTC cache wake_flow_note_sleep_entry() and
+   the top of every wake refresh while NVS is open. */
+sleep_plan_timer_in_t wake_flow_sleep_readings(time_t now);
 
 /* Collect and hand the HA stats snapshot to the open network window; a
    no-op when no window is open. Released only AFTER the wake's paint has

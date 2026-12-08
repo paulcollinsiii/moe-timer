@@ -173,8 +173,11 @@ before sleep, so no tick can lose the edge and none can chime it twice (S10).
 
 ## Choosing the next wake
 
-`enter_deep_sleep()` gathers the timer readings into one struct and passes it
-to the planner in `main/sleep_plan.c`, which is pure and host-tested:
+`enter_deep_sleep()` takes the timer readings from `wake_flow_sleep_readings()`
+and passes them to the planner in `main/sleep_plan.c`, which is pure and
+host-tested. The readings include the next alarm wake, read from an RTC cache
+that `wake_flow` refreshes at the top of every wake and at sleep entry, because
+NVS is already closed when the readings are taken:
 
 | State | Wakes on |
 |-------|----------|
@@ -184,9 +187,12 @@ to the planner in `main/sleep_plan.c`, which is pure and host-tested:
 Either way the nap is 5–64 s. Running wakes come 20 s early when a sync is
 due. Any wake is pulled in to land about 70 s before an expiry or a break
 end. A break running behind another timer counts as a second event only when
-its end will chime, because a silent end needs no wake of its own. A lock
-replaces the plan with a fixed interval: 600 s for charge, 7200 s for Bed
-Time, 1800 s for config error and no-clock. The two setup sleeps
+its end will chime, because a silent end needs no wake of its own. A pending
+alarm caps the normal nap so the device wakes at the alarm's own minute, with
+no lead. A lock replaces the plan with a fixed interval: 600 s for charge, 7200 s
+for Bed Time, 1800 s for config error and no-clock. Bed Time's interval is cut
+to the alarm, since the alarm rings through it; the charge and config-error
+sleeps ignore the alarm. The two setup sleeps
 ([above](#setup-mode)) are fixed too: 1 s, and none.
 
 ## The sleep funnel
