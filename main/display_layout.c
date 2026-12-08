@@ -413,19 +413,28 @@ void display_format_version(char *buf, size_t len, const char *version) {
     copy_bounded(buf, len, version, DISPLAY_VERSION_MAX);
 }
 
+void display_format_clock_12h(char *buf, size_t len, const struct tm *tm, bool ampm) {
+    const int h12 = (tm->tm_hour % 12 == 0) ? 12 : tm->tm_hour % 12;
+    if (ampm)
+        snprintf(buf, len, "%d:%02d %s", h12, tm->tm_min, tm->tm_hour < 12 ? "AM" : "PM");
+    else
+        snprintf(buf, len, "%d:%02d", h12, tm->tm_min);
+}
+
 void display_format_next_alarm(char *buf, size_t len, uint32_t wall) {
     if (len == 0)
         return;
     buf[0] = '\0';
     if (wall == 0)
         return;
-    static const char *const DAYS[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     const time_t t = (time_t)wall;
     struct tm tm;
     localtime_r(&t, &tm);
-    /* newlib's C locale renders strftime %p empty: format by hand */
-    const int h12 = (tm.tm_hour % 12 == 0) ? 12 : tm.tm_hour % 12;
-    snprintf(buf, len, "%s %d:%02d %s", DAYS[tm.tm_wday], h12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+    char day[8];
+    strftime(day, sizeof(day), "%a", &tm);
+    char clock[16];
+    display_format_clock_12h(clock, sizeof(clock), &tm, true);
+    snprintf(buf, len, "%s %s", day, clock);
 }
 
 void display_format_remaining(char *buf, size_t len, int32_t remaining_sec) {

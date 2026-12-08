@@ -109,8 +109,11 @@ MAX_DIM = 0xFFFF  # sprite_t.w and .h are uint16_t
 #   "top"     break (BREAK_ART_X/_Y) and bedtime (BEDTIME_ART_X/_Y): the
 #             top-left corner is fixed; the image goes at the top (less the
 #             slot's top inset, below), padded below
-#   "middle"  charge and alarm, y = (DISP_VER - h) / 2: padded above and below, the
-#             odd row below, which is the rounding of that division
+#   "middle"  charge, y = (DISP_VER - h) / 2: padded above and below, the
+#             odd row below, which is the rounding of that division. The
+#             alarm slot is drawn at the fixed ALARM_ART_Y = 2, not centred on
+#             the panel; "middle" there only centres a smaller image inside
+#             its slot, with the same rounding
 #   "bottom"  timesup, y = DISP_VER - h (flush with the bottom edge):
 #             padded above
 # A slot not listed (only test fixtures) is "top".

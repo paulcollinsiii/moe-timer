@@ -376,6 +376,10 @@ void display_format_swap_hint(char *buf, size_t len, const char *name);
    display_screens.c. */
 #define DISPLAY_VERSION_MAX 12
 void display_format_version(char *buf, size_t len, const char *version);
+/* The one 12-hour clock formatter (newlib's C locale renders strftime %p
+   empty, so it is done by hand): "6:45", or "6:45 AM" with `ampm`. Midnight
+   and noon are 12. */
+void display_format_clock_12h(char *buf, size_t len, const struct tm *tm, bool ampm);
 /* The next-alarm marker's text, local time: "Tue 6:45 AM", "Tue 12:00 AM".
    0 writes an empty string. */
 void display_format_next_alarm(char *buf, size_t len, uint32_t wall);

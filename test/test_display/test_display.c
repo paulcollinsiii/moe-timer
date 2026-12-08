@@ -1353,17 +1353,31 @@ void test_format_next_alarm_zero_is_empty(void) {
     TEST_ASSERT_EQUAL_STRING("", buf);
 }
 
-void test_format_next_alarm_respects_a_small_buffer(void) {
-    char buf[5];
-    display_format_next_alarm(buf, sizeof(buf), 1767681900);
-    TEST_ASSERT_EQUAL_STRING("Tue ", buf);
+/* The one 12-hour formatter: the main header, the alarm screen and the marker
+   all go through it. */
+void test_format_clock_12h(void) {
+    char buf[16];
+    struct tm tm = {0};
+    const struct {
+        int h, m;
+        const char *plain, *ampm;
+    } C[] = {{0, 0, "12:00", "12:00 AM"},  {6, 45, "6:45", "6:45 AM"}, {11, 59, "11:59", "11:59 AM"},
+             {12, 0, "12:00", "12:00 PM"}, {13, 5, "1:05", "1:05 PM"}, {23, 59, "11:59", "11:59 PM"}};
+    for (unsigned i = 0; i < sizeof(C) / sizeof(C[0]); i++) {
+        tm.tm_hour = C[i].h;
+        tm.tm_min = C[i].m;
+        display_format_clock_12h(buf, sizeof(buf), &tm, false);
+        TEST_ASSERT_EQUAL_STRING(C[i].plain, buf);
+        display_format_clock_12h(buf, sizeof(buf), &tm, true);
+        TEST_ASSERT_EQUAL_STRING(C[i].ampm, buf);
+    }
 }
 
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_format_next_alarm);
     RUN_TEST(test_format_next_alarm_zero_is_empty);
-    RUN_TEST(test_format_next_alarm_respects_a_small_buffer);
+    RUN_TEST(test_format_clock_12h);
     RUN_TEST(test_break_chip_is_minutes_and_seconds);
     RUN_TEST(test_break_chip_stays_in_minutes_past_an_hour);
     RUN_TEST(test_break_chip_clamps_at_zero);

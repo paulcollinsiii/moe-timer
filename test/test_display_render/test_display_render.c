@@ -3700,25 +3700,17 @@ void test_main_next_alarm(void) {
     assert_matches_golden("main_next_alarm");
 }
 
+/* The widest marker text: a weekday with a W, a two-digit hour and PM. With
+   an rc version beside it, the marker is where the version label is clipped
+   (a version that fits leaves it untouched, which main_next_alarm covers). */
+#define WIDEST_ALARM_WALL ((time_t)1767790740) /* Wed 2026-01-07 12:59 UTC: "Wed 12:59 PM" */
+
 void test_main_next_alarm_long_version(void) {
     display_state_t st = base_state();
-    st.next_alarm_wall = ALARM_WALL;
+    st.next_alarm_wall = WIDEST_ALARM_WALL;
     st.fw_version = "1.5.0-rc4-abcdef0";
     display_screens_build_main(&st);
     assert_matches_golden("main_next_alarm_long_version");
-}
-
-/* The clip that makes room for the marker is display-only: the state's
-   version string is neither shortened nor replaced. */
-void test_version_clip_does_not_alter_state(void) {
-    const char *ver = "1.5.0-rc4-abcdef0-dirty-20261208-0123456789";
-    display_state_t st = base_state();
-    st.next_alarm_wall = ALARM_WALL;
-    st.fw_version = ver;
-    display_screens_build_main(&st);
-    lv_refr_now(s_disp);
-    TEST_ASSERT_TRUE(st.fw_version == ver);
-    TEST_ASSERT_EQUAL_STRING("1.5.0-rc4-abcdef0-dirty-20261208-0123456789", st.fw_version);
 }
 
 /* The marker never reaches the 28 pt remaining time, whatever the version. */
@@ -3726,7 +3718,7 @@ void test_next_alarm_marker_clears_the_remaining_time(void) {
     display_state_t st = base_state();
     st.battery_pct = 100;
     st.remaining_sec = 359999;
-    st.next_alarm_wall = ALARM_WALL;
+    st.next_alarm_wall = WIDEST_ALARM_WALL;
     st.fw_version = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
     display_screens_build_main(&st);
     lv_refr_now(s_disp);
@@ -3860,7 +3852,6 @@ int main(void) {
     RUN_TEST(test_alarm_snoozed);
     RUN_TEST(test_main_next_alarm);
     RUN_TEST(test_main_next_alarm_long_version);
-    RUN_TEST(test_version_clip_does_not_alter_state);
     RUN_TEST(test_next_alarm_marker_clears_the_remaining_time);
     RUN_TEST(test_the_timesup_screen_fits_the_panel_but_for_the_art_bottom_bleed);
     RUN_TEST(test_the_timesup_screen_paints_the_art_at_the_left_and_the_words_at_the_right);

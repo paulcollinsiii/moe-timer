@@ -124,14 +124,6 @@ static void cap_width(lv_obj_t *lbl, int32_t max_w) {
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_CLIP);
 }
 
-/* newlib's C locale renders strftime %p empty — format 12h time manually. */
-static void format_time_12h(char *buf, size_t len, const struct tm *tm) {
-    int h12 = tm->tm_hour % 12;
-    if (h12 == 0)
-        h12 = 12;
-    snprintf(buf, len, "%d:%02d %s", h12, tm->tm_min, tm->tm_hour < 12 ? "AM" : "PM");
-}
-
 /* Square bar, 2 px border; inverted = white indicator on the black break
    screen. */
 static void style_bar(lv_obj_t *bar, bool inverted) {
@@ -154,7 +146,7 @@ static void build_main_header(lv_obj_t *scr, const display_state_t *st) {
     struct tm tm;
 
     localtime_r(&st->wall_time, &tm);
-    format_time_12h(time_buf, sizeof(time_buf), &tm);
+    display_format_clock_12h(time_buf, sizeof(time_buf), &tm, true);
     char date_buf[24];
     strftime(date_buf, sizeof(date_buf), "%a %b %d", &tm);
     snprintf(buf, sizeof(buf), "%s  %s", date_buf, time_buf);
@@ -196,7 +188,7 @@ static void build_main_header(lv_obj_t *scr, const display_state_t *st) {
     if (st->last_sync_time > 0) {
         struct tm ts;
         localtime_r(&st->last_sync_time, &ts);
-        format_time_12h(time_buf, sizeof(time_buf), &ts);
+        display_format_clock_12h(time_buf, sizeof(time_buf), &ts, true);
         snprintf(buf, sizeof(buf), "Last sync: %s", time_buf);
     } else {
         snprintf(buf, sizeof(buf), "Last sync: --:--");
@@ -1177,10 +1169,10 @@ void display_screens_build_charge_me(const sprite_t *art) {
 #define ALARM_COL_X 180
 #define ALARM_COL_W 116
 
-static void format_clock_12h(char *buf, size_t len, time_t t) {
+static void format_alarm_clock(char *buf, size_t len, time_t t) {
     struct tm tm;
     localtime_r(&t, &tm);
-    snprintf(buf, len, "%d:%02d", (tm.tm_hour % 12 == 0) ? 12 : tm.tm_hour % 12, tm.tm_min);
+    display_format_clock_12h(buf, len, &tm, false);
 }
 
 static void make_alarm_col_label(lv_obj_t *scr, const char *text, const lv_font_t *font, int32_t y) {
@@ -1195,11 +1187,11 @@ void display_screens_build_alarm(const display_alarm_t *a, const sprite_t *art) 
 
     char buf[16];
     char line[24];
-    format_clock_12h(buf, sizeof(buf), a->now);
+    format_alarm_clock(buf, sizeof(buf), a->now);
     make_alarm_col_label(scr, buf, UI_FONT_28, 8);
     if (a->snoozed) {
         char again[16];
-        format_clock_12h(again, sizeof(again), (time_t)a->ring_at);
+        format_alarm_clock(again, sizeof(again), (time_t)a->ring_at);
         snprintf(line, sizeof(line), "Again %s", again);
     } else {
         snprintf(line, sizeof(line), "Good morning!");
