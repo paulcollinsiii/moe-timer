@@ -301,8 +301,7 @@ esp_err_t nvs_config_set_alert_volume(uint16_t pct) {
 #define ALARM_DAY_ACCESSORS(d, D)                                                   \
     ALARM_U16_ACCESSORS(d##_on, NVS_KEY_ALARM_##D##_ON, NVS_DEFAULT_ALARM_ON)       \
     ALARM_U16_ACCESSORS(d##_time, NVS_KEY_ALARM_##D##_TIME, NVS_DEFAULT_ALARM_TIME) \
-    ALARM_U16_ACCESSORS(d##_tone, NVS_KEY_ALARM_##D##_TONE, NVS_DEFAULT_ALARM_TONE) \
-    ALARM_U16_ACCESSORS(d##_art, NVS_KEY_ALARM_##D##_ART, NVS_DEFAULT_ALARM_ART)
+    ALARM_U16_ACCESSORS(d##_tone, NVS_KEY_ALARM_##D##_TONE, NVS_DEFAULT_ALARM_TONE)
 
 ALARM_DAY_ACCESSORS(wd, WD)
 ALARM_DAY_ACCESSORS(we, WE)

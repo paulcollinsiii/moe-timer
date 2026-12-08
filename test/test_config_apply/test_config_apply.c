@@ -1236,27 +1236,84 @@ void test_a_full_chore_document_applies_whole(void) {
 
 /* ---- the alarm object ("alarm": {"wd": {...}, ..., "snz", "ring", "rr", "next"}) ---- */
 
+/* Every alarm key the document can set, read back: the defaults (all days off,
+   07:00, Marimba, snooze 9, ring 2, 3 re-rings, no override). */
 static void alarm_defaults_expected(void) {
     uint16_t v;
-    nvs_config_get_alarm_wd_time(&v);
-    TEST_ASSERT_EQUAL_UINT16(700, v);
+    uint32_t at;
+#define EXPECT_DAY(d)                    \
+    nvs_config_get_alarm_##d##_on(&v);   \
+    TEST_ASSERT_EQUAL_UINT16(0, v);      \
+    nvs_config_get_alarm_##d##_time(&v); \
+    TEST_ASSERT_EQUAL_UINT16(700, v);    \
+    nvs_config_get_alarm_##d##_tone(&v); \
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TONE, v)
+    EXPECT_DAY(wd);
+    EXPECT_DAY(we);
+    EXPECT_DAY(hol);
+    EXPECT_DAY(sum);
+#undef EXPECT_DAY
     nvs_config_get_alarm_snooze_min(&v);
     TEST_ASSERT_EQUAL_UINT16(9, v);
+    nvs_config_get_alarm_ring_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(2, v);
+    nvs_config_get_alarm_rerings(&v);
+    TEST_ASSERT_EQUAL_UINT16(3, v);
+    nvs_config_get_alarm_next(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    nvs_config_get_alarm_next_at(&at);
+    TEST_ASSERT_EQUAL_UINT32(0, at);
 }
 
 void test_alarm_doc_rejects_bad_hhmm_names_path(void) {
     char ack[CONFIG_ACK_MIN];
-    apply("{\"ver\":\"a1\",\"alarm\":{\"wd\":{\"t\":2460},\"hol\":{\"art\":16},\"snz\":0,\"next\":1260}}", ack,
+    apply("{\"ver\":\"a1\",\"alarm\":{\"wd\":{\"t\":2460},\"hol\":{\"tone\":\"nope\"},\"snz\":0,\"next\":1260}}", ack,
           sizeof(ack));
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.wd.t\""), ack);
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.hol.art\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.hol.tone\""), ack);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.snz\""), ack);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.next\""), ack);
-    alarm_defaults_expected(); /* nothing invalid was stored */
-    uint16_t next = 99;
-    nvs_config_get_alarm_next(&next);
-    TEST_ASSERT_EQUAL_UINT16(0, next);
+    alarm_defaults_expected(); /* nothing invalid was stored, field by field */
+}
+
+/* A bad field refuses the WHOLE day object: the good fields beside it are not
+   applied either, so a bad time never enables the day at its old time. The
+   other day and the top-level keys still apply. */
+void test_alarm_doc_bad_day_object_applies_nothing_of_that_day(void) {
+    char ack[CONFIG_ACK_MIN];
+    apply("{\"ver\":\"d1\",\"alarm\":{\"wd\":{\"on\":false,\"t\":545,\"tone\":\"Gran Vals\"}}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
+    apply(
+        "{\"ver\":\"d2\",\"alarm\":{\"wd\":{\"on\":true,\"t\":2460,\"tone\":\"Marimba arpeggio\"},"
+        "\"we\":{\"on\":true,\"t\":830},\"ring\":5}}",
+        ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.wd.t\""), ack);
+    TEST_ASSERT_NULL_MESSAGE(strstr(ack, "\"alarm.wd.on\""), ack); /* only the bad field is named */
+    uint16_t v;
+    nvs_config_get_alarm_wd_on(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    nvs_config_get_alarm_wd_time(&v);
+    TEST_ASSERT_EQUAL_UINT16(545, v);
+    nvs_config_get_alarm_wd_tone(&v);
+    TEST_ASSERT_EQUAL_UINT16(TONE_GRANVALS, v);
+    nvs_config_get_alarm_we_on(&v);
+    TEST_ASSERT_EQUAL_UINT16(1, v);
+    nvs_config_get_alarm_ring_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(5, v);
+}
+
+/* The override needs a plausible clock to resolve; without one the document
+   names alarm.next and writes nothing. */
+void test_alarm_doc_next_refused_on_an_implausible_clock(void) {
+    char ack[CONFIG_ACK_MIN];
+    mock_time_set(1000);
+    apply("{\"ver\":\"e1\",\"alarm\":{\"next\":645}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.next\""), ack);
+    alarm_defaults_expected();
+    mock_time_reset();
 }
 
 void test_alarm_doc_names_wrong_types_and_shapes(void) {
@@ -1276,8 +1333,10 @@ void test_alarm_doc_names_wrong_types_and_shapes(void) {
    nothing about the alarm, or only part of it, leaves the rest alone. */
 void test_alarm_doc_absent_keys_unchanged(void) {
     char ack[CONFIG_ACK_MIN];
-    apply("{\"ver\":\"b1\",\"alarm\":{\"wd\":{\"on\":true,\"t\":545,\"art\":2},\"we\":{\"t\":830},\"snz\":15}}", ack,
-          sizeof(ack));
+    apply(
+        "{\"ver\":\"b1\",\"alarm\":{\"wd\":{\"on\":true,\"t\":545,\"tone\":\"Gran "
+        "Vals\"},\"we\":{\"t\":830},\"snz\":15}}",
+        ack, sizeof(ack));
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
     /* a document without an alarm object */
     apply("{\"ver\":\"b2\",\"weekday_min\":45}", ack, sizeof(ack));
@@ -1289,10 +1348,8 @@ void test_alarm_doc_absent_keys_unchanged(void) {
     TEST_ASSERT_EQUAL_UINT16(1, v);
     nvs_config_get_alarm_wd_time(&v);
     TEST_ASSERT_EQUAL_UINT16(600, v); /* changed by b3 */
-    nvs_config_get_alarm_wd_art(&v);
-    TEST_ASSERT_EQUAL_UINT16(2, v); /* untouched by b3 */
     nvs_config_get_alarm_wd_tone(&v);
-    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TONE, v);
+    TEST_ASSERT_EQUAL_UINT16(TONE_GRANVALS, v); /* untouched by b3 */
     nvs_config_get_alarm_we_time(&v);
     TEST_ASSERT_EQUAL_UINT16(830, v);
     nvs_config_get_alarm_we_on(&v);
@@ -1424,13 +1481,12 @@ static size_t build_worst_case_document(void) {
     wc_cat(url);
     wc_cat("\",\"ota_on_sync\":false,"); /* false is the longer boolean */
     /* The alarm object at its widest: false is the longer boolean, every time
-       2359, the longest tone, art at its 2-digit bound, and the three limits
-       and the override at their widest values. */
+       2359, the longest tone, and the three limits and the override at their
+       widest values. */
     wc_cat("\"alarm\":{");
     static const char *const alarm_days[] = {"wd", "we", "hol", "sum"};
     for (size_t i = 0; i < sizeof(alarm_days) / sizeof(alarm_days[0]); i++) {
-        snprintf(kv, sizeof(kv), "\"%s\":{\"on\":false,\"t\":2359,\"tone\":\"%s\",\"art\":%d},", alarm_days[i], tone,
-                 CFG_BOUND_ALARM_ART_HI);
+        snprintf(kv, sizeof(kv), "\"%s\":{\"on\":false,\"t\":2359,\"tone\":\"%s\"},", alarm_days[i], tone);
         wc_cat(kv);
     }
     snprintf(kv, sizeof(kv), "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"next\":2359},", CFG_BOUND_ALARM_SNOOZE_HI,
@@ -1603,6 +1659,8 @@ int main(void) {
     RUN_TEST(test_a_field_that_fails_both_checks_is_named_once);
     RUN_TEST(test_a_full_chore_document_applies_whole);
     RUN_TEST(test_alarm_doc_rejects_bad_hhmm_names_path);
+    RUN_TEST(test_alarm_doc_bad_day_object_applies_nothing_of_that_day);
+    RUN_TEST(test_alarm_doc_next_refused_on_an_implausible_clock);
     RUN_TEST(test_alarm_doc_names_wrong_types_and_shapes);
     RUN_TEST(test_alarm_doc_absent_keys_unchanged);
     RUN_TEST(test_alarm_doc_next_resolves_and_zero_clears);

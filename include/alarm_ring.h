@@ -25,7 +25,7 @@ typedef enum { ALARM_PH_IDLE = 0, ALARM_PH_SNOOZED } alarm_phase_t;
 
 typedef struct {
     uint8_t version, phase, timeouts; /* timeouts: unattended rings so far */
-    uint8_t tone, art;                /* captured at first ring */
+    uint8_t tone, art;                /* captured at first ring; art is a random variant, not a setting */
     uint32_t alarm_wall;              /* the instance being handled */
     uint32_t ring_at;                 /* SNOOZED: when to ring again */
     uint32_t last_handled_wall;       /* dismissed/missed instance: never re-fires */
@@ -45,8 +45,10 @@ time_t alarm_ring_sched_from(const alarm_rtc_t *st, time_t now);
 
 /* Should this wake ring? next_alarm = alarm_sched_next(c,
    alarm_ring_sched_from(st, now), ...) with `day` its config. When an alarm
-   is due this captures the instance (alarm_wall, tone, art, timeouts = 0)
-   into st, so ring with st->tone / st->art, not `day`; call it once per wake.
+   is due this captures the instance (alarm_wall, tone, timeouts = 0) into
+   st, so ring with st->tone, not `day`; call it once per wake. st->art is
+   left 0: the ring start draws the variant at random (sprite_pick) and stores
+   it there, so every screen of that instance shows the same art.
 
    SNOOZED: due from ring_at, but only until ring_at + ALARM_FIRE_GRACE_SEC.
    Past that, or when a distinct next_alarm (!= alarm_wall) is itself inside

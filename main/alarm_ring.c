@@ -44,7 +44,7 @@ bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alar
         return false;
     st->alarm_wall = next_alarm;
     st->tone = day->tone;
-    st->art = day->art;
+    st->art = 0; /* the caller draws the variant at random (sprite_pick) and stores it here */
     st->timeouts = 0;
     return true;
 }

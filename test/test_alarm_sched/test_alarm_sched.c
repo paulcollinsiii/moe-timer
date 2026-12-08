@@ -33,10 +33,10 @@ static time_t mk(int y, int mo, int d, int h, int mi) {
 static alarm_cfg_t cfg_weekday_645(void) {
     alarm_cfg_t c;
     memset(&c, 0, sizeof c);
-    c.day[DAY_WEEKDAY] = (alarm_day_cfg_t){.on = true, .hhmm = 645, .tone = 2, .art = 1};
-    c.day[DAY_WEEKEND] = (alarm_day_cfg_t){.on = false, .hhmm = 800, .tone = 3, .art = 2};
-    c.day[DAY_HOLIDAY] = (alarm_day_cfg_t){.on = true, .hhmm = 900, .tone = 4, .art = 3};
-    c.day[DAY_SUMMER] = (alarm_day_cfg_t){.on = false, .hhmm = 700, .tone = 5, .art = 4};
+    c.day[DAY_WEEKDAY] = (alarm_day_cfg_t){.on = true, .hhmm = 645, .tone = 2};
+    c.day[DAY_WEEKEND] = (alarm_day_cfg_t){.on = false, .hhmm = 800, .tone = 3};
+    c.day[DAY_HOLIDAY] = (alarm_day_cfg_t){.on = true, .hhmm = 900, .tone = 4};
+    c.day[DAY_SUMMER] = (alarm_day_cfg_t){.on = false, .hhmm = 700, .tone = 5};
     c.snooze_min = 9;
     c.ring_min = 2;
     c.rerings = 3;
@@ -79,7 +79,6 @@ void test_day_type_precedence_uses_dt(void) {
     time_t from = mk(2026, 12, 8, 0, 0);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 12, 8, 9, 0), alarm_sched_next(&c, from, fake_dt, &d));
     TEST_ASSERT_EQUAL_UINT8(4, d.tone);
-    TEST_ASSERT_EQUAL_UINT8(3, d.art);
 }
 
 void test_all_off_returns_zero(void) {
@@ -122,51 +121,50 @@ void test_override_adds_on_off_day(void) {
 /* The one writer of the override pair, shared by the HA set path and the bulk
    document: HHMM and the epoch it resolved to go together. */
 void test_set_override_stores_hhmm_and_resolved_epoch(void) {
-    const time_t now = mk(2026, 12, 7, 21, 0);
-    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override(630, now));
+    mock_time_set(mk(2026, 12, 7, 21, 0));
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override_now(630));
     uint16_t hhmm = 0;
     uint32_t at = 0;
     nvs_config_get_alarm_next(&hhmm);
     nvs_config_get_alarm_next_at(&at);
     TEST_ASSERT_EQUAL_UINT16(630, hhmm);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 12, 8, 6, 30), at);
+    mock_time_reset();
 }
 
 void test_set_override_zero_clears_both(void) {
-    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override(630, mk(2026, 12, 7, 21, 0)));
-    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override(0, mk(2026, 12, 7, 21, 0)));
+    mock_time_set(mk(2026, 12, 7, 21, 0));
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override_now(630));
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override_now(0));
     uint16_t hhmm = 99;
     uint32_t at = 99;
     nvs_config_get_alarm_next(&hhmm);
     nvs_config_get_alarm_next_at(&at);
     TEST_ASSERT_EQUAL_UINT16(0, hhmm);
     TEST_ASSERT_EQUAL_UINT32(0, at);
-}
-
-void test_set_override_now_uses_the_hal_clock(void) {
-    mock_time_set(mk(2026, 12, 7, 21, 0));
-    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override_now(630));
-    uint32_t at = 0;
-    nvs_config_get_alarm_next_at(&at);
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 12, 8, 6, 30), at);
     mock_time_reset();
 }
 
 void test_set_override_reports_a_failed_write(void) {
+    mock_time_set(mk(2026, 12, 7, 21, 0));
     mock_nvs_fail_writes(1);
-    TEST_ASSERT_NOT_EQUAL(ESP_OK, alarm_sched_set_override(630, mk(2026, 12, 7, 21, 0)));
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, alarm_sched_set_override_now(630));
+    mock_time_reset();
 }
 
-/* 0 is "none", so midnight cannot be an override; everything else must be a
-   real time of day. */
-void test_next_hhmm_valid(void) {
-    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(0));
-    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(1));
-    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(645));
-    TEST_ASSERT_TRUE(alarm_next_hhmm_valid(2359));
-    TEST_ASSERT_FALSE(alarm_next_hhmm_valid(60));
-    TEST_ASSERT_FALSE(alarm_next_hhmm_valid(2400));
-    TEST_ASSERT_FALSE(alarm_next_hhmm_valid(-1));
+/* An implausible clock (never set) cannot resolve "06:30" to an epoch, so the
+   override is refused and nothing is written; clearing it still works. */
+void test_set_override_refused_on_an_implausible_clock(void) {
+    mock_time_set(1000);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, alarm_sched_set_override_now(630));
+    uint16_t hhmm = 99;
+    uint32_t at = 99;
+    nvs_config_get_alarm_next(&hhmm);
+    nvs_config_get_alarm_next_at(&at);
+    TEST_ASSERT_EQUAL_UINT16(0, hhmm);
+    TEST_ASSERT_EQUAL_UINT32(0, at);
+    TEST_ASSERT_EQUAL(ESP_OK, alarm_sched_set_override_now(0));
+    mock_time_reset();
 }
 
 void test_resolve_override_next_occurrence(void) {
@@ -283,7 +281,6 @@ void test_load_clamps_corrupt_values(void) {
     nvs_config_set_alarm_rerings(500);
     nvs_config_set_alarm_wd_time(2575);
     nvs_config_set_alarm_we_tone(TONE_COUNT + 3);
-    nvs_config_set_alarm_hol_art(99);
     alarm_cfg_t c;
     alarm_cfg_load(&c);
     TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_SNOOZE_LO, c.snooze_min);
@@ -291,7 +288,6 @@ void test_load_clamps_corrupt_values(void) {
     TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_RERINGS_HI, c.rerings);
     TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TIME, c.day[DAY_WEEKDAY].hhmm);
     TEST_ASSERT_EQUAL_UINT8(NVS_DEFAULT_ALARM_TONE, c.day[DAY_WEEKEND].tone);
-    TEST_ASSERT_EQUAL_UINT8(CFG_BOUND_ALARM_ART_HI, c.day[DAY_HOLIDAY].art);
 
     nvs_config_set_alarm_snooze_min(500);
     nvs_config_set_alarm_ring_min(500);
@@ -314,7 +310,6 @@ void test_load_defaults_and_values(void) {
         TEST_ASSERT_FALSE(c.day[i].on);
         TEST_ASSERT_EQUAL_UINT16(700, c.day[i].hhmm);
         TEST_ASSERT_EQUAL_UINT8(TONE_MARIMBA, c.day[i].tone);
-        TEST_ASSERT_EQUAL_UINT8(0, c.day[i].art);
     }
     TEST_ASSERT_EQUAL_UINT16(9, c.snooze_min);
     TEST_ASSERT_EQUAL_UINT16(2, c.ring_min);
@@ -324,14 +319,12 @@ void test_load_defaults_and_values(void) {
     nvs_config_set_alarm_hol_on(1);
     nvs_config_set_alarm_hol_time(1015);
     nvs_config_set_alarm_sum_tone(TONE_GRANVALS);
-    nvs_config_set_alarm_we_art(9);
     nvs_config_set_alarm_snooze_min(5);
     nvs_config_set_alarm_next_at(1800000000u);
     alarm_cfg_load(&c);
     TEST_ASSERT_TRUE(c.day[DAY_HOLIDAY].on);
     TEST_ASSERT_EQUAL_UINT16(1015, c.day[DAY_HOLIDAY].hhmm);
     TEST_ASSERT_EQUAL_UINT8(TONE_GRANVALS, c.day[DAY_SUMMER].tone);
-    TEST_ASSERT_EQUAL_UINT8(9, c.day[DAY_WEEKEND].art);
     TEST_ASSERT_EQUAL_UINT16(5, c.snooze_min);
     TEST_ASSERT_EQUAL_UINT32(1800000000u, c.override_wall);
 }
@@ -358,9 +351,8 @@ int main(void) {
     RUN_TEST(test_midnight_dst_zone_noon_probe);
     RUN_TEST(test_set_override_stores_hhmm_and_resolved_epoch);
     RUN_TEST(test_set_override_zero_clears_both);
-    RUN_TEST(test_set_override_now_uses_the_hal_clock);
     RUN_TEST(test_set_override_reports_a_failed_write);
-    RUN_TEST(test_next_hhmm_valid);
+    RUN_TEST(test_set_override_refused_on_an_implausible_clock);
     RUN_TEST(test_load_clamps_corrupt_values);
     RUN_TEST(test_midnight_alarm_in_horizon);
     RUN_TEST(test_load_defaults_and_values);

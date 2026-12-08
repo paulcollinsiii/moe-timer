@@ -348,7 +348,7 @@ void test_discovery_schema_version_moves_with_the_entity_table(void) {
        whose cause is outside ENTITIES is legitimate and is recorded here
        as such. The config registry has a joint pin of its own in
        test_ha_config. */
-    /* v27: + the twenty alarm ha_config REGISTRY rows; ENTITIES unchanged. */
+    /* v27: + the sixteen alarm ha_config REGISTRY rows; ENTITIES unchanged. */
     TEST_ASSERT_EQUAL_INT(27, STATS_JSON_DISC_SCHEMA_VER);
 }
 

@@ -7,6 +7,9 @@
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL (-1)
+#ifndef ESP_ERR_INVALID_STATE
+#define ESP_ERR_INVALID_STATE 0x103
+#endif
 #ifndef ESP_ERR_INVALID_VERSION
 #define ESP_ERR_INVALID_VERSION 0x10A
 #endif

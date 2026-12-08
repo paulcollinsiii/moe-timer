@@ -7,7 +7,7 @@
 
 static alarm_rtc_t st;
 static alarm_cfg_t cfg;
-static const alarm_day_cfg_t day = {.on = true, .hhmm = 645, .tone = 4, .art = 7};
+static const alarm_day_cfg_t day = {.on = true, .hhmm = 645, .tone = 4};
 
 void setUp(void) {
     memset(&st, 0, sizeof st);
@@ -25,10 +25,11 @@ static bool due(time_t now, uint32_t next_alarm, const alarm_day_cfg_t *d) {
 }
 
 void test_due_at_alarm_minute(void) {
+    st.art = 3; /* a previous instance's variant */
     TEST_ASSERT_TRUE(due(T0, T0, &day));
     TEST_ASSERT_EQUAL_UINT32(T0, st.alarm_wall);
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
-    TEST_ASSERT_EQUAL_UINT8(7, st.art);
+    TEST_ASSERT_EQUAL_UINT8(0, st.art); /* reset for the caller's random draw */
     TEST_ASSERT_EQUAL_UINT8(0, st.timeouts);
 }
 
@@ -113,7 +114,6 @@ void test_snoozed_superseded_by_next_instance(void) {
     TEST_ASSERT_EQUAL_UINT32(T0, st.last_handled_wall);
     TEST_ASSERT_EQUAL_UINT32(next, st.alarm_wall);
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
-    TEST_ASSERT_EQUAL_UINT8(7, st.art);
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
 }
 
@@ -138,7 +138,8 @@ void test_snoozed_same_instance_is_not_superseding(void) {
 void test_snoozed_due_keeps_captured_tone(void) {
     due(T0, T0, &day);
     alarm_ring_after(&st, &cfg, T0 + 5, ALARM_RES_SNOOZE);
-    alarm_day_cfg_t other = {.on = true, .hhmm = 100, .tone = 9, .art = 9};
+    st.art = 7; /* the variant drawn at the first ring */
+    alarm_day_cfg_t other = {.on = true, .hhmm = 100, .tone = 9};
     TEST_ASSERT_TRUE(due(T0 + 5 + 540, 0, &other));
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
     TEST_ASSERT_EQUAL_UINT8(7, st.art);

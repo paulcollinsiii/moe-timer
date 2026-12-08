@@ -401,17 +401,13 @@ sections:
             - binary_sensor.magtag_1a0a5c_chore_2
             - binary_sensor.magtag_1a0a5c_chore_3
             - binary_sensor.magtag_1a0a5c_screen_break
-            - number.magtag_1a0a5c_alarm_hol_art
             - number.magtag_1a0a5c_alarm_hol_time
             - number.magtag_1a0a5c_alarm_next
             - number.magtag_1a0a5c_alarm_rerings
             - number.magtag_1a0a5c_alarm_ring_min
             - number.magtag_1a0a5c_alarm_snooze_min
-            - number.magtag_1a0a5c_alarm_sum_art
             - number.magtag_1a0a5c_alarm_sum_time
-            - number.magtag_1a0a5c_alarm_wd_art
             - number.magtag_1a0a5c_alarm_wd_time
-            - number.magtag_1a0a5c_alarm_we_art
             - number.magtag_1a0a5c_alarm_we_time
             - number.magtag_1a0a5c_alert_volume
             - number.magtag_1a0a5c_bedtime
@@ -707,9 +703,17 @@ class TestCoverage(unittest.TestCase):
     def test_left_out_is_exactly_the_owners_list(self):
         self.assertEqual(set(g.LEFT_OUT), {f"limit_{n}" for n in g.SLOTS} | {f"chore_{n}" for n in g.CHORES}
                          | {"screen_used_day", "day_chores"} | set(g.ALARM_KEYS))
-        # the alarm controls are exactly the firmware's cfg_alarm registry rows
-        self.assertEqual(set(g.ALARM_KEYS),
-                         set(re.findall(r'"(alarm_\w+)"', read("main/ha_config.c"))))
+        # the alarm controls are exactly the firmware's CFG_GROUP_ALARM registry
+        # rows, read the way the generator reads a row (its key is the first
+        # argument, its group the last), not by a loose name match
+        src = g._strip_comments(read("main/ha_config.c"))
+        alarm_rows = set()
+        for row in g._split_top(g._array_body(src, r"cfg_field_t\s+FIELDS\[\]")):
+            args = g._split_top(re.match(r"^\w+\((.*)\)$", row, re.S).group(1))
+            if args[-1].strip() == "CFG_GROUP_ALARM":
+                alarm_rows.add(g._c_string(args[0], {}))
+        self.assertEqual(len(alarm_rows), 16)
+        self.assertEqual(set(g.ALARM_KEYS), alarm_rows)
 
     def test_chore_flags_are_left_out_with_a_true_reason(self):
         # "the to-do card names the chores (not the device's ticks)": the

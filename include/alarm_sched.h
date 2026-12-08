@@ -20,7 +20,6 @@ typedef struct {
     bool on;
     uint16_t hhmm;
     uint8_t tone;
-    uint8_t art;
 } alarm_day_cfg_t;
 
 typedef struct {
@@ -43,7 +42,7 @@ void alarm_cfg_load(alarm_cfg_t *out);
 
 /* Earliest alarm instance with wall >= from; 0 = none within
    ALARM_HORIZON_DAYS. *day_cfg_out (nullable) receives the config that alarm
-   uses; an override takes the tone/art of its own date's day type.
+   uses; an override takes the tone of its own date's day type.
    A pending override REPLACES the scheduled alarm of its own date (it
    suppresses it) and adds one when that date's alarm is off. Other dates are
    unaffected. */
@@ -54,16 +53,13 @@ uint32_t alarm_sched_next(const alarm_cfg_t *c, time_t from, alarm_day_type_fn d
 uint32_t alarm_sched_resolve_override(uint16_t hhmm, time_t now);
 
 /* The one writer of the override pair: stores the HHMM and the epoch it
-   resolved to against `now`. 0 means "none" and clears both. (A consumed
-   override clears only the HHMM, which is the wake flow's, not this.) The HA
-   set path and the bulk document both call it. */
-esp_err_t alarm_sched_set_override(uint16_t hhmm, time_t now);
-/* The same against hal_time_now(), shaped as an nvs_config setter so a
-   registry row and the document parser can take it as their `set` function. */
+   resolved to against hal_time_now(). 0 means "none" and clears both. (A
+   consumed override clears only the HHMM, which is the wake flow's, not this.)
+   The HA set path and the bulk document both call it, as an nvs_config-shaped
+   setter. An HHMM on an implausible clock (time_util_clock_plausible) is
+   refused with ESP_ERR_INVALID_STATE and writes nothing, so a retained `set/`
+   retries next window. Midnight cannot be an override, since 0 means none; the
+   HHMM is validated by the caller with quiet_hhmm_valid(). */
 esp_err_t alarm_sched_set_override_now(uint16_t hhmm);
-
-/* A valid override HHMM: 0 (none) or a real time of day. Midnight cannot be an
-   override, since 0000 means none. */
-bool alarm_next_hhmm_valid(int hhmm);
 
 #endif

@@ -6,6 +6,7 @@
 #include "hal_time.h"
 #include "nvs_config.h"
 #include "nvs_defaults.h"
+#include "time_util.h"
 #include "tones.h"
 
 static uint16_t clamp_u16(uint16_t v, uint16_t lo, uint16_t hi) {
@@ -17,7 +18,7 @@ static uint16_t clamp_u16(uint16_t v, uint16_t lo, uint16_t hi) {
    clamped to the config bounds (an unusable hhmm or tone falls back to its
    default) so it cannot give a zero-length snooze or ring. */
 static void load_day(alarm_day_cfg_t *d, esp_err_t (*on)(uint16_t *), esp_err_t (*t)(uint16_t *),
-                     esp_err_t (*tone)(uint16_t *), esp_err_t (*art)(uint16_t *)) {
+                     esp_err_t (*tone)(uint16_t *)) {
     uint16_t v = 0;
     on(&v);
     d->on = v != 0;
@@ -25,20 +26,18 @@ static void load_day(alarm_day_cfg_t *d, esp_err_t (*on)(uint16_t *), esp_err_t 
     d->hhmm = (v / 100 <= 23 && v % 100 <= 59) ? v : NVS_DEFAULT_ALARM_TIME;
     tone(&v);
     d->tone = v < TONE_COUNT ? (uint8_t)v : (uint8_t)NVS_DEFAULT_ALARM_TONE;
-    art(&v);
-    d->art = (uint8_t)clamp_u16(v, 0, CFG_BOUND_ALARM_ART_HI);
 }
 
 void alarm_cfg_load(alarm_cfg_t *out) {
     memset(out, 0, sizeof *out);
     load_day(&out->day[DAY_WEEKDAY], nvs_config_get_alarm_wd_on, nvs_config_get_alarm_wd_time,
-             nvs_config_get_alarm_wd_tone, nvs_config_get_alarm_wd_art);
+             nvs_config_get_alarm_wd_tone);
     load_day(&out->day[DAY_WEEKEND], nvs_config_get_alarm_we_on, nvs_config_get_alarm_we_time,
-             nvs_config_get_alarm_we_tone, nvs_config_get_alarm_we_art);
+             nvs_config_get_alarm_we_tone);
     load_day(&out->day[DAY_HOLIDAY], nvs_config_get_alarm_hol_on, nvs_config_get_alarm_hol_time,
-             nvs_config_get_alarm_hol_tone, nvs_config_get_alarm_hol_art);
+             nvs_config_get_alarm_hol_tone);
     load_day(&out->day[DAY_SUMMER], nvs_config_get_alarm_sum_on, nvs_config_get_alarm_sum_time,
-             nvs_config_get_alarm_sum_tone, nvs_config_get_alarm_sum_art);
+             nvs_config_get_alarm_sum_tone);
     nvs_config_get_alarm_snooze_min(&out->snooze_min);
     nvs_config_get_alarm_ring_min(&out->ring_min);
     nvs_config_get_alarm_rerings(&out->rerings);
@@ -126,15 +125,15 @@ uint32_t alarm_sched_resolve_override(uint16_t hhmm, time_t now) {
 /* The epoch is written first and the HHMM second, so "pending" (HHMM != 0)
    never shows without its epoch. hhmm 0 resolves to epoch 0, so the same two
    writes clear both. */
-esp_err_t alarm_sched_set_override(uint16_t hhmm, time_t now) {
+static esp_err_t set_override(uint16_t hhmm, time_t now) {
     esp_err_t err = nvs_config_set_alarm_next_at(alarm_sched_resolve_override(hhmm, now));
     return err != ESP_OK ? err : nvs_config_set_alarm_next(hhmm);
 }
 
 esp_err_t alarm_sched_set_override_now(uint16_t hhmm) {
-    return alarm_sched_set_override(hhmm, hal_time_now());
-}
-
-bool alarm_next_hhmm_valid(int hhmm) {
-    return hhmm >= 0 && hhmm <= 2359 && hhmm % 100 <= 59;
+    time_t now = hal_time_now();
+    /* An unset clock cannot resolve an HHMM to an epoch. Clearing needs none. */
+    if (hhmm != 0 && !time_util_clock_plausible(now))
+        return ESP_ERR_INVALID_STATE;
+    return set_override(hhmm, now);
 }

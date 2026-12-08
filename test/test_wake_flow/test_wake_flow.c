@@ -2112,7 +2112,7 @@ esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
     *w = flow_al_next_at;
     return ESP_OK;
 }
-/* alarm_sched_set_override() links these; the wake flow never writes the
+/* alarm_sched_set_override_now() links these; the wake flow never writes the
    override in this suite. */
 esp_err_t nvs_config_set_alarm_next(uint16_t v) {
     (void)v;

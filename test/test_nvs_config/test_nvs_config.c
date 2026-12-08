@@ -228,15 +228,6 @@ void test_alarm_defaults(void) {
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_tone(&v));
     TEST_ASSERT_EQUAL_UINT16(TONE_MARIMBA, v);
 
-    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_art(&v));
-    TEST_ASSERT_EQUAL_UINT16(0, v);
-    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_art(&v));
-    TEST_ASSERT_EQUAL_UINT16(0, v);
-    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_art(&v));
-    TEST_ASSERT_EQUAL_UINT16(0, v);
-    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_art(&v));
-    TEST_ASSERT_EQUAL_UINT16(0, v);
-
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_snooze_min(&v));
     TEST_ASSERT_EQUAL_UINT16(9, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_ring_min(&v));
@@ -261,9 +252,6 @@ void test_alarm_roundtrip(void) {
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_we_tone(3));
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_tone(&v));
     TEST_ASSERT_EQUAL_UINT16(3, v);
-    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_wd_art(15));
-    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_art(&v));
-    TEST_ASSERT_EQUAL_UINT16(15, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_snooze_min(20));
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_snooze_min(&v));
     TEST_ASSERT_EQUAL_UINT16(20, v);
@@ -283,11 +271,10 @@ void test_alarm_roundtrip(void) {
 
 void test_alarm_keys_fit_nvs_and_are_distinct(void) {
     const char *keys[] = {
-        NVS_KEY_ALARM_WD_ON,   NVS_KEY_ALARM_WD_TIME,  NVS_KEY_ALARM_WD_TONE,  NVS_KEY_ALARM_WD_ART,
-        NVS_KEY_ALARM_WE_ON,   NVS_KEY_ALARM_WE_TIME,  NVS_KEY_ALARM_WE_TONE,  NVS_KEY_ALARM_WE_ART,
-        NVS_KEY_ALARM_HOL_ON,  NVS_KEY_ALARM_HOL_TIME, NVS_KEY_ALARM_HOL_TONE, NVS_KEY_ALARM_HOL_ART,
-        NVS_KEY_ALARM_SUM_ON,  NVS_KEY_ALARM_SUM_TIME, NVS_KEY_ALARM_SUM_TONE, NVS_KEY_ALARM_SUM_ART,
-        NVS_KEY_ALARM_SNOOZE,  NVS_KEY_ALARM_RING,     NVS_KEY_ALARM_RERINGS,  NVS_KEY_ALARM_NEXT,
+        NVS_KEY_ALARM_WD_ON,    NVS_KEY_ALARM_WD_TIME, NVS_KEY_ALARM_WD_TONE,  NVS_KEY_ALARM_WE_ON,
+        NVS_KEY_ALARM_WE_TIME,  NVS_KEY_ALARM_WE_TONE, NVS_KEY_ALARM_HOL_ON,   NVS_KEY_ALARM_HOL_TIME,
+        NVS_KEY_ALARM_HOL_TONE, NVS_KEY_ALARM_SUM_ON,  NVS_KEY_ALARM_SUM_TIME, NVS_KEY_ALARM_SUM_TONE,
+        NVS_KEY_ALARM_SNOOZE,   NVS_KEY_ALARM_RING,    NVS_KEY_ALARM_RERINGS,  NVS_KEY_ALARM_NEXT,
         NVS_KEY_ALARM_NEXT_AT,
     };
     size_t n = sizeof keys / sizeof keys[0];

@@ -408,9 +408,9 @@ typedef struct {
         republishes at v26, HA reads timer controls from the global topic,
         which no longer carries them, and shows them "unknown".
 
-   v27: + the twenty alarm-clock controls (alarm_<wd|we|hol|sum>_<on|time|
-        tone|art>, alarm_snooze_min, alarm_ring_min, alarm_rerings,
-        alarm_next), ha_config REGISTRY rows 38 -> 58 on the cfg_alarm topic,
+   v27: + the sixteen alarm-clock controls (alarm_<wd|we|hol|sum>_<on|time|
+        tone>, alarm_snooze_min, alarm_ring_min, alarm_rerings,
+        alarm_next), ha_config REGISTRY rows 38 -> 54 on the cfg_alarm topic,
         so ENTITIES does not move. Until a device republishes at v27, HA does
         not know the controls exist. */
 #define STATS_JSON_DISC_SCHEMA_VER 27

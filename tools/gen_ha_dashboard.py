@@ -449,7 +449,7 @@ ALLOC_PAIRS = (
 # screen_used_day and day_chores are daily summary sensors whose graphs the
 # owner dropped. HA still records their long-term statistics
 # (state_class total), so a statistics graph can be added back by hand.
-ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in ("on", "time", "tone", "art")] + [
+ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in ("on", "time", "tone")] + [
     "alarm_snooze_min",
     "alarm_ring_min",
     "alarm_rerings",
@@ -475,7 +475,7 @@ LEFT_OUT: dict[str, str] = {
         )
         for n in CHORES
     },
-    # The twenty alarm-clock controls (phase 1): not on the owner's tab yet.
+    # The sixteen alarm-clock controls (phase 1): not on the owner's tab yet.
     # They are set from the device page (the cfg_alarm entities), the config
     # document or an automation; a dashboard card is the owner's call, since
     # this tab is his saved layout.

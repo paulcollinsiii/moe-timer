@@ -134,13 +134,12 @@
 #define NVS_DEFAULT_ALERT_VOLUME 200
 #endif
 
-/* Alarm clock: every day type off, 07:00, Marimba, art variant 0. Not seeded
+/* Alarm clock: every day type off, 07:00, Marimba. Not seeded
    defaults rows (the getters carry them), so they stay out of the fingerprint.
    Snooze/ring in minutes; rerings = unattended ring timeouts before "missed". */
 #define NVS_DEFAULT_ALARM_ON 0
 #define NVS_DEFAULT_ALARM_TIME 700
 #define NVS_DEFAULT_ALARM_TONE TONE_MARIMBA
-#define NVS_DEFAULT_ALARM_ART 0
 #define NVS_DEFAULT_ALARM_SNOOZE_MIN 9
 #define NVS_DEFAULT_ALARM_RING_MIN 2
 #define NVS_DEFAULT_ALARM_RERINGS 3
