@@ -48,7 +48,7 @@ of them.
 4. `apply_incoming()`: wait up to `RETAINED_RX_TIMEOUT_MS` (1500 ms) for the
    retained `config` and `cmd`; publish any `too_long` refusals; apply the
    document (`config_ack` only when not `CONFIG_SKIPPED`); apply the command;
-   then `apply_sets()`: every `set/<key>`, then republish `act` and `cfg`;
+   then `apply_sets()`: every `set/<key>`, then republish `act` and the `cfg*` group topics;
 5. a final drain.
 
 Consequences: anything the document changes reaches discovery and `stat` in
@@ -79,10 +79,10 @@ window a pending `set/` edit lands after the document and wins.
 
 | Buffer | Size | Over it | Guarded by |
 |--------|------|---------|------------|
-| inbound `config` (`CONFIG_BUF_MAX`, `include/config_apply.h`) | 2048 (2047 usable) | refused whole, retained `config_ack` `too_long` | `test_the_worst_case_document_fits_the_receive_buffer` (it prints the current worst case) |
+| inbound `config` (`CONFIG_BUF_MAX`, `include/config_apply.h`) | 2560 (2559 usable) | refused whole, retained `config_ack` `too_long` | `test_the_worst_case_document_fits_the_receive_buffer` (it prints the current worst case) |
 | MQTT receive (`buffer.size` in `mqtt_ha_window()`) | `CONFIG_BUF_MAX` + packet overhead | an accepted document would fragment and drop **silently** | the comment above the client config there: keep it at least the document ceiling |
 | inbound `cmd` (`CMD_BUF_MAX`) | 256 | `too_long` on `event`, not retained | — |
-| outbound `cfg` (`HA_CONFIG_STATE_MAX`, `include/ha_config.h`) | 1536 | `cfg` not published: **every control goes unavailable** in HA | `test_state_json_worst_case_fits_firmware_buffer` (`test_ha_config`) |
+| outbound `cfg`, `cfg_timer`, `cfg_alarm` (`HA_CONFIG_STATE_MAX`, `include/ha_config.h`; one buffer, one group at a time) | 1536 per group | that group not published, the others still are: **every control in that group goes unavailable** in HA | `test_state_json_worst_case_fits_firmware_buffer` (`test_ha_config`) |
 | stat/discovery payload (`stats_json.h`) | see there | that payload skipped, logged | `test_stat_payload_worst_case_fits_the_publish_buffer` |
 
 A worst-case test must render the longest form of every axis, or it
@@ -91,7 +91,7 @@ understates the maximum.
 ## Known silent edges
 
 - **`screen_bonus` and `locate` have no `FIELDS` row.** They are published
-  from `mqtt_ha.c`, with their state on `act`, not `cfg`.
+  from `mqtt_ha.c`, with their state on `act`, not on a `cfg*` group topic.
 - **The bulk document leaves an invalid chore-free pair standing**, and names
   it in the ack. The `set/` path refuses or clamps. This asymmetry is
   deliberate: the only `set/`-free paths to the config-error lock are the bulk

@@ -36,8 +36,12 @@ typedef enum {
    parses, each at its longest honoured value — asserts it fits, and
    prints the headroom. Add a field to config_apply() and that builder is
    where it has to go too. Here (rather than private to mqtt_ha.c) only so
-   that test can see the real value. */
-#define CONFIG_BUF_MAX 2048
+   that test can see the real value.
+
+   2048 -> 2560 so the alarm-clock settings (phase 1) fit the one document:
+   the worst case measured today is 1746 B, and the alarm fields add
+   roughly 500 B. test_receive_buffer_is_2560 pins the number. */
+#define CONFIG_BUF_MAX 2560
 
 /* Writes an ack JSON document into ack for publishing on config_ack:
    {"ver":...,"ok":bool[,"errors":[...][,"errors_truncated":true]]}.

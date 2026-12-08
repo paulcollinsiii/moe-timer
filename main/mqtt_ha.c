@@ -122,10 +122,19 @@ typedef struct {
    256 + 1536 + 2048 + 256 + 96 + 96 + 48*152 = 12992 B and 320 B are
    left. The budget itself did not move.
 
+   RAISED AGAIN 13312 -> 13824 (alarm-clock phase 0): config_buf went 2048
+   -> 2560 (CONFIG_BUF_MAX, include/config_apply.h), so the sum is now 128
+   + 1280 + 256 + 1536 + 2560 + 256 + 96 + 96 + 48*152 = 13504 B, which
+   leaves 320 B under 13824 — the headroom it had before. cfg_state stays
+   1536: it is now a PER-GROUP ceiling (HA_CONFIG_STATE_MAX), and the
+   groups are published one after another through this one buffer.
+
    THE ASSERT CANNOT SEE THE WHOLE COST, so the rest is written down here.
    The same change also grows esp-mqtt's own receive buffer: .buffer.size
    goes from the 1024 B library default to CONFIG_BUF_MAX +
-   MQTT_PACKET_OVERHEAD = 2176 B, heap_caps_malloc'd inside
+   MQTT_PACKET_OVERHEAD = 2688 B (2176 B before the 2560 B raise: it grows
+   by the same 512 B as config_buf, so the 2048 -> 2560 change costs ~1 KB
+   of peak heap in total), heap_caps_malloc'd inside
    esp_mqtt_client_init() — which runs AFTER the calloc below and is freed
    only at client destroy, so the two are live together for the whole
    window and their costs add. (The 1024 B transmit buffer does not move:
@@ -144,7 +153,7 @@ typedef struct {
    either way: the calloc below is checked and logs its size, and a failed
    in_buffer malloc makes esp_mqtt_client_init return NULL, which is
    checked too. */
-_Static_assert(sizeof(window_mem_t) <= 13312, "window_mem_t outgrew its per-window heap budget");
+_Static_assert(sizeof(window_mem_t) <= 13824, "window_mem_t outgrew its per-window heap budget");
 /* config_apply.h says callers must not pass less than CONFIG_ACK_MIN; this
    is the only caller, and it was exactly 256 by coincidence. */
 _Static_assert(sizeof(((window_mem_t *)0)->ack) >= CONFIG_ACK_MIN, "ack buffer is below CONFIG_ACK_MIN");
@@ -899,8 +908,10 @@ void mqtt_ha_window(const stats_snapshot_t *snap) {
        buffer.size, which would silently double this allocation. Outgoing
        messages do not need it: esp_mqtt_client_publish fragments a payload
        larger than the buffer itself and sends the remainder from the
-       caller's memory, which is how the 1193 B worst-case cfg_state already
-       goes out through a 1024 B buffer. */
+       caller's memory, which is how the 1193 B worst-case cfg_state went
+       out through a 1024 B buffer before it was split per group (the
+       groups are now each under 1 KB, but a larger one still goes out this
+       way). */
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = uri,
         .credentials.username = (user[0] != '\0') ? user : NULL,

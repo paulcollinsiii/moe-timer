@@ -39,7 +39,7 @@ Read the retained `magtag/<id>/config_ack`:
 | your new `ver`, `"ok":true` | Applied. | — |
 | your new `ver`, `"ok":false`, `errors: [...]` | Applied, except the fields named. Add `"errors_truncated":true` and more fields failed than the ack could name. | Fix those fields; republish with a new `ver`. |
 | the **previous** `ver` | The device never applied your document. | It was not retained, its `ver` did not change, or the device has not had a window yet. |
-| `"err":"too_long"` | Over 2047 bytes, refused whole. | Publish compact JSON, or shorten the holiday list. |
+| `"err":"too_long"` | Over 2559 bytes, refused whole. | Publish compact JSON, or shorten the holiday list. |
 | `"err":"no_ver"` / `"ver"` / `"parse"` | No `ver`; a `ver` with `"`, `\` or a control character; or invalid JSON. | Fix and republish. |
 
 A document whose `ver` matches the last one applied publishes **no ack at
@@ -78,10 +78,12 @@ retained `set/<key>` topic.
 
 ## Every control went unavailable
 
-All the controls read from the one `cfg` document. If the device cannot fit
-it in its buffer, it does not publish it, and every control goes unavailable
-at once. The serial log says `cfg state JSON truncated`. This needs a
-firmware fix, not a settings change.
+The controls read from one state document per group (`cfg` for global
+settings, `cfg_timer` for timer settings). If the device cannot fit a group's
+document in its buffer, it does not publish that group, and every control in
+it goes unavailable at once (the other groups are unaffected). The serial log
+says `<topic> state JSON truncated`, for example `cfg_timer state JSON
+truncated`. This needs a firmware fix, not a settings change.
 
 ## Timer controls stopped working
 

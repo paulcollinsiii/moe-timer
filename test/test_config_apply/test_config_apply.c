@@ -1354,6 +1354,13 @@ static size_t build_worst_case_document(void) {
     return wc_pos;
 }
 
+/* Pins the budget decision: the receive buffer is 2560 B (2559 usable), and
+   mqtt_ha.c's window_mem_t budget and the docs' size limit are derived from
+   it. A later change to the number has to land here, deliberately. */
+void test_receive_buffer_is_2560(void) {
+    TEST_ASSERT_EQUAL_INT(2560, CONFIG_BUF_MAX);
+}
+
 void test_the_worst_case_document_fits_the_receive_buffer(void) {
     size_t n = build_worst_case_document();
     printf("config worst case %d of %d B accepted, headroom %d B\n", (int)n, CONFIG_BUF_MAX - 1,
@@ -1385,8 +1392,8 @@ void test_the_worst_case_document_fits_the_receive_buffer(void) {
    receive buffer was never parsed and has no version to echo. */
 void test_the_too_long_ack_states_the_size_and_the_ceiling(void) {
     char ack[CONFIG_ACK_MIN];
-    int n = config_ack_too_long(ack, sizeof(ack), 2500, 2047);
-    TEST_ASSERT_EQUAL_STRING("{\"ok\":false,\"err\":\"too_long\",\"len\":2500,\"max\":2047}", ack);
+    int n = config_ack_too_long(ack, sizeof(ack), 3000, CONFIG_BUF_MAX - 1);
+    TEST_ASSERT_EQUAL_STRING("{\"ok\":false,\"err\":\"too_long\",\"len\":3000,\"max\":2559}", ack);
     TEST_ASSERT_EQUAL_INT((int)strlen(ack), n);
 }
 
@@ -1488,6 +1495,7 @@ int main(void) {
     RUN_TEST(test_a_pair_the_document_does_not_touch_is_not_revalidated);
     RUN_TEST(test_a_field_that_fails_both_checks_is_named_once);
     RUN_TEST(test_a_full_chore_document_applies_whole);
+    RUN_TEST(test_receive_buffer_is_2560);
     RUN_TEST(test_the_worst_case_document_fits_the_receive_buffer);
     RUN_TEST(test_the_too_long_ack_states_the_size_and_the_ceiling);
     RUN_TEST(test_the_too_long_ack_fits_the_minimum_ack_buffer);

@@ -23,7 +23,8 @@ Pick one of the two for each setting. The two interact
 ## The controls
 
 Edit a control and the device applies the change at its next window. It then
-republishes what it now holds on `magtag/<id>/cfg`, and the control shows
+republishes what it now holds on the setting's group topic (`magtag/<id>/cfg`
+for global settings, `cfg_timer` for timer settings), and the control shows
 that. A control that snaps back was refused;
 [Troubleshooting](troubleshooting.md#a-control-snapped-back) says how to
 find out why. Most settings take effect in the window that delivers them.
@@ -153,11 +154,11 @@ your `ver` with `"ok":true`, or `"ok":false` and the refused fields in
 [Troubleshooting](troubleshooting.md#a-document-did-not-take) reads the ack
 for you.
 
-**Size limit: 2047 bytes.** Every field at its longest accepted value comes
+**Size limit: 2559 bytes.** Every field at its longest accepted value comes
 well under the limit as compact JSON, which is what HA's `to_json` produces.
 Pretty-printed, with indentation, a full document can go over. A document
 over the limit is refused whole, with
-`{"ok":false,"err":"too_long","len":<size>,"max":2047}`. Publish it compact,
+`{"ok":false,"err":"too_long","len":<size>,"max":2559}`. Publish it compact,
 or shorten it (the holiday list is usually the reason).
 
 ```json
