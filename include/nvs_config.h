@@ -106,6 +106,35 @@ esp_err_t nvs_config_set_tone_chores(uint16_t id);
 /* Alert volume percent (0-TONES_VOLUME_MAX; audio.c clamps on read). */
 esp_err_t nvs_config_get_alert_volume(uint16_t *out);
 esp_err_t nvs_config_set_alert_volume(uint16_t pct);
+
+/* Alarm clock. Per day type <d> in wd, we, hol, sum: _on (0/1), _time (HHMM),
+   _tone (tone_id_t index), _art (variant 0..CFG_BOUND_ALARM_ART_HI). */
+#define NVS_CONFIG_ALARM_DAY_DECL(d)                          \
+    esp_err_t nvs_config_get_alarm_##d##_on(uint16_t *out);   \
+    esp_err_t nvs_config_set_alarm_##d##_on(uint16_t v);      \
+    esp_err_t nvs_config_get_alarm_##d##_time(uint16_t *out); \
+    esp_err_t nvs_config_set_alarm_##d##_time(uint16_t v);    \
+    esp_err_t nvs_config_get_alarm_##d##_tone(uint16_t *out); \
+    esp_err_t nvs_config_set_alarm_##d##_tone(uint16_t v);    \
+    esp_err_t nvs_config_get_alarm_##d##_art(uint16_t *out);  \
+    esp_err_t nvs_config_set_alarm_##d##_art(uint16_t v)
+NVS_CONFIG_ALARM_DAY_DECL(wd);
+NVS_CONFIG_ALARM_DAY_DECL(we);
+NVS_CONFIG_ALARM_DAY_DECL(hol);
+NVS_CONFIG_ALARM_DAY_DECL(sum);
+/* Shared: snooze and ring-cap minutes, unattended re-ring count. */
+esp_err_t nvs_config_get_alarm_snooze_min(uint16_t *out);
+esp_err_t nvs_config_set_alarm_snooze_min(uint16_t v);
+esp_err_t nvs_config_get_alarm_ring_min(uint16_t *out);
+esp_err_t nvs_config_set_alarm_ring_min(uint16_t v);
+esp_err_t nvs_config_get_alarm_rerings(uint16_t *out);
+esp_err_t nvs_config_set_alarm_rerings(uint16_t v);
+/* Next-alarm override as HHMM (0 = none) and as the epoch it resolved to
+   (0 = none; alarm_sched_resolve_override() computes it). */
+esp_err_t nvs_config_get_alarm_next(uint16_t *out);
+esp_err_t nvs_config_set_alarm_next(uint16_t hhmm);
+esp_err_t nvs_config_get_alarm_next_at(uint32_t *wall);
+esp_err_t nvs_config_set_alarm_next_at(uint32_t wall);
 esp_err_t nvs_config_get_summer_start(char *buf, size_t len);
 esp_err_t nvs_config_set_summer_start(const char *date);
 esp_err_t nvs_config_get_school_start(char *buf, size_t len);

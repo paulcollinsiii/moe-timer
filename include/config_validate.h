@@ -226,6 +226,14 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 #define CFG_BOUND_BREAK_DUR_HI 120
 #define CFG_BOUND_TIMER_MIN_LO 1
 #define CFG_BOUND_TIMER_MIN_HI 1440
+/* Alarm clock. HHMM is checked with quiet_hhmm_valid() and the tone index
+   against TONE_COUNT; art is a variant index. */
+#define CFG_BOUND_ALARM_ART_HI 15
+#define CFG_BOUND_ALARM_SNOOZE_LO 1
+#define CFG_BOUND_ALARM_SNOOZE_HI 60
+#define CFG_BOUND_ALARM_RING_LO 1
+#define CFG_BOUND_ALARM_RING_HI 30
+#define CFG_BOUND_ALARM_RERINGS_HI 10
 #define CFG_BOUND_NAME_MAX 32
 #define CFG_BOUND_TZ_MAX 48
 /* OTA manifest endpoint buffer (127 usable chars). Sized for a real

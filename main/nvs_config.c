@@ -288,6 +288,38 @@ esp_err_t nvs_config_set_alert_volume(uint16_t pct) {
     return hal_nvs_write_u16(NVS_KEY_ALERT_VOL, pct);
 }
 
+/* ---- alarm clock ---- */
+
+#define ALARM_U16_ACCESSORS(name, key, def)                \
+    esp_err_t nvs_config_get_alarm_##name(uint16_t *out) { \
+        return get_u16_with_default(key, out, def);        \
+    }                                                      \
+    esp_err_t nvs_config_set_alarm_##name(uint16_t v) {    \
+        return hal_nvs_write_u16(key, v);                  \
+    }
+
+#define ALARM_DAY_ACCESSORS(d, D)                                                   \
+    ALARM_U16_ACCESSORS(d##_on, NVS_KEY_ALARM_##D##_ON, NVS_DEFAULT_ALARM_ON)       \
+    ALARM_U16_ACCESSORS(d##_time, NVS_KEY_ALARM_##D##_TIME, NVS_DEFAULT_ALARM_TIME) \
+    ALARM_U16_ACCESSORS(d##_tone, NVS_KEY_ALARM_##D##_TONE, NVS_DEFAULT_ALARM_TONE) \
+    ALARM_U16_ACCESSORS(d##_art, NVS_KEY_ALARM_##D##_ART, NVS_DEFAULT_ALARM_ART)
+
+ALARM_DAY_ACCESSORS(wd, WD)
+ALARM_DAY_ACCESSORS(we, WE)
+ALARM_DAY_ACCESSORS(hol, HOL)
+ALARM_DAY_ACCESSORS(sum, SUM)
+ALARM_U16_ACCESSORS(snooze_min, NVS_KEY_ALARM_SNOOZE, NVS_DEFAULT_ALARM_SNOOZE_MIN)
+ALARM_U16_ACCESSORS(ring_min, NVS_KEY_ALARM_RING, NVS_DEFAULT_ALARM_RING_MIN)
+ALARM_U16_ACCESSORS(rerings, NVS_KEY_ALARM_RERINGS, NVS_DEFAULT_ALARM_RERINGS)
+ALARM_U16_ACCESSORS(next, NVS_KEY_ALARM_NEXT, NVS_DEFAULT_ALARM_NEXT)
+
+esp_err_t nvs_config_get_alarm_next_at(uint32_t *wall) {
+    return get_u32_with_default(NVS_KEY_ALARM_NEXT_AT, wall, 0);
+}
+esp_err_t nvs_config_set_alarm_next_at(uint32_t wall) {
+    return hal_nvs_write_u32(NVS_KEY_ALARM_NEXT_AT, wall);
+}
+
 esp_err_t nvs_config_get_summer_start(char *buf, size_t len) {
     return get_str_with_default(NVS_KEY_SUMMER_START, buf, len, NVS_DEFAULT_SUMMER_START);
 }

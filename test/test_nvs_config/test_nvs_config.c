@@ -195,6 +195,110 @@ void test_alert_volume_missing_returns_default_and_roundtrip(void) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Alarm clock settings                                                 */
+/* ------------------------------------------------------------------ */
+
+void test_alarm_defaults(void) {
+    uint16_t v = 99;
+    uint32_t w = 99;
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_on(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_on(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_on(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_on(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_time(&v));
+    TEST_ASSERT_EQUAL_UINT16(700, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_time(&v));
+    TEST_ASSERT_EQUAL_UINT16(700, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_time(&v));
+    TEST_ASSERT_EQUAL_UINT16(700, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_time(&v));
+    TEST_ASSERT_EQUAL_UINT16(700, v);
+
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_tone(&v));
+    TEST_ASSERT_EQUAL_UINT16(TONE_MARIMBA, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_tone(&v));
+    TEST_ASSERT_EQUAL_UINT16(TONE_MARIMBA, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_tone(&v));
+    TEST_ASSERT_EQUAL_UINT16(TONE_MARIMBA, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_tone(&v));
+    TEST_ASSERT_EQUAL_UINT16(TONE_MARIMBA, v);
+
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_art(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_art(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_art(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_art(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_snooze_min(&v));
+    TEST_ASSERT_EQUAL_UINT16(9, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_ring_min(&v));
+    TEST_ASSERT_EQUAL_UINT16(2, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_rerings(&v));
+    TEST_ASSERT_EQUAL_UINT16(3, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_next(&v));
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_next_at(&w));
+    TEST_ASSERT_EQUAL_UINT32(0, w);
+}
+
+void test_alarm_roundtrip(void) {
+    uint16_t v = 0;
+    uint32_t w = 0;
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_hol_on(1));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_on(&v));
+    TEST_ASSERT_EQUAL_UINT16(1, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_sum_time(1530));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_time(&v));
+    TEST_ASSERT_EQUAL_UINT16(1530, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_we_tone(3));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_tone(&v));
+    TEST_ASSERT_EQUAL_UINT16(3, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_wd_art(15));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_art(&v));
+    TEST_ASSERT_EQUAL_UINT16(15, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_snooze_min(20));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_snooze_min(&v));
+    TEST_ASSERT_EQUAL_UINT16(20, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_ring_min(5));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_ring_min(&v));
+    TEST_ASSERT_EQUAL_UINT16(5, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_rerings(10));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_rerings(&v));
+    TEST_ASSERT_EQUAL_UINT16(10, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_next(630));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_next(&v));
+    TEST_ASSERT_EQUAL_UINT16(630, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_next_at(1800000000u));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_next_at(&w));
+    TEST_ASSERT_EQUAL_UINT32(1800000000u, w);
+}
+
+void test_alarm_keys_fit_nvs_and_are_distinct(void) {
+    const char *keys[] = {
+        NVS_KEY_ALARM_WD_ON,   NVS_KEY_ALARM_WD_TIME,  NVS_KEY_ALARM_WD_TONE,  NVS_KEY_ALARM_WD_ART,
+        NVS_KEY_ALARM_WE_ON,   NVS_KEY_ALARM_WE_TIME,  NVS_KEY_ALARM_WE_TONE,  NVS_KEY_ALARM_WE_ART,
+        NVS_KEY_ALARM_HOL_ON,  NVS_KEY_ALARM_HOL_TIME, NVS_KEY_ALARM_HOL_TONE, NVS_KEY_ALARM_HOL_ART,
+        NVS_KEY_ALARM_SUM_ON,  NVS_KEY_ALARM_SUM_TIME, NVS_KEY_ALARM_SUM_TONE, NVS_KEY_ALARM_SUM_ART,
+        NVS_KEY_ALARM_SNOOZE,  NVS_KEY_ALARM_RING,     NVS_KEY_ALARM_RERINGS,  NVS_KEY_ALARM_NEXT,
+        NVS_KEY_ALARM_NEXT_AT,
+    };
+    size_t n = sizeof keys / sizeof keys[0];
+    for (size_t i = 0; i < n; i++) {
+        TEST_ASSERT_TRUE(strlen(keys[i]) <= 15);
+        for (size_t j = i + 1; j < n; j++)
+            TEST_ASSERT_TRUE(strcmp(keys[i], keys[j]) != 0);
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* Runner                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -831,6 +935,9 @@ void test_init_defaults_does_not_seed_the_chore_free_keys(void) {
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_alarm_defaults);
+    RUN_TEST(test_alarm_roundtrip);
+    RUN_TEST(test_alarm_keys_fit_nvs_and_are_distinct);
     RUN_TEST(test_defaults_fingerprint_algorithm_pinned);
     RUN_TEST(test_init_defaults_writes_weekday_min);
     RUN_TEST(test_init_defaults_writes_weekend_min);
