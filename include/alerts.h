@@ -24,16 +24,19 @@ extern "C" {
 /* Returns true when a button dismissed the alert (vs. audio running out). */
 bool alert_run(alert_kind_t kind);
 
-/* The alarm-clock ring: loops `tone` (a tone_id_t) at `volume_pct` under an
-   amber NeoPixel pulse until a button or `cap_ms` runs out. B returns
+/* The alarm-clock ring: loops `tone` (a tone_id_t) at the configured alert
+   volume under an amber NeoPixel pulse until a button or `cap_ms` runs out.
+   Extends the awake failsafe by cap_ms plus a margin first (see
+   alerts_set_extend_awake). B returns
    ALARM_RES_SNOOZE and D returns ALARM_RES_DISMISS (D wins when both are
    pressed in the same poll); A and C are taken and dropped, never a
    dismiss. A press made before the call is drained. The cap is counted in
    100 ms polls, so it is approximate by the time one poll takes. Takes the
    captured tone, not the configured one: see alarm_ring_due(). */
-alarm_ring_result_t alert_run_alarm(int tone, int volume_pct, uint32_t cap_ms);
+alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms);
 
-/* Install the awake-failsafe extension the locate alarm needs. The
+/* Install the awake-failsafe extension the locate alarm and the alarm
+   ring need. The
    failsafe is an esp_timer handle owned by main.c with no module home, so
    the engine is handed a way to push it out rather than the handle
    itself. The real deadline is the first network window, since that is

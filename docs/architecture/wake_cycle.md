@@ -216,6 +216,6 @@ A one-shot `esp_timer` armed at boot forces a sleep after
 `CONFIG_MAGTAG_MAX_AWAKE_SEC` (180 s), so a hung radio or a stuck panel cannot
 drain the battery. It enters the same funnel, so the snapshot is still saved,
 but it first tells `ota_flow` that this sleep must not certify a new image.
-Only the locate alarm, an OTA download and a setup session may push it out
+Only the locate alarm, the alarm-clock ring, an OTA download and a setup session may push it out
 (S41). A setup session extends it to its own budget plus `SETUP_SESSION_TAIL_SEC`; if the failsafe
 still fires mid-session, it sleeps on the ordinary schedule and paints nothing.

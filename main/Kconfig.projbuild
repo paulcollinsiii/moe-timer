@@ -174,7 +174,10 @@ menu "MagTag Timer"
             Last-resort battery protection: if a wake is still running
             after this many seconds (WiFi driver hang, stuck BUSY line,
             firmware bug), the device saves the timer snapshot and forces
-            deep sleep. The longest legitimate wake is the final minute:
+            deep sleep. The locate alarm, an OTA download, a setup session
+            and the alarm-clock ring (its cap plus 60 s) push the deadline
+            out themselves and are not counted below. The longest other
+            legitimate wake is the final minute:
             the pre-event lead and render-grid wait (95 s), the expiry
             alarm (16.0 s at 5 cycles) or the break or bed-time alarm that
             can take its place, with their full refreshes, and the stats

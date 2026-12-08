@@ -167,6 +167,16 @@ bool alert_run(alert_kind_t kind) {
     }
 }
 
+/* Installed once at boot by main.c, which owns the esp_timer handle
+   behind it. NULL until then, and NULL for good if the install is ever
+   dropped — hence the guard and the warning at each use, which is the only
+   trace a forgotten install leaves. Used by locate and the alarm ring. */
+static void (*s_extend_awake)(int seconds);
+
+void alerts_set_extend_awake(void (*cb)(int seconds)) {
+    s_extend_awake = cb;
+}
+
 /* ---- the alarm-clock ring -------------------------------------------------
 
    Its own loop rather than a run_alert pattern: it rings until a CAP
@@ -175,28 +185,25 @@ bool alert_run(alert_kind_t kind) {
    It shares the audio task and the pulse teardown with run_alert. */
 
 #define ALARM_POLL_MS 100
-/* Phase 1: the existing pulse in amber. Phase 2 replaces it with the
-   ramp-tracked breathing. */
-#define ALARM_PULSE_R 255
-#define ALARM_PULSE_G 120
-#define ALARM_PULSE_B 0
+/* The awake failsafe is pushed out by the cap plus this, the way locate's is. */
+#define ALARM_EXTEND_MARGIN_SEC 60
 
 static int s_alarm_tone;
-static int s_alarm_volume;
 
-/* One pass of the captured tone at the captured volume. */
+/* One pass of the captured tone at the configured alert volume. */
 static void alarm_audio_once(void) {
-    audio_play_tone_at(s_alarm_tone, 1, s_alarm_volume);
+    audio_play_tone(s_alarm_tone, 1);
 }
 
+/* Phase 1: the existing pulse in amber (phase 2 replaces it with the
+   ramp-tracked breathing). Only the fields the ring reads are set: the cap
+   and the dismiss log are the loop's, not the pattern's. */
 static const alert_pattern_t ALERT_PAT_ALARM = {
-    .r = ALARM_PULSE_R,
-    .g = ALARM_PULSE_G,
-    .b = ALARM_PULSE_B,
+    .r = 255,
+    .g = 120,
+    .b = 0,
     .audio_fn = alarm_audio_once,
-    .max_poll_iters = 0, /* unused: the cap is the caller's */
     .task_name = "alarm",
-    .dismiss_log = "Alarm dismissed by button",
 };
 
 #define ALARM_BTN_ALL ((uint8_t)((1u << BTN_A) | (1u << BTN_B) | (1u << BTN_C) | (1u << BTN_D)))
@@ -214,12 +221,19 @@ static bool alarm_spawn_audio(void) {
     return true;
 }
 
-alarm_ring_result_t alert_run_alarm(int tone, int volume_pct, uint32_t cap_ms) {
+alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms) {
+    /* Before the first pulse, as in alert_run_locate: a ring the failsafe
+       has already cut short cannot be rescued by extending it afterwards.
+       s_extend_awake is installed by main.c; NULL is the same safe no-op. */
+    if (s_extend_awake != NULL) {
+        s_extend_awake((int)(cap_ms / 1000) + ALARM_EXTEND_MARGIN_SEC);
+    } else {
+        ESP_LOGW(TAG, "Alarm: no awake extender installed - ring may be cut short");
+    }
     s_alarm_tone = tone;
-    s_alarm_volume = volume_pct;
     s_alert_active = &ALERT_PAT_ALARM;
     buttons_take_pressed(); /* drain: a press from BEFORE the ring must not pre-answer it */
-    neopixel_alert_pulse_begin(ALARM_PULSE_R, ALARM_PULSE_G, ALARM_PULSE_B);
+    neopixel_alert_pulse_begin(ALERT_PAT_ALARM.r, ALERT_PAT_ALARM.g, ALERT_PAT_ALARM.b);
     bool audio_ok = alarm_spawn_audio();
     alarm_ring_result_t result = ALARM_RES_TIMEOUT;
     for (uint32_t i = 0; i < cap_ms / ALARM_POLL_MS; i++) {
@@ -254,16 +268,6 @@ alarm_ring_result_t alert_run_alarm(int tone, int volume_pct, uint32_t cap_ms) {
 }
 
 #define LOCATE_MAX_SEC 600
-
-/* Installed once at boot by main.c, which owns the esp_timer handle
-   behind it. NULL until then, and NULL for good if the install is ever
-   dropped — hence the guard and the warning below, which is the only
-   trace a forgotten install leaves. */
-static void (*s_extend_awake)(int seconds);
-
-void alerts_set_extend_awake(void (*cb)(int seconds)) {
-    s_extend_awake = cb;
-}
 
 void alert_run_locate(void) {
     ESP_LOGI(TAG, "Locate: alarming until dismissed (<= %d s)", LOCATE_MAX_SEC);
