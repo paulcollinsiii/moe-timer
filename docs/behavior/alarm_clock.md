@@ -157,6 +157,41 @@ starts and arrives after it, with the `snoozed`, `dismissed` or `missed` event
 that ends it. Anything that has to happen at the moment the alarm starts should
 trigger from the next alarm timestamp sensor, not from `ringing`.
 
+## The battery's night
+
+The device has no charger-sense pin, so it works out whether it is on power from
+the battery voltage it reads at the start of every wake (no extra reading, no
+extra wake). The reading counts as **on power** when it is at the top of charge
+(4150 mV or more) or has risen 30 mV or more since two wakes earlier, and as
+**off power** when it is below the top and has fallen that far. The verdict
+changes only when two consecutive wakes agree, so a reading flapping around
+4.15 V cannot flap it. Off-power wakes in between (a reading that has moved less
+than 30 mV) change nothing.
+
+**Both numbers are provisional pending a bench measurement.** They are the plan's
+starting values, named `BATT_ON_POWER_TOP_MV` and `BATT_ON_POWER_RISE_MV` in
+`include/battery_policy.h`. The owner settles them like this: log the battery
+millivolts (the `battery_mv` sensor) at every wake over a plug and unplug cycle, with the device waking every minute (a
+running timer does that). Note (1) the reading when idle and unplugged, (2) the
+step when the cable goes in and how it moves over the next ten minutes, (3) the
+plateau when the cell is full, (4) the step when it comes out, and (5) the
+largest wake-to-wake wobble with nothing changing. The top level must sit above
+(1) and (4) and at or below (3); the rise must clear (5) and still be reached by
+(2) within two wakes. If charging is too gentle to rise 30 mV in two wakes, only
+the top-of-charge test will fire, and a flat cell charging at 3.9 V will not be
+seen as on power.
+
+The device records the battery's state of charge when Bed Time engages and again
+when the next alarm starts ringing, and keeps the **overnight drop** of the last
+seven nights. A night spent on power (the charger hides the drain), or on which
+the charge rose, records nothing, and neither does an alarm on a day Bed Time did
+not engage. Two sensors follow it: `alarm_overnight_drain` (the latest night's
+drop, in percent) and `alarm_suggested_nag_pct`, the threshold those nights
+suggest: the Charge Me! level (10 %), plus the worst of the seven drops, plus a
+5 % margin, at most 100 (unknown until the first night is recorded). The history
+survives a reboot (it is kept in flash); the open night does not, so the night
+a firmware update lands records nothing.
+
 ## The timer screen
 
 The timer screen shows the next alarm in the battery row: a small bell and the

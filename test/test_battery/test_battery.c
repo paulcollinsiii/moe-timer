@@ -68,8 +68,100 @@ void test_policy_lock_hysteresis_releases_above_warn(void) {
     TEST_ASSERT_EQUAL(BATT_OK, battery_policy_evaluate(16, true));
 }
 
+/* ---- on-power inference (BENCH PENDING: the 4150 / 30 mV constants) ---- */
+
+/* Feed a run of boot-time readings through one state; returns the verdict after
+   the last. */
+static bool feed(batt_power_t *p, const uint16_t *mv, int n) {
+    bool on = false;
+    for (int i = 0; i < n; i++)
+        on = battery_policy_on_power(p, mv[i]);
+    return on;
+}
+
+void test_on_power_top_of_charge(void) {
+    batt_power_t p = {0};
+    /* One reading at the top of charge is only a candidate... */
+    TEST_ASSERT_FALSE(battery_policy_on_power(&p, 4160));
+    /* ...the second agreeing one latches it. */
+    TEST_ASSERT_TRUE(battery_policy_on_power(&p, 4155));
+    /* Just under the top, with nothing rising, is not it. */
+    batt_power_t q = {0};
+    const uint16_t flat[] = {4140, 4140, 4140, 4140};
+    TEST_ASSERT_FALSE(feed(&q, flat, 4));
+}
+
+void test_on_power_rising(void) {
+    batt_power_t p = {0};
+    /* A plug-in is a step then a plateau: two evaluations see the step (it is
+       measured across two wakes), so the verdict latches although the plateau
+       itself is flat. */
+    const uint16_t plug[] = {3900, 3900, 3980, 3985, 3990, 3990};
+    TEST_ASSERT_TRUE(feed(&p, plug, 6));
+    /* A slow drift under the noise floor never does. */
+    batt_power_t q = {0};
+    const uint16_t drift[] = {3900, 3910, 3920, 3930, 3925, 3935, 3920};
+    TEST_ASSERT_FALSE(feed(&q, drift, 7));
+}
+
+void test_on_power_needs_two_agreeing(void) {
+    /* Review Focus 4: one flap near 4.15 V changes nothing, in either direction. */
+    batt_power_t p = {0};
+    const uint16_t spike[] = {3900, 3900, 4160, 3900};
+    TEST_ASSERT_FALSE(feed(&p, spike, 4));
+    TEST_ASSERT_FALSE(p.on);
+    /* A reading that alternates across the line never latches. */
+    batt_power_t q = {0};
+    const uint16_t flap[] = {4160, 4100, 4160, 4100, 4160, 4100};
+    TEST_ASSERT_FALSE(feed(&q, flap, 6));
+    /* Latched on, one fall is not enough to drop it... */
+    batt_power_t r = {0};
+    const uint16_t up[] = {3900, 3900, 3980, 3985};
+    TEST_ASSERT_TRUE(feed(&r, up, 4));
+    TEST_ASSERT_TRUE(battery_policy_on_power(&r, 3940));
+    /* ...two are: the unplug reads as a fall twice running. */
+    TEST_ASSERT_FALSE(battery_policy_on_power(&r, 3900));
+    /* An unreadable ADC (0) is not a sample and moves nothing. */
+    batt_power_t s = {0};
+    const uint16_t on[] = {4160, 4160};
+    TEST_ASSERT_TRUE(feed(&s, on, 2));
+    TEST_ASSERT_TRUE(battery_policy_on_power(&s, 0));
+}
+
+/* ---- the suggested nag threshold ---- */
+
+void test_suggest_uses_worst_drop(void) {
+    const uint8_t drops[] = {6, 14, 9};
+    /* Charge Me! level (10) + worst drop (14) + margin (5). */
+    TEST_ASSERT_EQUAL_UINT8(BATT_LOCK_PCT + 14 + 5, battery_policy_suggest_nag_pct(drops, 3));
+    /* Clamped to 100. */
+    const uint8_t huge[] = {97};
+    TEST_ASSERT_EQUAL_UINT8(100, battery_policy_suggest_nag_pct(huge, 1));
+}
+
+void test_suggest_default_without_history(void) {
+    TEST_ASSERT_EQUAL_UINT8(25, battery_policy_suggest_nag_pct(NULL, 0));
+    const uint8_t drops[] = {9};
+    TEST_ASSERT_EQUAL_UINT8(25, battery_policy_suggest_nag_pct(drops, 0));
+}
+
+void test_drain_history_keeps_the_last_seven_nights(void) {
+    batt_drain_t h = {0};
+    for (uint8_t i = 1; i <= 9; i++)
+        battery_policy_drain_push(&h, i);
+    TEST_ASSERT_EQUAL_UINT8(BATT_DRAIN_NIGHTS, h.n);
+    TEST_ASSERT_EQUAL_UINT8(3, h.drop[0]); /* nights 1 and 2 fell off */
+    TEST_ASSERT_EQUAL_UINT8(9, h.drop[h.n - 1]);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_on_power_top_of_charge);
+    RUN_TEST(test_on_power_rising);
+    RUN_TEST(test_on_power_needs_two_agreeing);
+    RUN_TEST(test_suggest_uses_worst_drop);
+    RUN_TEST(test_suggest_default_without_history);
+    RUN_TEST(test_drain_history_keeps_the_last_seven_nights);
     RUN_TEST(test_full_at_and_above_4150);
     RUN_TEST(test_top_segment_interpolation);
     RUN_TEST(test_mid_segments_interpolation);

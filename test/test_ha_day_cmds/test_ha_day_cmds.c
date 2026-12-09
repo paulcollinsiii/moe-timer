@@ -8,6 +8,7 @@
    review, MINOR-3). */
 // clang-format off
 #include "../../main/alarm_event.c" /* the event names stats_json.c builds its event entity from */
+#include "../../main/battery_policy.c" /* the suggested nag threshold the stat payload carries */
 #include "../../main/stats_json.c"
 #include "../../main/ha_day_cmds.c"
 // clang-format on

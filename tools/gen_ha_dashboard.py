@@ -488,6 +488,16 @@ LEFT_OUT: dict[str, str] = {
         "the alarm clock's next ring (a timestamp sensor); the owner's tab has no alarm card yet, so it is "
         "read from the device page, and the Activity Log still lists it"
     ),
+    **{
+        k: (
+            f"the charge nag's {what} (a sensor the device only changes once a night); the owner's tab has no alarm "
+            f"card yet, so it is read from the device page next to the nag threshold control"
+        )
+        for k, what in (
+            ("alarm_overnight_drain", "latest overnight battery drop"),
+            ("alarm_suggested_nag_pct", "suggested nag threshold"),
+        )
+    },
     "alarm": (
         "the alarm clock's event entity (pre_alarm, ringing, snoozed, dismissed, missed), there for an "
         "automation to trigger on; the Activity Log lists each event"

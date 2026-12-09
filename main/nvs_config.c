@@ -322,6 +322,12 @@ esp_err_t nvs_config_get_alarm_card(void *buf, size_t *len) {
 esp_err_t nvs_config_set_alarm_card(const void *buf, size_t len) {
     return hal_nvs_write_blob(NVS_KEY_ALARM_CARD, buf, len);
 }
+esp_err_t nvs_config_get_alarm_drain(void *buf, size_t *len) {
+    return hal_nvs_read_blob(NVS_KEY_ALARM_DRAIN, buf, len);
+}
+esp_err_t nvs_config_set_alarm_drain(const void *buf, size_t len) {
+    return hal_nvs_write_blob(NVS_KEY_ALARM_DRAIN, buf, len);
+}
 esp_err_t nvs_config_get_alarm_led_color(char *buf, size_t len) {
     return get_str_with_default(NVS_KEY_ALARM_LED, buf, len, NVS_DEFAULT_ALARM_LED_COLOR);
 }

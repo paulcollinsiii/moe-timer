@@ -2803,7 +2803,10 @@ void test_config_registry_count_moves_with_the_discovery_schema(void) {
     int n = 0;
     (void)ha_config_fields(&n);
     TEST_ASSERT_EQUAL_INT(70, n);
-    /* 30 with the registry count at 70: alarm_card_min, how long the
+    /* 31 with the registry count at 70: the two charge-nag sensors, which are
+       ENTITIES rows (test_stats_json's joint pin records them), not registry
+       rows; this phase's settable rows follow in its second commit.
+       30 with the registry count at 70: alarm_card_min, how long the
        Good-morning card stays up (0 = no card). Bumped rather than folded into
        29: that version is already on this branch's history, so a device
        flashed from it would otherwise never be told.
@@ -2829,7 +2832,7 @@ void test_config_registry_count_moves_with_the_discovery_schema(void) {
        day_chores, and the battery's state_class), not editable fields —
        the mirror of v21, which moved this registry and left ENTITIES
        alone. test_stats_json's joint pin records that side. */
-    TEST_ASSERT_EQUAL_INT(30, STATS_JSON_DISC_SCHEMA_VER);
+    TEST_ASSERT_EQUAL_INT(31, STATS_JSON_DISC_SCHEMA_VER);
 }
 
 int main(void) {

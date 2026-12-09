@@ -109,6 +109,7 @@ add_host_test(test_alarm_card
     EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../lib/cJSON/cJSON.c
                ${CMAKE_CURRENT_SOURCE_DIR}/../main/config_validate.c
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../lib/cJSON)
+add_host_test(test_batt_night)
 add_host_test(test_alarm_ramp EXTRA_LIBS m) # the LED breath is a cosine
 add_host_test(test_lock_gate)
 add_host_test(test_buttons_policy)

@@ -3,7 +3,8 @@
 #include <unity.h>
 
 /* Single-TU compilation */
-#include "../../main/alarm_event.c" /* the event names the builder and the event entity share */
+#include "../../main/alarm_event.c"    /* the event names the builder and the event entity share */
+#include "../../main/battery_policy.c" /* the suggested nag threshold the payload carries */
 #include "../../main/stats_json.c"
 
 void setUp(void) {}
@@ -56,7 +57,8 @@ void test_stat_payload_exact(void) {
         "\"chores_left\":0,\"chores_done\":0,\"chore_ack\":[0,0,0],\"cfg_warn\":\"OK\","
         "\"ota_result\":\"\",\"ota_target\":\"\",\"ota_fails\":0,\"ota_dl_ms\":0,"
         "\"panics\":0,\"pphase\":\"\",\"pup_s\":0,\"pheap\":0,\"pstk_main\":0,\"pstk_net\":0,"
-        "\"heap\":0,\"heap_min\":0,\"stk_main\":0,\"stk_net\":0,\"nvs_free\":0,\"next_alarm\":0}",
+        "\"heap\":0,\"heap_min\":0,\"stk_main\":0,\"stk_net\":0,\"nvs_free\":0,\"next_alarm\":0,"
+        "\"drain\":-1,\"nag_sug\":-1}",
         buf);
     TEST_ASSERT_EQUAL_INT((int)strlen(buf), n);
 }
@@ -301,10 +303,11 @@ void test_discovery_entity_table_is_populated(void) {
        panic_stack_main, panic_stack_net,
        heap_free, heap_min, stack_main, stack_net, nvs_free,
        chores_left, chores_done, config_warning, screen_used_day,
-       day_chores, next_alarm, alarm (the event entity)
+       day_chores, next_alarm, alarm (the event entity),
+       alarm_overnight_drain, alarm_suggested_nag_pct
        + per extra slot: completions, day_runs, remaining, limit
        + per possible chore: chore_N */
-    TEST_ASSERT_EQUAL_INT(35 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
+    TEST_ASSERT_EQUAL_INT(37 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
 }
 
 /* THE BUMP, pinned to the table it describes.
@@ -320,8 +323,10 @@ void test_discovery_entity_table_is_populated(void) {
 void test_discovery_schema_version_moves_with_the_entity_table(void) {
     int count = 0;
     (void)stats_json_entities(&count);
-    TEST_ASSERT_EQUAL_INT(35 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
-    /* v29: + next_alarm (timestamp sensor) and alarm (the MQTT event entity),
+    TEST_ASSERT_EQUAL_INT(37 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
+    /* v31: + alarm_overnight_drain and alarm_suggested_nag_pct (ENTITIES 35 -> 37,
+       two sensors on the stat topic), the charge nag's sensors.
+       v29: + next_alarm (timestamp sensor) and alarm (the MQTT event entity),
        the two ENTITIES rows the count moved for.
 
        v24: count unchanged, cause outside ENTITIES — BUG-13's cmd_tpl on
@@ -357,7 +362,7 @@ void test_discovery_schema_version_moves_with_the_entity_table(void) {
        v29: + next_alarm and the alarm event (ENTITIES 33 -> 35) and alarm_lead_min.
        v28: + the twelve alarm ramp ha_config REGISTRY rows; ENTITIES unchanged.
        v27: + the sixteen alarm ha_config REGISTRY rows; ENTITIES unchanged. */
-    TEST_ASSERT_EQUAL_INT(30, STATS_JSON_DISC_SCHEMA_VER);
+    TEST_ASSERT_EQUAL_INT(31, STATS_JSON_DISC_SCHEMA_VER);
 }
 
 /* ---- the OTA leg of the stat payload ---- */
@@ -418,7 +423,7 @@ void test_stat_payload_null_ota_is_safe(void) {
     /* And the diagnostics leg. An empty pphase is the "no breadcrumb on
        file" reading, which is exactly what a NULL leg means. */
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"panics\":0,\"pphase\":\"\",\"pup_s\":0,\"pheap\":0"));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "\"nvs_free\":0,\"next_alarm\":0}"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"nvs_free\":0,\"next_alarm\":0,"));
 }
 
 /* ---- the alarm clock's leg: next alarm, and the event on its own topic ---- */
@@ -430,7 +435,7 @@ void test_stat_payload_carries_the_next_alarm_epoch(void) {
     stats_snapshot_t s = base_snapshot();
     s.next_alarm_wall = 1800000000u;
     stats_json_stat(buf, sizeof(buf), &s, &NO_OTA, &NO_DIAG);
-    TEST_ASSERT_NOT_NULL(strstr(buf, ",\"next_alarm\":1800000000}"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, ",\"next_alarm\":1800000000,"));
 }
 
 void test_alarm_event_json(void) {
@@ -465,13 +470,48 @@ void test_alarm_event_json_unknown_kind_is_empty(void) {
 /* The widest event line (every field at its u32 maximum, the longest state)
    against the buffer mqtt_ha.c builds it in (the shared payload buffer).
    Measured at the end of phase 3: 56 of 1280 B. (The stat payload's worst case
-   with next_alarm is 1065 of 1280 B, 214 B headroom.) */
+   with next_alarm is 1065 of 1280 B, 214 B headroom; with the overnight drain
+   and the suggestion, phase 5, 1091 of 1280 B, 188 B headroom.) */
 void test_alarm_event_json_worst_case_fits_the_publish_buffer(void) {
     char buf[STATS_JSON_PAYLOAD_MAX];
     const alarm_evt_t e = {.at = 4294967295u, .alarm = 4294967295u, .kind = ALARM_EVT_DISMISSED};
     const int n = stats_json_alarm_event(buf, sizeof(buf), &e);
     printf("alarm event worst case %d of %d B\n", n, (int)sizeof(buf));
     TEST_ASSERT_TRUE(n > 0 && n < 96);
+}
+
+/* The overnight drain and the threshold it suggests (the charge nag's sensors).
+   No recorded night is -1 for both, which the sensors render as unknown; with
+   history, drain is the LATEST night's drop and nag_sug is
+   battery_policy_suggest_nag_pct over all of them. */
+void test_stat_payload_carries_the_overnight_drain_and_the_suggestion(void) {
+    char buf[STATS_JSON_PAYLOAD_MAX];
+    stats_snapshot_t s = base_snapshot();
+    s.drain = (batt_drain_t){.n = 3, .drop = {6, 14, 9}};
+    stats_json_stat(buf, sizeof(buf), &s, &NO_OTA, &NO_DIAG);
+    TEST_ASSERT_NOT_NULL(strstr(buf, ",\"drain\":9,\"nag_sug\":29}"));
+    s.drain = (batt_drain_t){.n = 1, .drop = {0}}; /* a night that cost nothing is a reading, not "none" */
+    stats_json_stat(buf, sizeof(buf), &s, &NO_OTA, &NO_DIAG);
+    TEST_ASSERT_NOT_NULL(strstr(buf, ",\"drain\":0,\"nag_sug\":15}"));
+}
+
+void test_the_drain_sensors_render_none_when_unknown(void) {
+    const ha_entity_t *d = find_entity("alarm_overnight_drain");
+    const ha_entity_t *g = find_entity("alarm_suggested_nag_pct");
+    TEST_ASSERT_NOT_NULL(d);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_EQUAL_STRING("%", d->unit);
+    TEST_ASSERT_EQUAL_STRING("%", g->unit);
+    TEST_ASSERT_EQUAL_STRING("stat", d->topic_suffix);
+    TEST_ASSERT_EQUAL_STRING("stat", g->topic_suffix);
+    TEST_ASSERT_NOT_NULL(strstr(d->tpl, "value_json.drain"));
+    TEST_ASSERT_NOT_NULL(strstr(g->tpl, "value_json.nag_sug"));
+    TEST_ASSERT_NOT_NULL(strstr(d->tpl, "'None'"));
+    TEST_ASSERT_NOT_NULL(strstr(g->tpl, "'None'"));
+    /* A figure the device only changes once a night must not blank when it is
+       quiet: no expiry. */
+    TEST_ASSERT_EQUAL_INT(0, d->expire_after);
+    TEST_ASSERT_EQUAL_INT(0, g->expire_after);
 }
 
 void test_next_alarm_sensor_zero_is_unknown(void) {
@@ -599,6 +639,8 @@ void test_stat_payload_worst_case_fits_the_publish_buffer(void) {
     s.chore_acked = 0xFF;
     s.chore_free_bad = 0xFF;
     s.next_alarm_wall = 4294967295u;
+    s.drain = (batt_drain_t){.n = BATT_DRAIN_NIGHTS,
+                             .drop = {255, 255, 255, 255, 255, 255, 255}}; /* "drain":255,"nag_sug":100 */
 
     ota_stat_t ota = {.fails = 65535, .dl_ms = 4294967295u};
     memset(ota.result, '\\', sizeof(ota.result) - 1);
@@ -713,7 +755,7 @@ void test_stat_payload_carries_the_panic_fields(void) {
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"pstk_main\":3500,\"pstk_net\":1200"));
     TEST_ASSERT_NOT_NULL(strstr(
         buf,
-        "\"heap\":88000,\"heap_min\":60000,\"stk_main\":4000,\"stk_net\":2100,\"nvs_free\":190,\"next_alarm\":0}"));
+        "\"heap\":88000,\"heap_min\":60000,\"stk_main\":4000,\"stk_net\":2100,\"nvs_free\":190,\"next_alarm\":0,"));
 }
 
 /* The phase label is produced by panic_diag.c from a fixed literal map,
@@ -1769,6 +1811,8 @@ int main(void) {
     RUN_TEST(test_alarm_event_json_names_every_kind);
     RUN_TEST(test_alarm_event_json_unknown_kind_is_empty);
     RUN_TEST(test_alarm_event_json_worst_case_fits_the_publish_buffer);
+    RUN_TEST(test_stat_payload_carries_the_overnight_drain_and_the_suggestion);
+    RUN_TEST(test_the_drain_sensors_render_none_when_unknown);
     RUN_TEST(test_next_alarm_sensor_zero_is_unknown);
     RUN_TEST(test_alarm_event_entity_discovery);
     RUN_TEST(test_only_the_event_row_declares_event_types);

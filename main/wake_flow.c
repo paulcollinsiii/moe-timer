@@ -8,6 +8,7 @@
 #include "alerts.h"
 #include "app_state.h"
 #include "audio.h"
+#include "batt_night.h"
 #include "battery.h"
 #include "bedtime.h"
 #include "button_actions.h"
@@ -3000,6 +3001,7 @@ static void stats_collect(stats_snapshot_t *out) {
         .next_alarm_wall = s_alarm_wake_wall, /* the marker's value: the wake's one alarm compute */
     };
     app_state_stats(&in, hal_time_now(), out);
+    (void)batt_night_history(&out->drain);
     out->alarm_evt = s_alarm.evt; /* a copy: the window publishes it, the join hook drops what it sent */
     s_evt_posted = out->alarm_evt;
 }
@@ -3805,6 +3807,8 @@ static void wake_flow_alarm_step(time_t *now) {
         return;
     }
     lock_gate_bedtime_release_for_alarm(); /* the same wake's bed-time gate re-engages it if it still applies */
+    batt_night_alarm(); /* the night's drain, from this wake's boot reading: before the sound and lights load the cell
+                         */
     /* A running timer stops for the alarm. One already at or past its expiry
        wall is left for the tick to expire, so the expiry folds into this ring
        (wake_flow_fire_expiry_alert) instead of reading as a pause at 0. */

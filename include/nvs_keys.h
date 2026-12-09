@@ -72,6 +72,8 @@
    stored card itself (an alarm_card_t blob, alarm_card.h). */
 #define NVS_KEY_ALARM_CARD_MIN "al_cmin"
 #define NVS_KEY_ALARM_CARD "al_card"
+/* The last nights' overnight battery drops (a batt_drain_t blob, battery_policy.h). */
+#define NVS_KEY_ALARM_DRAIN "al_drain"
 /* Next-alarm override: HHMM as set (0 = none), and the epoch it resolved to. */
 #define NVS_KEY_ALARM_NEXT "al_next"
 #define NVS_KEY_ALARM_NEXT_AT "al_next_at"

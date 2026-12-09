@@ -220,6 +220,21 @@ int battery_percent_from_mv(int mv) {
     return (mv - GATE_MV_OFFSET) / 10;
 }
 
+/* The night's bookkeeping (batt_night.c) is its own suite's business; here only
+   WHEN the gate hands it a reading, and when it opens the night, is pinned. */
+static int gate_night_samples;
+static int gate_night_last_mv;
+static int gate_night_beds;
+
+void batt_night_sample(int mv) {
+    gate_night_samples++;
+    gate_night_last_mv = mv;
+}
+
+void batt_night_bed(void) {
+    gate_night_beds++;
+}
+
 timer_state_t timer_get_state(void) {
     return gate_timer_state;
 }
@@ -498,6 +513,9 @@ void setUp(void) {
     gate_sleep_calls = 0;
     gate_sleep_mode = WAKE_SLEEP_NORMAL;
     gate_batt_pct = 80;
+    gate_night_samples = 0;
+    gate_night_last_mv = 0;
+    gate_night_beds = 0;
     gate_timer_state = TIMER_IDLE;
     gate_break_active = false;
     gate_alert_dismissed = false;
@@ -601,6 +619,28 @@ void test_healthy_battery_leaves_the_wake_alone(void) {
     TEST_ASSERT_FALSE(gate_run(gate_body_check_charge));
     TEST_ASSERT_FALSE(lock_gate_charge_locked());
     TEST_ASSERT_EQUAL_INT(0, gate_log_n);
+}
+
+/* Every wake's one battery reading is the night's sample (the on-power
+   inference and the overnight drain live off it): the gate hands it over on the
+   healthy path and on the locking one alike, and takes no second ADC read. */
+void test_the_wake_reading_is_the_nights_sample(void) {
+    gate_batt_pct = 80;
+    TEST_ASSERT_FALSE(gate_run(gate_body_check_charge));
+    TEST_ASSERT_EQUAL_INT(1, gate_night_samples);
+    TEST_ASSERT_EQUAL_INT(80 * 10 + GATE_MV_OFFSET, gate_night_last_mv);
+    gate_batt_pct = 8;
+    TEST_ASSERT_TRUE(gate_run(gate_body_check_charge));
+    TEST_ASSERT_EQUAL_INT(2, gate_night_samples);
+    TEST_ASSERT_EQUAL_INT(8 * 10 + GATE_MV_OFFSET, gate_night_last_mv);
+}
+
+/* Bed Time engaging opens the night, whichever door it came through. */
+void test_a_bedtime_engage_opens_the_night(void) {
+    gate_set_now(gate_at(20, 30));
+    gate_body_alert = false;
+    TEST_ASSERT_TRUE(gate_run(gate_body_engage));
+    TEST_ASSERT_EQUAL_INT(1, gate_night_beds);
 }
 
 /* The WARN band badges the progress bar; it must not lock. 15% is the top
@@ -2419,6 +2459,8 @@ int main(void) {
     RUN_TEST(test_a_bedtime_release_by_edit_in_the_window_ends_the_bedtime_episode_once);
     RUN_TEST(test_a_bedtime_engaged_again_after_release_ends_nothing_until_it_releases);
     RUN_TEST(test_healthy_battery_leaves_the_wake_alone);
+    RUN_TEST(test_the_wake_reading_is_the_nights_sample);
+    RUN_TEST(test_a_bedtime_engage_opens_the_night);
     RUN_TEST(test_warn_band_does_not_lock);
     RUN_TEST(test_lock_band_engages_and_ends_the_wake);
     RUN_TEST(test_running_timer_is_paused_before_the_charge_me_paint);

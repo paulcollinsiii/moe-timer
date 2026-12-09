@@ -145,6 +145,7 @@ idf_component_register(
         "alarm_ring.c"
         "alarm_event.c"
         "alarm_card.c"
+        "batt_night.c"
         "alarm_ramp.c"
         "lock_gate.c"
         "chores.c"

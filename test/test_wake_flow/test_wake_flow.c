@@ -175,6 +175,8 @@ typedef enum {
     EV_ALARM_RELEASE,
     EV_ALARM_SCREEN,
     EV_ALARM_RING,
+    /* the overnight battery drain closed for an alarm about to ring */
+    EV_NIGHT_CLOSED,
     /* the Good-morning card painted */
     EV_CARD,
 } flow_event_t;
@@ -2287,6 +2289,19 @@ alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms, const alarm_look_
     return flow_alarm_ring_hook(tone, cap_ms);
 }
 
+/* The overnight drain's close (batt_night.c, its own suite): only WHEN the ring
+   asks for it is pinned here. */
+void batt_night_alarm(void) {
+    flow_log_push(EV_NIGHT_CLOSED);
+}
+
+static batt_drain_t flow_night_history; /* what the NVS blob holds; zero = none */
+
+bool batt_night_history(batt_drain_t *out) {
+    *out = flow_night_history;
+    return out->n != 0;
+}
+
 /* display_alarm: every paint, with the art and the snoozed flag it was given. */
 #define FLOW_ALARM_SHOTS_MAX 8
 static display_alarm_t flow_alarm_shot[FLOW_ALARM_SHOTS_MAX];
@@ -2621,6 +2636,7 @@ void setUp(void) {
     tzset();
     mock_time_reset();
     flow_log_n = 0;
+    memset(&flow_night_history, 0, sizeof flow_night_history);
     memset(flow_art_ends, 0, sizeof flow_art_ends);
     memset(flow_art_end_log_pos, 0, sizeof flow_art_end_log_pos);
     flow_break_running = false;
@@ -14975,6 +14991,24 @@ void test_alarm_rings_on_tick_at_alarm_minute(void) {
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 86400u, s_alarm_wake_wall);
 }
 
+/* The night's battery drain closes when a ring is about to start (once per ring:
+   batt_night_alarm is idempotent, so a snooze re-ring may ask again), before
+   the sound and the lights load the cell; an alarm a lock silences does not ask. */
+void test_a_ring_closes_the_overnight_drain_before_it_starts(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_NIGHT_CLOSED));
+    TEST_ASSERT_TRUE(flow_log_at(EV_NIGHT_CLOSED) < flow_log_at(EV_ALARM_RING));
+}
+
+void test_an_alarm_a_lock_silences_leaves_the_night_open(void) {
+    flow_alarm_weekday(645);
+    flow_sleep_mode_answer = WAKE_SLEEP_CONFIG_ERR;
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_NIGHT_CLOSED));
+}
+
 /* The ring paints the day type of ITS date and the clock. */
 void test_alarm_screen_carries_day_type_and_time(void) {
     flow_alarm_weekday(645);
@@ -15822,6 +15856,16 @@ void test_the_stats_snapshot_carries_the_queue_and_the_next_alarm(void) {
     TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_PRE_ALARM, flow_posted_snap.alarm_evt.ev[0].kind);
 }
 
+/* ...and the overnight drain history, read when the snapshot is built (the
+   window must not ask NVS for it later, on the network task). */
+void test_the_stats_snapshot_carries_the_overnight_drain(void) {
+    flow_night_history = (batt_drain_t){.n = 2, .drop = {12, 20}};
+    flow_window_active = true;
+    wake_flow_post_stats_snapshot();
+    TEST_ASSERT_EQUAL_UINT8(2, flow_posted_snap.drain.n);
+    TEST_ASSERT_EQUAL_UINT8(20, flow_posted_snap.drain.drop[1]);
+}
+
 /* BED TIME STAYS OFF WHILE THE INSTANCE IS UNHANDLED. Bed 22:00, alarm 23:30,
    snoozed: the next minute tick must not re-engage Bed Time (a repaint, a lock
    window and a buttonless sleep), or D could never dismiss. */
@@ -16213,6 +16257,8 @@ void test_the_download_is_told_about_the_alarm_before_it_runs(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_alarm_rings_on_tick_at_alarm_minute);
+    RUN_TEST(test_a_ring_closes_the_overnight_drain_before_it_starts);
+    RUN_TEST(test_an_alarm_a_lock_silences_leaves_the_night_open);
     RUN_TEST(test_alarm_screen_carries_day_type_and_time);
     RUN_TEST(test_alarm_screen_names_the_day_type_of_the_instances_own_date);
     RUN_TEST(test_alarm_does_not_ring_early_or_when_off);
@@ -16275,6 +16321,7 @@ int main(void) {
     RUN_TEST(test_config_applied_keeps_an_event_made_after_the_snapshot);
     RUN_TEST(test_a_failed_window_stops_the_event_flush_trigger);
     RUN_TEST(test_the_stats_snapshot_carries_the_queue_and_the_next_alarm);
+    RUN_TEST(test_the_stats_snapshot_carries_the_overnight_drain);
     RUN_TEST(test_a_snooze_under_bedtime_holds_bedtime_off_until_it_is_handled);
     RUN_TEST(test_a_dropped_snoozed_instance_lifts_the_bedtime_hold);
     RUN_TEST(test_other_buttons_while_snoozed_keep_their_meaning);

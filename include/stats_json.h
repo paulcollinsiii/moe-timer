@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "alarm_event.h"     /* alarm_evt_t, the event names */
+#include "battery_policy.h"  /* batt_drain_t */
 #include "chores.h"          /* CHORE_NAME_MAX / CHORE_NAME_BUF — the chore_N display names */
 #include "config_validate.h" /* CFG_BOUND_OTA_* — the stored OTA widths */
 #include "timer.h"           /* TIMER_EXTRA_SLOTS */
@@ -94,6 +95,10 @@ typedef struct stats_snapshot {
        many to drop, so a window that fails loses none. */
     uint32_t next_alarm_wall;
     alarm_evt_queue_t alarm_evt;
+    /* The overnight battery drops (battery_policy.h), zero = none recorded.
+       Published as "drain" (the latest night's, percent) and "nag_sug" (the nag
+       threshold they suggest), both -1 when there is no history. */
+    batt_drain_t drain;
 } stats_snapshot_t;
 
 /* The OTA leg of the stat payload, and the reason it is a SEPARATE
@@ -451,8 +456,14 @@ typedef struct {
    v30: + the settable alarm_card_min (how long the Good-morning card stays
         up after a dismissal, 0 = no card), one more ha_config row, 69 -> 70.
         A new number, not folded into v29: v29 is already in this branch's
-        history, so a device flashed from it would never be told. */
-#define STATS_JSON_DISC_SCHEMA_VER 30
+        history, so a device flashed from it would never be told.
+
+   v31: + the charge nag's two read-only sensors, ENTITIES rows 35 -> 37:
+        alarm_overnight_drain (the latest night's battery drop, percent) and
+        alarm_suggested_nag_pct (the nag threshold that drop history suggests),
+        both on the stat topic, which gains "drain" and "nag_sug" (-1 = none
+        recorded, rendered "None"). One bump for the whole charge-nag phase. */
+#define STATS_JSON_DISC_SCHEMA_VER 31
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).
    Named here because stats_json_stat is what can outgrow it, and a stat

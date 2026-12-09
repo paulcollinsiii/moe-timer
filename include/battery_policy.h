@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Low-battery policy (pure, host-tested). Two tiers below normal:
    - WARN (<= 15%): the main layout's progress bar carries a
@@ -24,6 +25,59 @@ typedef enum {
 } batt_policy_t;
 
 batt_policy_t battery_policy_evaluate(int pct, bool currently_locked);
+
+/* ---- "is it on power?" and the overnight drain (the alarm clock's charge nag) ----
+
+   There is no charge-sense pin: the only power signal is the battery voltage on
+   GPIO 4, so "on power" is INFERRED, from a reading taken at the start of every wake.
+
+   PROVISIONAL PENDING BENCH. Both constants are the plan's starting values, not
+   measurements. The owner settles them by logging mV over a plug/unplug cycle
+   (docs/behavior/alarm_clock.md, "Bench").
+
+   - BATT_ON_POWER_TOP_MV: a LiPo on a charger sits at its ~4.15-4.2 V ceiling,
+     which a discharging cell reaches only briefly after unplugging.
+   - BATT_ON_POWER_RISE_MV: the noise floor. A reading that has moved this far
+     up (or down) since TWO wakes earlier is a trend, not noise. Two wakes, not
+     one, so a plug-in step (one big jump, then a plateau) is seen by two
+     consecutive evaluations. */
+#define BATT_ON_POWER_TOP_MV 4150
+#define BATT_ON_POWER_RISE_MV 30
+
+/* The inference's whole state; RTC-resident in the firmware (batt_night.c), so
+   the zero state means "no history, not on power". */
+typedef struct {
+    uint16_t mv_old;  /* the reading two wakes ago, 0 = none */
+    uint16_t mv_last; /* the reading one wake ago, 0 = none */
+    int8_t last_ev;   /* the previous evaluation's evidence: +1 on power, -1 off, 0 none */
+    uint8_t on;       /* the latched verdict */
+} batt_power_t;
+
+/* Fold in this wake's reading (mv <= 0 is a failed ADC read: not a sample, and
+   nothing moves) and return the latched verdict. The evidence of one evaluation
+   is +1 at the top of charge or rising >= RISE since two wakes ago, -1 when
+   below the top and falling that far, and 0 otherwise (hold). The verdict
+   changes ONLY when two consecutive evaluations agree against it (Review Focus
+   4: a reading flapping around 4.15 V must not flap the nag). */
+bool battery_policy_on_power(batt_power_t *p, int mv_now);
+
+/* The nag threshold the overnight drain suggests: the Charge Me! level, the
+   worst of the last `n` overnight drops (percent), and a margin, clamped to 100;
+   BATT_NAG_DEFAULT_PCT with no history (n == 0, drops may then be NULL). */
+#define BATT_NAG_DEFAULT_PCT 25
+#define BATT_NAG_MARGIN_PCT 5
+uint8_t battery_policy_suggest_nag_pct(const uint8_t *drops, int n);
+
+/* The last BATT_DRAIN_NIGHTS overnight drops, oldest first; drop[n - 1] is the
+   latest. Stored whole as an NVS blob (batt_night.c). */
+#define BATT_DRAIN_NIGHTS 7
+typedef struct {
+    uint8_t n;
+    uint8_t drop[BATT_DRAIN_NIGHTS];
+} batt_drain_t;
+
+/* Append a night; a full history forgets its oldest. */
+void battery_policy_drain_push(batt_drain_t *h, uint8_t drop);
 
 #ifdef __cplusplus
 }

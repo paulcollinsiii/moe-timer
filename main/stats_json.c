@@ -131,7 +131,12 @@ int stats_json_stat(char *buf, size_t len, const stats_snapshot_t *s, const ota_
                (unsigned)((diag != NULL) ? diag->stack_net : 0), (unsigned)((diag != NULL) ? diag->nvs_free : 0));
     /* The alarm clock's leg, appended last as fields only ever append: the
        earliest upcoming ring as an epoch, 0 = none armed. */
-    pos = jcat(buf, len, pos, ",\"next_alarm\":%lu}", (unsigned long)s->next_alarm_wall);
+    pos = jcat(buf, len, pos, ",\"next_alarm\":%lu", (unsigned long)s->next_alarm_wall);
+    /* The overnight drain: the latest night's drop and the nag threshold the
+       history suggests, -1 for both before the first night. */
+    const int nights = s->drain.n > BATT_DRAIN_NIGHTS ? 0 : s->drain.n;
+    pos = jcat(buf, len, pos, ",\"drain\":%d,\"nag_sug\":%d}", nights ? s->drain.drop[nights - 1] : -1,
+               nights ? battery_policy_suggest_nag_pct(s->drain.drop, nights) : -1);
     return pos;
 }
 
@@ -517,6 +522,18 @@ static const ha_entity_t ENTITIES[] = {
        reading. */
     {"event", "alarm", "Alarm", NULL, NULL, "{{ {'event_type': value_json.state} | tojson }}", "alarm", 0, false, NULL,
      NULL, NULL},
+    /* The charge nag's two figures (v31). The latest overnight battery drop and
+       the nag threshold the last nights suggest, from the stat payload, where -1
+       (no night recorded yet) renders "None" so HA shows unknown, as next_alarm
+       does. No expiry: the device changes them once a night, so a quiet device
+       must not blank them. No state_class: only the graphed rows declare one
+       (test_only_the_graphed_rows_declare_a_state_class), and a once-a-night
+       figure is better in the logbook. Primary, not Diagnostic: the suggestion
+       is what a parent adopts next to the nag threshold control. */
+    {"sensor", "alarm_overnight_drain", "Overnight battery drain", "%", NULL,
+     "{{ value_json.drain if value_json.drain | int(-1) >= 0 else 'None' }}", "stat", 0, false, NULL, NULL, NULL},
+    {"sensor", "alarm_suggested_nag_pct", "Suggested nag threshold", "%", NULL,
+     "{{ value_json.nag_sug if value_json.nag_sug | int(-1) >= 0 else 'None' }}", "stat", 0, false, NULL, NULL, NULL},
 };
 
 const ha_entity_t *stats_json_entities(int *count) {

@@ -1,0 +1,140 @@
+#include <string.h>
+#include <unity.h>
+
+/* Single-TU: the night's bookkeeping over the real SoC curve, the real
+   policy and the real nvs_config.c on the mock NVS. */
+// clang-format off
+#include "../../main/batt_night.c"
+#include "../../main/battery_policy.c"
+#include "../../main/battery_soc.c"
+#include "../../main/nvs_config.c"
+#include "mock_hal_nvs.c"
+#include "mock_hal_time.c"
+// clang-format on
+
+/* mV -> percent on the curve: 3950 -> 80, 3800 -> 55, 3650 -> 35, 4200 -> 100. */
+
+void setUp(void) {
+    mock_nvs_reset();
+    memset(&s_power, 0, sizeof s_power);
+    s_bed_soc = 0;
+    s_bed_set = false;
+}
+void tearDown(void) {}
+
+static void night(int bed_mv, int alarm_mv) {
+    batt_night_sample(bed_mv);
+    batt_night_bed();
+    batt_night_sample(alarm_mv);
+    batt_night_alarm();
+}
+
+void test_night_records_the_drop_at_the_alarm(void) {
+    night(3950, 3800); /* 80% -> 55% */
+    batt_drain_t h;
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(1, h.n);
+    TEST_ASSERT_EQUAL_UINT8(25, h.drop[0]);
+}
+
+void test_night_history_accumulates_across_nights(void) {
+    night(3950, 3800);
+    night(3800, 3650); /* 55 -> 35 */
+    batt_drain_t h;
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(2, h.n);
+    TEST_ASSERT_EQUAL_UINT8(25, h.drop[0]);
+    TEST_ASSERT_EQUAL_UINT8(20, h.drop[1]);
+}
+
+void test_night_is_closed_once(void) {
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(3800);
+    batt_night_alarm();
+    batt_night_alarm(); /* a snooze ring, a second alarm the same morning */
+    batt_drain_t h;
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(1, h.n);
+}
+
+void test_night_without_bed_time_records_nothing(void) {
+    batt_night_sample(3950);
+    batt_night_sample(3800);
+    batt_night_alarm(); /* an alarm on a day Bed Time never engaged */
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_INT(0, mock_nvs_write_count(NVS_KEY_ALARM_DRAIN));
+}
+
+void test_night_on_power_hides_the_drain(void) {
+    batt_night_sample(3950);
+    batt_night_bed();
+    /* Plugged in overnight: the cell is full at the alarm. Two readings at the
+       top latch "on power", and a rise is no drain anyway. */
+    batt_night_sample(4200);
+    batt_night_sample(4200);
+    batt_night_alarm();
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    /* ...and the night is closed, so a later ring does not pair with it. */
+    batt_night_sample(3800);
+    batt_night_alarm();
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+}
+
+void test_night_on_power_hides_a_drop_too(void) {
+    /* Charging at the bench level but the cell still lower than at bed time
+       (it was on a weak charger): on power, so no drop is recorded. */
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(3700);
+    batt_night_sample(3700);
+    batt_night_sample(3780); /* rising 80 mV over two wakes: +1 */
+    batt_night_sample(3850); /* +1 again: latched on power */
+    batt_night_alarm();
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+}
+
+void test_night_failed_reads_are_not_samples(void) {
+    batt_night_bed(); /* never read: no night */
+    batt_night_sample(0);
+    batt_night_sample(-5);
+    batt_night_bed();
+    batt_night_alarm();
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    /* A failed read at the alarm uses the last good one. */
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(3800);
+    batt_night_sample(0);
+    batt_night_alarm();
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(25, h.drop[0]);
+}
+
+void test_night_unreadable_history_is_replaced_not_extended(void) {
+    const uint8_t junk[] = {200, 1, 2, 3};
+    hal_nvs_write_blob(NVS_KEY_ALARM_DRAIN, junk, sizeof junk);
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(0, h.n);
+    night(3950, 3800);
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(1, h.n);
+}
+
+int main(void) {
+    UNITY_BEGIN();
+    RUN_TEST(test_night_records_the_drop_at_the_alarm);
+    RUN_TEST(test_night_history_accumulates_across_nights);
+    RUN_TEST(test_night_is_closed_once);
+    RUN_TEST(test_night_without_bed_time_records_nothing);
+    RUN_TEST(test_night_on_power_hides_the_drain);
+    RUN_TEST(test_night_on_power_hides_a_drop_too);
+    RUN_TEST(test_night_failed_reads_are_not_samples);
+    RUN_TEST(test_night_unreadable_history_is_replaced_not_extended);
+    return UNITY_END();
+}

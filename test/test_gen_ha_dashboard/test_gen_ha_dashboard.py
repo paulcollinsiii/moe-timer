@@ -453,6 +453,8 @@ sections:
             - select.magtag_1a0a5c_tone_chores
             - select.magtag_1a0a5c_tone_expiry
             - sensor.magtag_1a0a5c_active_timer
+            - sensor.magtag_1a0a5c_alarm_overnight_drain
+            - sensor.magtag_1a0a5c_alarm_suggested_nag_pct
             - sensor.magtag_1a0a5c_battery
             - sensor.magtag_1a0a5c_battery_mv
             - sensor.magtag_1a0a5c_break_remaining
@@ -720,7 +722,8 @@ class TestCoverage(unittest.TestCase):
 
     def test_left_out_is_exactly_the_owners_list(self):
         self.assertEqual(set(g.LEFT_OUT), {f"limit_{n}" for n in g.SLOTS} | {f"chore_{n}" for n in g.CHORES}
-                         | {"screen_used_day", "day_chores", "next_alarm", "alarm"} | set(g.ALARM_KEYS))
+                         | {"screen_used_day", "day_chores", "next_alarm", "alarm", "alarm_overnight_drain",
+                            "alarm_suggested_nag_pct"} | set(g.ALARM_KEYS))
         # the alarm controls are exactly the firmware's CFG_GROUP_ALARM registry
         # rows, read the way the generator reads a row (its key is the first
         # argument, its group the last), not by a loose name match

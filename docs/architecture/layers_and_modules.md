@@ -64,7 +64,8 @@ on hardware only.
 | `sleep_plan` | Sleep length (minute grid, sync lead, event lead, a second break event), the lock sleep that overrides it, and the two setup sleeps (1 s, and none) | `test_sleep_plan` |
 | `bedtime` | Bed Time: time validation, window test, whether an engage alerts, whether a break would cross it | `test_bedtime` |
 | `quiet_hours` | Minutes-of-day window math, including windows that wrap midnight | `test_quiet_hours` |
-| `battery_policy` | Low-battery tiers: warn at 15 %, charge lock at 10 % with release above 15 % | `test_battery` |
+| `battery_policy` | Low-battery tiers: warn at 15 %, charge lock at 10 % with release above 15 %; the on-power inference and the suggested nag threshold | `test_battery` |
+| `batt_night` | The battery's night: the RTC-resident on-power state fed by each wake's boot reading, and the overnight drain recorded between Bed Time and the alarm | `test_batt_night` |
 | `battery_soc` | LiPo voltage to state of charge | `test_battery` |
 | `chores` | Chore ticks as a bit mask, the list hash that clears them on an edit, the withheld time and its release | `test_chores` |
 | `button_actions` | What a press of A, B or a chore button does, and the allocation a start receives | `test_button_actions` |

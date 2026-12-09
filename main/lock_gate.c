@@ -5,6 +5,7 @@
 #include "lock_gate.h"
 
 #include "alerts.h"
+#include "batt_night.h"
 #include "battery.h"
 #include "battery_policy.h"
 #include "bedtime.h"
@@ -202,7 +203,9 @@ wake_render_t lock_gate_promote_render(wake_render_t wr) {
 /* ---- battery charge lock ---------------------------------------------- */
 
 void lock_gate_check_charge(void) {
-    int pct = battery_percent_from_mv(battery_read_mv());
+    const int mv = battery_read_mv();
+    batt_night_sample(mv); /* this wake's one reading: the on-power inference and the overnight drain */
+    int pct = battery_percent_from_mv(mv);
     batt_policy_t pol = battery_policy_evaluate(pct, s_charge_locked);
     if (pol != BATT_LOCK) {
         if (s_charge_locked) {
@@ -403,6 +406,7 @@ bool lock_gate_bedtime_held(void) {
 
 void lock_gate_bedtime_engage(time_t now, bool alert) {
     s_bedtime_locked = true;
+    batt_night_bed(); /* the night's starting charge, for the overnight drain */
     /* Read once, into a local, BEFORE the log rather than inside its
        argument list: ESP_LOGx wraps its arguments in a compile-time level
        guard, so an inline call stops happening entirely at a level where
