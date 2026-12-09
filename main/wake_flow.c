@@ -136,6 +136,10 @@ static display_screen_t render_action_result(button_id_t btn, timer_state_t befo
 static display_screen_t render_action_result_as(button_id_t btn, timer_state_t before, time_t now,
                                                 bool selection_changed, bool break_end_on_glass);
 
+/* The Good-morning card, when this wake owes it: paints it (once) and says so.
+   A button wake's render calls it in place of the timer screen. */
+static bool wake_flow_card_paint_due(time_t now);
+
 /* The post-join repaint, shared by finish_action_and_render_painting and the owed
    publish window (both defined below). `shown` is the screen the paint
    before the join built its frame for, meaningful only when `have_shown`. */
@@ -3108,7 +3112,9 @@ static display_screen_t render_action_result_as(button_id_t btn, timer_state_t b
         ESP_LOGI(TAG, "button %d: state %d -> %d, %s refresh", (int)btn, (int)before, (int)after,
                  (force_full || bwr == WAKE_RENDER_FULL) ? "full" : "partial");
         wake_flow_show_status_leds(); /* resulting state, lit until sleep */
-        if (force_full || bwr == WAKE_RENDER_FULL) {
+        if (wake_flow_card_paint_due(now)) {
+            /* a D dismissal: the card IS this paint, one full refresh and not two */
+        } else if (force_full || bwr == WAKE_RENDER_FULL) {
             display_full_refresh(&st);
         } else {
             display_update(&st); /* partial cadence: every Nth is promoted */
@@ -3242,7 +3248,8 @@ static void wake_flow_repaint_after_join(timer_state_t painted, net_finish_t nf,
             const bool screen_kind_changed =
                 was != display_screen_for(timer_get_state(), rst.app_mode, rst.chore_count);
             wake_flow_show_status_leds();
-            if (force_full || screen_kind_changed || rwr == WAKE_RENDER_FULL) {
+            /* The card the first render put up is a full-screen layout too: a partial cannot clear it. */
+            if (force_full || screen_kind_changed || rwr == WAKE_RENDER_FULL || display_card_on_glass()) {
                 display_full_refresh(&rst);
             } else {
                 display_update(&rst);
@@ -3715,24 +3722,39 @@ static void wake_flow_card_paint(time_t now) {
    its lifetime, and ends it at its deadline, or the moment a timer runs or a
    break starts (something else has the glass). The paint over it is then a
    full refresh: s_alarm_on_glass stays set from the card's own paint. */
+static bool wake_flow_card_paint_due(time_t now) {
+    if (!s_card_due)
+        return false;
+    s_card_due = false;
+    wake_flow_card_paint(now);
+    return true;
+}
+
+/* The hold is on the card being on the GLASS (display_card_on_glass), not on its
+   deadline: a wake that never painted it (the failsafe, a lock, a break), or a
+   repaint of any kind since (a lock screen, the OTA abort's, the ringing
+   screen), leaves card_until set over a glass that shows something else, and
+   holding that would freeze the minute updates until the deadline. Such a card is
+   over: its deadline is cleared and the wake it planned for with it. */
 static bool wake_flow_card_owns_glass(time_t now) {
-    if (s_card_due) {
-        s_card_due = false;
-        wake_flow_card_paint(now);
+    if (wake_flow_card_paint_due(now))
         return true;
-    }
     const timer_state_t state = timer_get_state();
-    if (alarm_ring_card_up(&s_alarm, now) && s_alarm_on_glass && state != TIMER_RUNNING && state != TIMER_BREAK)
+    if (alarm_ring_card_up(&s_alarm, now) && display_card_on_glass() && state != TIMER_RUNNING && state != TIMER_BREAK)
         return true;
-    s_alarm.card_until = 0;
+    if (s_alarm.card_until != 0) {
+        s_alarm.card_until = 0;
+        wake_flow_alarm_refresh_wake(now); /* the sleep no longer wakes for the card's end */
+    }
     return false;
 }
 
 /* Any press ends the card and does nothing else: the press is consumed, and the
-   repaint that follows is the timer screen, full. */
+   repaint that follows is the timer screen, full. Only a card that is on the
+   glass takes the press: one that is not (see above) is not there to end. */
 static button_id_t wake_flow_card_press(button_id_t btn) {
     const time_t now = hal_time_now();
-    if (btn == BTN_NONE || !alarm_ring_card_up(&s_alarm, now))
+    if (btn == BTN_NONE || !alarm_ring_card_up(&s_alarm, now) || !display_card_on_glass())
         return btn;
     s_alarm.card_until = 0;
     wake_flow_alarm_refresh_wake(now); /* the sleep no longer wakes for the card's end */
@@ -3993,26 +4015,29 @@ void wake_flow_handle_timer_tick(void) {
 
     wake_render_t wr = wake_policy_render(before, timer_get_state(), false, wake_flow_break_ended_this_wake(), false);
     wr = lock_gate_promote_render(wr); /* a lock released this wake owes the panel a full one */
-    /* The Good-morning card is the screen of this wake (or still is): paint it
-       or leave it, and take nothing off the glass flag. */
-    if (wake_flow_card_owns_glass(now)) {
-        wr = WAKE_RENDER_HOLD;
-    } else if (wake_flow_alarm_glass_take() && wr == WAKE_RENDER_PARTIAL) {
-        /* So does an alarm screen still on the glass: a partial cannot clear it. */
+    /* The Good-morning card is the screen of this wake (or still is, on the glass):
+       paint it or leave it, and take nothing off the glass flag. */
+    const bool card_held = wake_flow_card_owns_glass(now);
+    if (!card_held && wake_flow_alarm_glass_take() && wr == WAKE_RENDER_PARTIAL) {
+        /* An alarm screen still on the glass: a partial cannot clear it. */
         wr = WAKE_RENDER_FULL;
     }
-    switch (wr) {
-        case WAKE_RENDER_HOLD:
-            break;
-        case WAKE_RENDER_EXPIRY_ALERT:
-            wake_flow_expire_or_break();
-            break;
-        case WAKE_RENDER_FULL:
-            display_full_refresh(&st);
-            break;
-        default:
-            display_update(&st); /* partial; the cadence promotes every Nth to full */
-            break;
+    if (!card_held) {
+        switch (wr) {
+            case WAKE_RENDER_EXPIRY_ALERT:
+                wake_flow_expire_or_break();
+                break;
+            case WAKE_RENDER_FULL:
+                display_full_refresh(&st);
+                break;
+            default:
+                display_update(&st); /* partial; the cadence promotes every Nth to full */
+                break;
+        }
+    } else {
+        /* Everything latched until now was pressed while the card was being put up
+           (the dismissal's own second tap included): not a timer press. */
+        (void)buttons_take_pressed();
     }
     /* THE LOCK SCREEN HAS LEFT THE GLASS, so its claim on the buttons ends
        here. Everything latched until now was pressed while Config Error or

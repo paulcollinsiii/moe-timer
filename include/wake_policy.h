@@ -17,9 +17,6 @@ typedef enum {
     WAKE_RENDER_PARTIAL = 0,  /* routine tick; display.c may promote to full */
     WAKE_RENDER_FULL,         /* state change or button wake */
     WAKE_RENDER_EXPIRY_ALERT, /* RUNNING->EXPIRED just happened: TIME'S UP + alarm */
-    /* Never returned by wake_policy_render(): wake_flow's own answer while the
-       Good-morning card is on the glass, so the minute tick paints nothing. */
-    WAKE_RENDER_HOLD,
 } wake_render_t;
 
 /* Decide the render/alert action for a wake, given the state before the

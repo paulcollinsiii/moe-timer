@@ -109,6 +109,13 @@ void display_lock_art_end(sprite_lock_t lock) {
    down here. */
 static RTC_DATA_ATTR bool s_takeover_on_panel;
 
+/* The Good-morning card is what the glass shows: set by display_card(), cleared by
+   every paint (paint() below). The wake flow holds the card across minute wakes
+   only while this is set, so a card a wake never painted, or one a lock, an OTA
+   repaint or the ringing screen replaced, is not held. RTC like the flag above,
+   with the same lifetime: a reboot zeroes it, and a reboot repaints in full. */
+static RTC_DATA_ATTR bool s_card_on_glass;
+
 /* Bring-up knobs, for a first paint that looks wrong on the glass (the
    "First paint" check in docs/hardware_checklist.md). Rotated 180 deg or
    mirrored: flip these. All black or inverted: flip the `!bit` test in
@@ -325,6 +332,7 @@ static void render(ssd1680_refresh_mode_t mode, bool ghost_clean) {
    display_refresh_decide(); this only hands it the bytes and renders the
    answer. */
 static void paint(display_paint_t kind) {
+    s_card_on_glass = false; /* any paint covers the card; display_card() sets it again after its own */
     const display_refresh_plan_t plan = display_refresh_decide(kind, &s_partial_count, &s_takeover_on_panel);
     render(plan.full ? SSD1680_REFRESH_FULL : SSD1680_REFRESH_PARTIAL, plan.ghost_clean);
 }
@@ -438,6 +446,11 @@ void display_card(const alarm_card_t *c) {
         display_init();
     display_screens_build_card(c);
     paint(DISPLAY_PAINT_TAKEOVER);
+    s_card_on_glass = true;
+}
+
+bool display_card_on_glass(void) {
+    return s_card_on_glass;
 }
 
 uint8_t display_alarm_art(void) {

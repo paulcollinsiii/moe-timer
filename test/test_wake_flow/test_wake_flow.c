@@ -186,7 +186,24 @@ typedef enum {
 static flow_event_t flow_log[1024];
 static int flow_log_n;
 
+/* display.c's "card on glass" bit, modelled: display_card() sets it and every
+   other paint clears it (the real paint() does that for all of them), so the
+   paint events below clear it here, wherever the stub for that paint lives. */
+static bool flow_card_glass;
+
 static void flow_log_push(flow_event_t ev) {
+    switch (ev) {
+        case EV_TIMESUP:
+        case EV_FULL_REFRESH:
+        case EV_PARTIAL:
+        case EV_ALARM_SCREEN:
+        case EV_NO_CLOCK_PAINT:
+        case EV_END_SCREEN:
+            flow_card_glass = false;
+            break;
+        default:
+            break;
+    }
     if (flow_log_n < (int)(sizeof flow_log / sizeof flow_log[0])) {
         flow_log[flow_log_n++] = ev;
     }
@@ -2006,6 +2023,7 @@ bool lock_gate_check_bedtime(time_t now) {
        window ran with the flag set (so the join poll saw a locked device
        and a press made there is latched), then the flag cleared. */
     if (flow_gate_releases) {
+        flow_card_glass = false; /* a lock screen stood on the glass until now */
         if (flow_gate_window_press != BTN_NONE) {
             flow_press(flow_gate_window_press); /* made while the lock screen was up */
         }
@@ -2285,10 +2303,19 @@ void display_alarm(const display_alarm_t *a) {
 static alarm_card_t flow_card_shot;
 static int flow_card_shots;
 
+static button_id_t flow_press_in_card_paint; /* a press latched while the card is being painted */
+
 void display_card(const alarm_card_t *c) {
     flow_log_push(EV_CARD);
     flow_card_shot = *c;
     flow_card_shots++;
+    flow_card_glass = true;
+    if (flow_press_in_card_paint != BTN_NONE)
+        flow_press(flow_press_in_card_paint);
+}
+
+bool display_card_on_glass(void) {
+    return flow_card_glass;
 }
 
 esp_err_t nvs_config_get_alarm_card(void *buf, size_t *len) {
@@ -2812,6 +2839,8 @@ void setUp(void) {
     flow_card_shots = 0;
     flow_has_stored_card = false;
     flow_card_in_window = NULL;
+    flow_card_glass = false;
+    flow_press_in_card_paint = BTN_NONE;
     memset(&flow_card_shot, 0, sizeof flow_card_shot);
     memset(&flow_posted_snap, 0, sizeof flow_posted_snap);
     flow_light_pct = 0;
@@ -15440,7 +15469,87 @@ void test_a_d_dismissal_of_a_snoozed_alarm_shows_the_card(void) {
 
     TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 50) + 30u * 60u, s_alarm.card_until);
-    TEST_ASSERT_TRUE(flow_log_at(EV_FULL_REFRESH) < flow_log_at(EV_CARD)); /* the card is the last paint */
+    /* the card is the ONLY paint: the timer layout is not painted first and then covered */
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_FULL_REFRESH));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+}
+
+/* The hold is on the card actually being on the glass. A dismissing wake that
+   never painted it (the failsafe, a lock) leaves card_until set and the ringing
+   screen on the glass: the later ticks must paint, not hold that screen. */
+void test_a_card_that_never_reached_the_glass_is_not_held(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_TRUE(s_alarm.card_until != 0);
+    flow_card_glass = false; /* the wake died before the card's paint */
+    s_alarm_on_glass = true; /* the ringing screen is what is there */
+
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 0));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_FULL_REFRESH), "the ringing screen was held");
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+    TEST_ASSERT_EQUAL_UINT32(s_alarm_wake_wall, s_alarm_plan_wall); /* no wake left aimed at the card's end */
+}
+
+/* A lock released while the card is live owes its full refresh: the lock screen
+   was painted over the card, and the lock's promotion is not the card's to hold. */
+void test_a_lock_released_under_a_live_card_gets_its_full_refresh(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_TRUE(s_alarm.card_until != 0);
+
+    flow_log_reset();
+    flow_gate_releases = true;
+    flow_promote_out = WAKE_RENDER_FULL;
+    flow_alarm_wake_at(flow_at(7, 0));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_FULL_REFRESH), "the released lock's screen was left up");
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+}
+
+/* A repaint over the card that is not the card's (the OTA abort's, the
+   latched-press one) ends its hold: the next tick updates the minute and the
+   next press is an ordinary one, not swallowed as "the press that ends the card". */
+void test_a_repaint_over_the_card_ends_its_hold(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_TRUE(s_alarm.card_until != 0);
+
+    wake_flow_repaint_current_state(); /* the OTA abort's repaint */
+    TEST_ASSERT_FALSE(display_card_on_glass());
+
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 0));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH) >= 1,
+                             "minute updates did not resume");
+
+    flow_log_reset();
+    flow_tick_clock(flow_at(7, 1));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_B;
+    flow_b_result = BTN_B_STARTED;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1)));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_B_APPLY), "the next press was swallowed");
+}
+
+/* A second tap on Dismiss is latched while the dismissal flushes and the card is
+   painted. It is not a timer press: nothing starts, nothing ticks. */
+void test_a_double_tap_on_dismiss_does_nothing_to_the_timer(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_press_in_card_paint = BTN_B; /* B would start the timer */
+    flow_b_result = BTN_B_STARTED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_B_APPLY), "the second tap started the timer");
+    TEST_ASSERT_EQUAL_INT(TIMER_IDLE, flow_state);
+    TEST_ASSERT_EQUAL_HEX8(0, flow_latch_residue());
 }
 
 /* ---- HA alarm events (phase 3) -------------------------------------------
@@ -16140,6 +16249,10 @@ int main(void) {
     RUN_TEST(test_a_press_with_no_card_up_is_not_consumed);
     RUN_TEST(test_the_next_ring_ends_the_card);
     RUN_TEST(test_a_d_dismissal_of_a_snoozed_alarm_shows_the_card);
+    RUN_TEST(test_a_card_that_never_reached_the_glass_is_not_held);
+    RUN_TEST(test_a_lock_released_under_a_live_card_gets_its_full_refresh);
+    RUN_TEST(test_a_repaint_over_the_card_ends_its_hold);
+    RUN_TEST(test_a_double_tap_on_dismiss_does_nothing_to_the_timer);
     RUN_TEST(test_a_ring_queues_ringing_before_the_first_note);
     RUN_TEST(test_a_snooze_queues_snoozed_and_opens_no_window_after_the_sound);
     RUN_TEST(test_the_ring_starts_with_no_window_before_it);

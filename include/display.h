@@ -236,6 +236,10 @@ void display_charge_me(void);                            /* battery lock layout,
 void display_bedtime(void);                              /* bed-time lock layout, full refresh */
 void display_alarm(const display_alarm_t *a);            /* alarm ringing / snoozed, full refresh */
 void display_card(const alarm_card_t *c);                /* the Good-morning card, full refresh */
+/* True from display_card() until the next paint of ANY kind (RTC: it survives
+   deep sleep, not a reboot, which repaints in full anyway). The card's hold asks
+   it, so a card that never reached the glass, or was painted over, is not held. */
+bool display_card_on_glass(void);
 /* The alarm art variant of the open SPRITE_LOCK_ALARM episode, drawing one at
    random when none is open. The episode is the only place the pick lives: every
    screen of one alarm instance asks again and gets the same variant, and the
