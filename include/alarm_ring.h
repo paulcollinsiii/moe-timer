@@ -23,8 +23,9 @@
 /* 2: the art variant left the struct (the display's art episode keeps it).
    3: the day's volume ramp is captured beside the tone.
    4: the HA event queue (alarm_event.h).
-   5: the last instance whose pre-alarm window ran. */
-#define ALARM_RTC_VERSION 5
+   5: the last instance whose pre-alarm window ran.
+   6: the Good-morning card's end, and whether the instance paused a timer. */
+#define ALARM_RTC_VERSION 6
 
 /* The pre-alarm window is not bounded by a deadline: it is only opened with
    its whole worst case still ahead, so it has ended before the alarm and the
@@ -48,6 +49,8 @@ typedef struct {
     uint32_t ring_at;                    /* SNOOZED: when to ring again */
     uint32_t last_handled_wall;          /* dismissed/missed instance: never re-fires */
     uint32_t prealarm_wall;              /* the instance whose pre-alarm window ran (or was tried): not again */
+    uint32_t card_until;                 /* the Good-morning card is on the glass until then (0 = none) */
+    uint8_t timer_interrupted;           /* the instance paused a running timer (no card after it); set by the wake */
     alarm_evt_queue_t evt;               /* events not yet published to HA (a window flushes them) */
 } alarm_rtc_t;
 
@@ -100,9 +103,20 @@ uint32_t alarm_ring_wake_wall(const alarm_rtc_t *st, uint32_t next_alarm);
    or, for an idle alarm with a lead (lead_min > 0) whose pre-alarm window has
    not run, the lead (wake_wall - lead_min minutes), when that is still ahead.
    A snooze end, no alarm (0), a lead of 0, an instance already warned about
-   and a lead already begun all return wake_wall. Not the OTA gate's or the
-   marker's figure: those stay the alarm's own instant. */
+   and a lead already begun all return wake_wall. The end of a card still up
+   (card_until, after `now`) is a wake too: the earlier of the two wins, and it
+   is the only one when there is no alarm. Not the OTA gate's or the marker's
+   figure: those stay the alarm's own instant. */
 uint32_t alarm_ring_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_t lead_min, time_t now);
+
+/* The Good-morning card went on the glass at `now`: it stays until
+   card_min minutes on (alarm_cfg_t.card_min), a press, or the next ring. 0
+   arms nothing. The sleep plan wakes for its end (alarm_ring_plan_wall). */
+void alarm_ring_card_arm(alarm_rtc_t *st, time_t now, uint16_t card_min);
+
+/* True while the card is meant to be showing. The end itself is not "up": that
+   wake reverts it. */
+bool alarm_ring_card_up(const alarm_rtc_t *st, time_t now);
 
 /* Should THIS wake open the pre-alarm window for next_alarm? Idle, a lead, the
    instance not yet warned about, now inside the lead, and still at least

@@ -48,6 +48,10 @@ bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alar
     st->vol_max = day->vol_max;
     st->ramp_s = day->ramp_s;
     st->timeouts = 0;
+    /* A new instance: the last one's card is over, and it has not paused a
+       timer yet (the wake sets that, after this returns). */
+    st->card_until = 0;
+    st->timer_interrupted = 0;
     return true;
 }
 
@@ -92,11 +96,27 @@ uint32_t alarm_ring_wake_wall(const alarm_rtc_t *st, uint32_t next_alarm) {
     return next_alarm;
 }
 
-uint32_t alarm_ring_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_t lead_min, time_t now) {
+/* The alarm's own wake: wake_wall, or the lead ahead of it. */
+static uint32_t alarm_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_t lead_min, time_t now) {
     if (wake_wall == 0 || lead_min == 0 || st->phase != ALARM_PH_IDLE || st->prealarm_wall == wake_wall)
         return wake_wall;
     const int64_t lead_wall = (int64_t)wake_wall - (int64_t)lead_min * 60;
     return lead_wall > (int64_t)now ? (uint32_t)lead_wall : wake_wall;
+}
+
+uint32_t alarm_ring_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_t lead_min, time_t now) {
+    const uint32_t wall = alarm_plan_wall(st, wake_wall, lead_min, now);
+    if (!alarm_ring_card_up(st, now))
+        return wall;
+    return wall == 0 || st->card_until < wall ? st->card_until : wall;
+}
+
+void alarm_ring_card_arm(alarm_rtc_t *st, time_t now, uint16_t card_min) {
+    st->card_until = card_min == 0 ? 0 : (uint32_t)now + (uint32_t)card_min * 60u;
+}
+
+bool alarm_ring_card_up(const alarm_rtc_t *st, time_t now) {
+    return st->card_until != 0 && (int64_t)now < (int64_t)st->card_until;
 }
 
 bool alarm_prewake_due(const alarm_rtc_t *st, uint32_t next_alarm, uint16_t lead_min, time_t now) {

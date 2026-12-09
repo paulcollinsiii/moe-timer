@@ -68,3 +68,5 @@ magic and version check in `timer_rtc_state_guard()` zeroes a foreign
 4. Do not reach for `RTC_NOINIT_ATTR` for state the firmware acts on: after
    power-on it holds whatever the RAM held, and only a validated record such
    as the panic breadcrumb can use it.
+
+Note (phase 4): `alarm_rtc_t` is ALARM_RTC_VERSION 6: `card_until` (Good-morning card deadline; the plan wall takes the earlier of it and the next alarm while it is ahead) and `timer_interrupted` (a ring started over a running timer; cleared by a new instance). `s_card_due` is a plain static: a card not painted in the dismissing wake is never shown.

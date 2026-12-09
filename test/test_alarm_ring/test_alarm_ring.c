@@ -3,6 +3,7 @@
 
 #include "../../main/alarm_event.c"
 #include "../../main/alarm_ring.c"
+#include "config_validate.h" /* CFG_BOUND_ALARM_CARD_HI */
 
 #define T0 1800000000u /* an arbitrary alarm instance */
 
@@ -372,8 +373,80 @@ void test_prewake_not_due_when_done_or_snoozed(void) {
     TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0 - 300));
 }
 
+/* ---- the Good-morning card's lifetime ------------------------------------- */
+
+void test_card_arm_sets_the_deadline_and_zero_arms_nothing(void) {
+    alarm_ring_card_arm(&st, T0, 30);
+    TEST_ASSERT_EQUAL_UINT32(T0 + 1800, st.card_until);
+    TEST_ASSERT_TRUE(alarm_ring_card_up(&st, T0));
+    TEST_ASSERT_TRUE(alarm_ring_card_up(&st, T0 + 1799));
+    TEST_ASSERT_FALSE(alarm_ring_card_up(&st, T0 + 1800)); /* the revert wake itself */
+    TEST_ASSERT_FALSE(alarm_ring_card_up(&st, T0 + 9999));
+
+    memset(&st, 0, sizeof st);
+    st.version = ALARM_RTC_VERSION;
+    alarm_ring_card_arm(&st, T0, 0); /* no card configured */
+    TEST_ASSERT_EQUAL_UINT32(0, st.card_until);
+    TEST_ASSERT_FALSE(alarm_ring_card_up(&st, T0));
+}
+
+void test_card_arm_at_the_longest_setting(void) {
+    alarm_ring_card_arm(&st, T0, CFG_BOUND_ALARM_CARD_HI);
+    TEST_ASSERT_EQUAL_UINT32(T0 + 240u * 60u, st.card_until);
+}
+
+/* The next instance ringing ends the card and clears what it knew of the
+   last one's timer. */
+void test_a_new_instance_clears_the_card_and_the_interrupted_flag(void) {
+    st.card_until = T0 + 600;
+    st.timer_interrupted = 1;
+    TEST_ASSERT_TRUE(due(T0 + 86400, T0 + 86400, &day));
+    TEST_ASSERT_EQUAL_UINT32(0, st.card_until);
+    TEST_ASSERT_EQUAL_UINT8(0, st.timer_interrupted);
+}
+
+/* A snoozed instance ringing again is the SAME instance: the timer it paused
+   on its first ring stays the reason there is no card. */
+void test_a_re_ring_keeps_the_interrupted_flag(void) {
+    TEST_ASSERT_TRUE(due(T0, T0, &day));
+    st.timer_interrupted = 1;
+    st.phase = ALARM_PH_SNOOZED;
+    st.ring_at = T0 + 540;
+    TEST_ASSERT_TRUE(due(T0 + 540, T0, &day));
+    TEST_ASSERT_EQUAL_UINT8(1, st.timer_interrupted);
+}
+
+void test_a_dismissal_leaves_the_interrupted_flag_for_the_wake_to_read(void) {
+    TEST_ASSERT_TRUE(due(T0, T0, &day));
+    st.timer_interrupted = 1;
+    TEST_ASSERT_EQUAL_INT(ALARM_OUT_DISMISSED, alarm_ring_after(&st, &cfg, T0 + 30, ALARM_RES_DISMISS));
+    TEST_ASSERT_EQUAL_UINT8(1, st.timer_interrupted);
+}
+
+/* The sleep plan wakes for the card's end, so it reverts on time. */
+void test_plan_wall_includes_the_cards_end(void) {
+    st.card_until = T0 + 1800;
+    /* no alarm at all: the card's end is the wake */
+    TEST_ASSERT_EQUAL_UINT32(T0 + 1800, alarm_ring_plan_wall(&st, 0, 10, T0));
+    /* the next alarm is a day off: the card still ends first */
+    TEST_ASSERT_EQUAL_UINT32(T0 + 1800, alarm_ring_plan_wall(&st, T0 + 86400, 0, T0));
+    /* an alarm before the card ends keeps its own wake (the lead included) */
+    TEST_ASSERT_EQUAL_UINT32(T0 + 900, alarm_ring_plan_wall(&st, T0 + 900, 0, T0));
+    TEST_ASSERT_EQUAL_UINT32(T0 + 300, alarm_ring_plan_wall(&st, T0 + 900, 10, T0));
+    /* a deadline already passed is not a wake */
+    TEST_ASSERT_EQUAL_UINT32(T0 + 86400, alarm_ring_plan_wall(&st, T0 + 86400, 0, T0 + 1800));
+    st.card_until = 0;
+    TEST_ASSERT_EQUAL_UINT32(0, alarm_ring_plan_wall(&st, 0, 10, T0));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_card_arm_sets_the_deadline_and_zero_arms_nothing);
+    RUN_TEST(test_card_arm_at_the_longest_setting);
+    RUN_TEST(test_a_new_instance_clears_the_card_and_the_interrupted_flag);
+    RUN_TEST(test_a_re_ring_keeps_the_interrupted_flag);
+    RUN_TEST(test_a_dismissal_leaves_the_interrupted_flag_for_the_wake_to_read);
+    RUN_TEST(test_plan_wall_includes_the_cards_end);
     RUN_TEST(test_sleep_wakes_at_prealarm_lead);
     RUN_TEST(test_lead_zero_no_prewake);
     RUN_TEST(test_plan_wall_inside_the_lead_or_done_is_the_alarm);

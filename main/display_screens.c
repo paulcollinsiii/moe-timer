@@ -1205,6 +1205,46 @@ void display_screens_build_alarm(const display_alarm_t *a, const sprite_t *art) 
     make_label(scr, "Dismiss", UI_FONT_16, LV_ALIGN_BOTTOM_MID, BTN_MID_OFS(3), -2);
 }
 
+/* ---- The Good-morning card -------------------------------------------------
+
+   A 48x48 weather icon top-left (the wx slot, tools/sprites/wx*.png) with the
+   temperature in 16 pt centred under it, in the 56 px column x 0..55. To its
+   right, x 62..291, a title in 18 pt and up to five lines in 16 pt, left
+   aligned and clipped to the column (the card's text is capped to 24 and 28
+   characters, which fit it, but a clip is what keeps a wider glyph from
+   running off the panel). No button labels: any press ends the card. A card
+   with no icon leaves the icon's place empty and the temperature where it is.
+   Full refresh only (display_card), so no CLEAN_BANDS entry. */
+#define CARD_ICON_X 4
+#define CARD_ICON_Y 6
+#define CARD_TEMP_Y 58
+#define CARD_ICON_COL_W 56
+#define CARD_COL_X 62
+#define CARD_COL_W 230
+#define CARD_TITLE_Y 4
+#define CARD_LINES_Y 30
+#define CARD_LINE_STEP 19
+
+static void make_card_label(lv_obj_t *scr, const char *text, const lv_font_t *font, int32_t x, int32_t y, int32_t w,
+                            lv_text_align_t align) {
+    lv_obj_t *l = make_label(scr, text, font, LV_ALIGN_TOP_LEFT, x, y);
+    lv_obj_set_width(l, w);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(l, align, 0);
+}
+
+void display_screens_build_card(const alarm_card_t *c) {
+    lv_obj_t *scr = fresh_screen(false);
+    /* The wx slot's variants are the icons in wx_icon_t order, WX_CLEAR first. */
+    if (c->icon != WX_NONE && (unsigned)c->icon <= SPRITE_WX_VARIANT_COUNT)
+        build_sprite(scr, SPRITE_WX_VARIANTS[(unsigned)c->icon - 1], CARD_ICON_X, CARD_ICON_Y, lv_color_black());
+    make_card_label(scr, c->temp, UI_FONT_16, 0, CARD_TEMP_Y, CARD_ICON_COL_W, LV_TEXT_ALIGN_CENTER);
+    make_card_label(scr, c->title, UI_FONT_18, CARD_COL_X, CARD_TITLE_Y, CARD_COL_W, LV_TEXT_ALIGN_LEFT);
+    for (unsigned i = 0; i < c->n_lines && i < ALARM_CARD_LINES; i++)
+        make_card_label(scr, c->lines[i], UI_FONT_16, CARD_COL_X, CARD_LINES_Y + (int32_t)i * CARD_LINE_STEP,
+                        CARD_COL_W, LV_TEXT_ALIGN_LEFT);
+}
+
 /* Bed Time lock: inverted like the break screen (night-appropriate and
    unmistakably "not in service"); stays until day rollover.
 

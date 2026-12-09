@@ -433,6 +433,13 @@ void display_alarm(const display_alarm_t *a) {
     paint(DISPLAY_PAINT_TAKEOVER);
 }
 
+void display_card(const alarm_card_t *c) {
+    if (!s_initialized)
+        display_init();
+    display_screens_build_card(c);
+    paint(DISPLAY_PAINT_TAKEOVER);
+}
+
 uint8_t display_alarm_art(void) {
     return sprite_pick(&s_sprite_pick, SPRITE_LOCK_ALARM, SPRITE_ALARM_VARIANT_COUNT, esp_random);
 }

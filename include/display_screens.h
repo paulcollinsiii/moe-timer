@@ -35,6 +35,10 @@ void display_screens_build_bedtime(const sprite_t *art);
 /* The alarm ringing or snoozed. `art` is the variant to paint (NULL = the
    slot's base sprite); the caller passes the CAPTURED one, see display_alarm_t. */
 void display_screens_build_alarm(const display_alarm_t *a, const sprite_t *art);
+/* The Good-morning card. An icon of WX_NONE (or one past the wx slot's
+   variants) draws none, and the temperature keeps its place under the empty
+   slot. */
+void display_screens_build_card(const alarm_card_t *c);
 /* The config-error lock screen (design 5.3). Both numbers are MINUTES, as
    stored, and are rendered as given — this screen is the report of a pair
    that is already wrong, so nothing here clamps, reorders or "corrects"

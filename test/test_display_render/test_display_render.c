@@ -3693,6 +3693,94 @@ void test_alarm_snoozed(void) {
     assert_matches_golden("alarm_snoozed");
 }
 
+/* ---- the Good-morning card -------------------------------------------------
+   A 48x48 weather icon top-left with the temperature under it, a title (18 pt,
+   24 characters) and up to five lines (16 pt, 28 characters) on the right, no
+   button labels. The icon is the wx slot's variant icon - 1. */
+static alarm_card_t card_with(const char *title, wx_icon_t icon, const char *temp, int n, const char *const *lines) {
+    alarm_card_t c;
+    memset(&c, 0, sizeof c);
+    snprintf(c.title, sizeof c.title, "%s", title);
+    c.n_lines = (uint8_t)n;
+    for (int i = 0; i < n; i++)
+        snprintf(c.lines[i], sizeof c.lines[i], "%s", lines[i]);
+    c.icon = icon;
+    snprintf(c.temp, sizeof c.temp, "%s", temp);
+    return c;
+}
+
+void test_card_full(void) {
+    const char *lines[] = {"School bus 7:40", "Piano lesson at 4", "Library books due", "Bins out tonight",
+                           "Dentist Thursday"};
+    alarm_card_t c = card_with("Good morning, Sam!", WX_RAIN, "12C", 5, lines);
+    display_screens_build_card(&c);
+    assert_matches_golden("card_full");
+}
+
+/* alarm_card_fallback()'s text (test_alarm_card pins the strings): no icon, no
+   temperature, a short list. */
+void test_card_fallback(void) {
+    const char *lines[] = {"Weekday", "Screen time 2 h 30 min", "3 chores to do"};
+    alarm_card_t c = card_with("Good morning", WX_NONE, "", 3, lines);
+    display_screens_build_card(&c);
+    assert_matches_golden("card_fallback");
+}
+
+/* An icon HA did not name: no icon is drawn, and the temperature keeps its place. */
+void test_card_no_icon(void) {
+    const char *lines[] = {"Sunny all day", "Hat and sunscreen"};
+    alarm_card_t c = card_with("Today", WX_NONE, "21C", 2, lines);
+    display_screens_build_card(&c);
+    assert_matches_golden("card_no_icon");
+}
+
+/* Every icon, one golden each: the picture is what these pin. */
+static void card_icon_golden(wx_icon_t icon, const char *golden) {
+    const char *lines[] = {"Weather today"};
+    alarm_card_t c = card_with("Good morning", icon, "8C", 1, lines);
+    display_screens_build_card(&c);
+    assert_matches_golden(golden);
+}
+void test_card_icon_clear(void) {
+    card_icon_golden(WX_CLEAR, "card_icon_clear");
+}
+void test_card_icon_partly(void) {
+    card_icon_golden(WX_PARTLY, "card_icon_partly");
+}
+void test_card_icon_cloudy(void) {
+    card_icon_golden(WX_CLOUDY, "card_icon_cloudy");
+}
+void test_card_icon_rain(void) {
+    card_icon_golden(WX_RAIN, "card_icon_rain");
+}
+void test_card_icon_snow(void) {
+    card_icon_golden(WX_SNOW, "card_icon_snow");
+}
+void test_card_icon_storm(void) {
+    card_icon_golden(WX_STORM, "card_icon_storm");
+}
+void test_card_icon_fog(void) {
+    card_icon_golden(WX_FOG, "card_icon_fog");
+}
+void test_card_icon_wind(void) {
+    card_icon_golden(WX_WIND, "card_icon_wind");
+}
+
+/* The widest card: the longest title, five longest lines and temperature, in
+   the widest glyph. It must stay on the panel with the gutter the other
+   screens keep, and clear of the icon column. */
+void test_the_widest_card_fits_the_panel(void) {
+    const char *w28 = "WWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    const char *lines[] = {w28, w28, w28, w28, w28};
+    alarm_card_t c = card_with("WWWWWWWWWWWWWWWWWWWWWWWW", WX_STORM, "-12.5C", 5, lines);
+    display_screens_build_card(&c);
+    assert_matches_golden("card_widest");
+    int left, right;
+    ink_columns(&left, &right);
+    TEST_ASSERT_TRUE_MESSAGE(left >= 2, "ink off the left edge");
+    TEST_ASSERT_TRUE_MESSAGE(right <= DISP_HOR - 1 - 2, "ink past the right edge margin");
+}
+
 void test_main_next_alarm(void) {
     display_state_t st = base_state();
     st.next_alarm_wall = ALARM_WALL;
@@ -3850,6 +3938,18 @@ int main(void) {
     RUN_TEST(test_timesup_screen);
     RUN_TEST(test_alarm_ringing);
     RUN_TEST(test_alarm_snoozed);
+    RUN_TEST(test_card_full);
+    RUN_TEST(test_card_fallback);
+    RUN_TEST(test_card_no_icon);
+    RUN_TEST(test_card_icon_clear);
+    RUN_TEST(test_card_icon_partly);
+    RUN_TEST(test_card_icon_cloudy);
+    RUN_TEST(test_card_icon_rain);
+    RUN_TEST(test_card_icon_snow);
+    RUN_TEST(test_card_icon_storm);
+    RUN_TEST(test_card_icon_fog);
+    RUN_TEST(test_card_icon_wind);
+    RUN_TEST(test_the_widest_card_fits_the_panel);
     RUN_TEST(test_main_next_alarm);
     RUN_TEST(test_main_next_alarm_long_version);
     RUN_TEST(test_next_alarm_marker_clears_the_remaining_time);

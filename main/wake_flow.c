@@ -3679,6 +3679,66 @@ static void wake_flow_alarm_handled(time_t now) {
     wake_flow_alarm_refresh_wake(now);
 }
 
+/* ---- the Good-morning card ----------------------------------------------
+
+   A dismissal that did not interrupt a running timer puts the card up in place
+   of the timer screen. The decision and the deadline are alarm_ring's (RTC,
+   alarm_rtc_t.card_until: the sleep plan wakes for the end of it); the paint
+   itself is owed only by the wake that dismissed, so that is a plain static: a
+   card nobody painted that wake (a lock took the wake, a break started) is
+   simply never shown. It is chosen when it is painted, AFTER the dismissal's
+   own network window, so a card that window fetched counts: the stored card
+   when it is FRESH (received since the instance's pre-alarm window opened,
+   alarm_card.h), else the built-in one. */
+static bool s_card_due;
+
+static void wake_flow_card_prepare(time_t now) {
+    if (s_alarm.timer_interrupted || s_alarm_cfg.card_min == 0)
+        return;
+    alarm_ring_card_arm(&s_alarm, now, s_alarm_cfg.card_min);
+    s_card_due = true;
+}
+
+static void wake_flow_card_paint(time_t now) {
+    alarm_card_t card;
+    const int64_t window_start = (int64_t)s_alarm.alarm_wall - (int64_t)s_alarm_cfg.lead_min * 60;
+    if (!alarm_card_load(&card) || !alarm_card_fresh(&card, window_start > 0 ? (uint32_t)window_start : 0)) {
+        const display_state_t st = make_display_state(0, now);
+        alarm_card_fallback(&card, schedule_get_day_type(now), st.allocation_sec / 60, st.chore_outstanding);
+    }
+    display_card(&card);
+    s_alarm_on_glass = true;
+}
+
+/* True while the card is on the glass, so the caller paints nothing over it:
+   it paints it first when this wake owes it, holds through the minute wakes of
+   its lifetime, and ends it at its deadline, or the moment a timer runs or a
+   break starts (something else has the glass). The paint over it is then a
+   full refresh: s_alarm_on_glass stays set from the card's own paint. */
+static bool wake_flow_card_owns_glass(time_t now) {
+    if (s_card_due) {
+        s_card_due = false;
+        wake_flow_card_paint(now);
+        return true;
+    }
+    const timer_state_t state = timer_get_state();
+    if (alarm_ring_card_up(&s_alarm, now) && s_alarm_on_glass && state != TIMER_RUNNING && state != TIMER_BREAK)
+        return true;
+    s_alarm.card_until = 0;
+    return false;
+}
+
+/* Any press ends the card and does nothing else: the press is consumed, and the
+   repaint that follows is the timer screen, full. */
+static button_id_t wake_flow_card_press(button_id_t btn) {
+    const time_t now = hal_time_now();
+    if (btn == BTN_NONE || !alarm_ring_card_up(&s_alarm, now))
+        return btn;
+    s_alarm.card_until = 0;
+    wake_flow_alarm_refresh_wake(now); /* the sleep no longer wakes for the card's end */
+    return BTN_NONE;
+}
+
 /* The alarm clock's step in a timer-tick wake, AFTER the day rollover (an alarm
    at 00:10 on a rollover wake must still ring, in that order) and BEFORE
    lock_gate_check_bedtime(), which may not return and which an alarm rings
@@ -3727,8 +3787,11 @@ static void wake_flow_alarm_step(time_t *now) {
        wall is left for the tick to expire, so the expiry folds into this ring
        (wake_flow_fire_expiry_alert) instead of reading as a pause at 0. */
     const bool timer_ran_out = timer_get_state() == TIMER_RUNNING && timer_expiry_wall() <= (int64_t)*now;
-    if (timer_get_state() == TIMER_RUNNING && !timer_ran_out)
-        timer_pause(*now);
+    if (timer_get_state() == TIMER_RUNNING) {
+        s_alarm.timer_interrupted = 1; /* no card after this instance: the timer screen goes back up */
+        if (!timer_ran_out)
+            timer_pause(*now);
+    }
     s_alarm_rang = true; /* no break start this wake; a coincident expiry folds in */
     /* The art is drawn once per instance: wake_flow_alarm_screen asks the
        display's SPRITE_LOCK_ALARM episode, which holds the pick until the
@@ -3774,6 +3837,8 @@ static void wake_flow_alarm_step(time_t *now) {
         enter_deep_sleep(lock_gate_sleep_mode()); /* does not return */
         return;
     }
+    if (outcome == ALARM_OUT_DISMISSED)
+        wake_flow_card_prepare(*now); /* before the handled refresh: the sleep plans for the card's end */
     wake_flow_alarm_handled(*now);
 }
 
@@ -3806,6 +3871,7 @@ static button_id_t wake_flow_alarm_d_dismisses(button_id_t btn) {
         return btn;
     wake_flow_alarm_event(ALARM_EVT_DISMISSED, hal_time_now());
     alarm_ring_dismiss_snoozed(&s_alarm);
+    wake_flow_card_prepare(hal_time_now()); /* painted last, by the card epilogue of this wake */
     /* s_alarm_on_glass stays as the snooze left it: set while the snoozed screen
        is on the glass, and clear after a reboot, whose panel repaints in full. */
     wake_flow_alarm_handled(hal_time_now());
@@ -3927,11 +3993,17 @@ void wake_flow_handle_timer_tick(void) {
 
     wake_render_t wr = wake_policy_render(before, timer_get_state(), false, wake_flow_break_ended_this_wake(), false);
     wr = lock_gate_promote_render(wr); /* a lock released this wake owes the panel a full one */
-    /* So does an alarm screen still on the glass: a partial cannot clear it. */
-    if (wake_flow_alarm_glass_take() && wr == WAKE_RENDER_PARTIAL) {
+    /* The Good-morning card is the screen of this wake (or still is): paint it
+       or leave it, and take nothing off the glass flag. */
+    if (wake_flow_card_owns_glass(now)) {
+        wr = WAKE_RENDER_HOLD;
+    } else if (wake_flow_alarm_glass_take() && wr == WAKE_RENDER_PARTIAL) {
+        /* So does an alarm screen still on the glass: a partial cannot clear it. */
         wr = WAKE_RENDER_FULL;
     }
     switch (wr) {
+        case WAKE_RENDER_HOLD:
+            break;
         case WAKE_RENDER_EXPIRY_ALERT:
             wake_flow_expire_or_break();
             break;
@@ -4138,6 +4210,7 @@ void wake_flow_handle_button_wake(void) {
     wake_flow_handle_day_rollover(&now);
     /* A snoozed alarm answers D here (the press is consumed; see the helper). */
     btn = wake_flow_alarm_d_dismisses(btn);
+    btn = wake_flow_card_press(btn); /* any press ends the card and is not an action */
     /* IDLE overnight: the threshold crossing may first be observed on a
        button press (one that lands before that minute's tick wake; idle
        wakes are a minute apart, idle syncs are hourly by default). The press is
@@ -4349,7 +4422,8 @@ void wake_flow_handle_button_wake(void) {
        that twice would post the stat snapshot twice. */
     wake_flow_repaint_chore_acks_until_quiet(&now, &chore_spent_ms);
     maybe_wait_for_event();
-    maybe_apply_update(); /* second window; does not return when it commits */
+    maybe_apply_update();                            /* second window; does not return when it commits */
+    (void)wake_flow_card_owns_glass(hal_time_now()); /* a D dismissal's card goes up last */
     enter_deep_sleep(lock_gate_sleep_mode());
 }
 

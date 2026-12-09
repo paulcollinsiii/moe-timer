@@ -1,0 +1,61 @@
+# Publishes a MagTag's Good-morning card: the screen it shows after you dismiss
+# the morning alarm. Contract: docs/home_assistant/configuring.md ("The
+# Good-morning card") and docs/home_assistant/reference.md (the card topic).
+#
+# The card is a retained message on magtag/<id>/card:
+#   {"title": "...", "lines": ["...", ...], "icon": "<weather state>", "temp": "..."}
+# at most 512 bytes (anything bigger is refused whole), at most five lines, and
+# the device clips each line to what the screen holds (title 24 characters,
+# lines 28, temp 7). `icon` is a Home Assistant weather condition state (sunny,
+# partlycloudy, rainy, ...); one the device does not know draws no icon.
+#
+# WHEN IT IS READ. The device reads the retained card in the pre-alarm window
+# (alarm_lead_min before the alarm) and again in the window that follows the
+# dismissal, and shows what the last of those received. A device with no lead
+# (alarm_lead_min 0) has only the second, so a pressed-D dismissal of a snoozed
+# alarm, which opens no window, shows the built-in card. Publish before the
+# pre-alarm window opens. It triggers off the device's own next-alarm sensor, 20 minutes
+# ahead: that covers the default 10 minute lead and moves with every alarm,
+# override and day type. Raise the offset if you raise the lead.
+#
+# A CARD THAT IS NOT REPUBLISHED IS SHOWN AGAIN. The broker keeps the last card
+# for ever and the device cannot tell yesterday's from today's: it only knows it
+# received a card since the window opened. So this automation publishes every
+# time, and the template puts the date on the card, which is also how you tell
+# at a glance that today's card is the one on the screen. If you would rather
+# the device fall back to its built-in card (day type, screen time, chores) on a
+# day nothing was published, clear the retained card after each alarm: publish
+# an empty payload with retain on the `dismissed` event.
+#
+# Edit the entities below: the device node (magtag_1a0a5c, from its entity ids
+# and magtag-1a0a5c on the topic), the weather entity, and the lines you want.
+# Plain ASCII keeps the glyph set small (the screen font has no degree sign:
+# write "12C", not "12 °C").
+- alias: "MagTag — publish good-morning card"
+  mode: restart
+  triggers:
+    - trigger: time
+      at: sensor.magtag_1a0a5c_next_alarm
+      offset: "-00:20:00"
+  conditions:
+    # No alarm armed: the sensor is unknown and there is nothing to warn about.
+    - condition: template
+      value_template: "{{ states('sensor.magtag_1a0a5c_next_alarm') not in ['unknown', 'unavailable'] }}"
+  actions:
+    - action: mqtt.publish
+      data:
+        topic: magtag/magtag-1a0a5c/card
+        retain: true
+        qos: 1
+        payload: >-
+          {% set wx = states('weather.home') %}
+          {{ {
+            "title": "Good morning!",
+            "lines": [
+              now().strftime('%a %-d %b'),
+              "Weather: " ~ wx,
+              "Bus at 7:40"
+            ],
+            "icon": wx,
+            "temp": (state_attr('weather.home', 'temperature') | round(0) | int) ~ "C"
+          } | tojson }}

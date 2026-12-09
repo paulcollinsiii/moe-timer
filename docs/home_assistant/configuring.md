@@ -295,6 +295,19 @@ What happens next depends on the day type:
 A [reseed](#give-each-setting-one-home) that lowers an allocation can break a
 pair the same way, with no document involved.
 
+## The Good-morning card
+
+`tools/ha/magtag_publish_card.yaml` publishes the card shown after the morning
+alarm is dismissed: a retained message on `magtag/<id>/card`,
+`{"title", "lines": [...], "icon", "temp"}`, at most 512 bytes (more is refused
+whole), five lines, title 24 characters, lines 28, temp 7. `icon` is a Home
+Assistant weather state; an unknown one draws none. Publish it every day,
+before the pre-alarm window, and put the date on it: the device cannot tell
+yesterday's card from today's, only that a window received one. Without a fresh
+card the device shows its built-in one (day type, screen time, chores).
+`alarm_card_min` (also `alarm.card` in the bulk document) sets how long it stays
+up; 0 turns it off.
+
 ## The config-publishing automation
 
 `tools/ha/magtag_publish_config.yaml`

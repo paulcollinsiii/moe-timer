@@ -90,6 +90,27 @@ Dismiss, a miss and a drop all leave the device where a normal wake would: the
 timer screen, repainted in full, with the next alarm shown (below). Nothing
 else changes, so the next alarm is simply the next one.
 
+### The Good-morning card
+
+A dismissal that did not interrupt a running timer (nothing was running when the
+alarm rang, and none was paused by it, even across snoozes) puts a card up
+instead of the timer screen: a title, up to five lines, a weather icon and a
+temperature. It stays through the minute wakes, which paint nothing over it,
+until `alarm_card_min` minutes after the dismissal (default 30; 0 turns it off)
+or any button press, which only ends the card and does nothing else. The timer
+screen then returns, repainted in full. A new ring, a timer that starts or a
+break that begins also ends it.
+
+The card is the retained message on `magtag/<id>/card` when the device received
+it since the instance's pre-alarm window opened (alarm minus `alarm_lead_min`),
+otherwise a built-in one: "Good morning", the day type, screen time minutes
+and, when any are outstanding, the chore count. The broker re-delivers the
+retained card in every window, so "received" only means the window reached the
+broker: Home Assistant must republish the card daily (the example automation
+`tools/ha/magtag_publish_card.yaml` does). Dismissing a snoozed alarm with D
+opens no window, so it shows whatever was stored last, if fresh. Its card is the
+last paint of the wake, after the usual repaint (two refreshes in that rare path).
+
 ## What else is going on
 
 The alarm wins over the rest of the device's business:

@@ -22,3 +22,6 @@ extern const unsigned SPRITE_CHARGE_VARIANT_COUNT;
 extern const sprite_t SPRITE_TIMESUP;
 extern const sprite_t *const SPRITE_TIMESUP_VARIANTS[];
 extern const unsigned SPRITE_TIMESUP_VARIANT_COUNT;
+extern const sprite_t SPRITE_WX;
+extern const sprite_t *const SPRITE_WX_VARIANTS[];
+extern const unsigned SPRITE_WX_VARIANT_COUNT;

@@ -108,7 +108,9 @@ MAX_DIM = 0xFFFF  # sprite_t.w and .h are uint16_t
 # the slot:
 #   "top"     break (BREAK_ART_X/_Y) and bedtime (BEDTIME_ART_X/_Y): the
 #             top-left corner is fixed; the image goes at the top (less the
-#             slot's top inset, below), padded below
+#             slot's top inset, below), padded below. wx (the Good-morning
+#             card's eight 48x48 weather icons, variant n = wx_icon_t n+1) is
+#             listed here but its variants are all one size, so nothing pads
 #   "middle"  charge, y = (DISP_VER - h) / 2: padded above and below, the
 #             odd row below, which is the rounding of that division. The
 #             alarm slot is drawn at the fixed ALARM_ART_Y = 2, not centred on
@@ -131,7 +133,7 @@ MAX_DIM = 0xFFFF  # sprite_t.w and .h are uint16_t
 # and only a larger one reaches into the new room. Everything else in the
 # image's placement is padding on the right and bottom. A slot not listed
 # has no inset.
-SLOT_ANCHOR = {"break": "top", "bedtime": "top", "charge": "middle", "timesup": "bottom", "alarm": "middle"}
+SLOT_ANCHOR = {"break": "top", "bedtime": "top", "charge": "middle", "timesup": "bottom", "alarm": "middle", "wx": "top"}
 SLOT_INSET = {"charge": (6, 0), "break": (2, 2), "bedtime": (2, 2)}
 
 # break and bedtime were once drawn scaled, from small art: break 2x from
@@ -271,6 +273,7 @@ def render(sprites, src="tools/sprites", c_src=None):
             for k in range(0, len(rle), BYTES_PER_LINE):
                 c.append("    " + ", ".join(str(b) for b in rle[k : k + BYTES_PER_LINE]) + ",\n")
             c.append("};\n")
+            c.append("// clang-format on\n")
             c.append("// clang-format on\n\n")
             if n == 0:
                 c.append("const sprite_t SPRITE_%s = {%d, %d, %s_rle, %d};\n" % (up, w, h, stem, len(rle)))
@@ -283,9 +286,11 @@ def render(sprites, src="tools/sprites", c_src=None):
         if len(refs) == 1:
             c.append("const sprite_t *const SPRITE_%s_VARIANTS[] = {%s};\n" % (up, refs[0]))
         else:
+            c.append("// clang-format off\n")
             c.append("const sprite_t *const SPRITE_%s_VARIANTS[] = {\n" % up)
             c.extend("    %s,\n" % r for r in refs)
             c.append("};\n")
+            c.append("// clang-format on\n")
         c.append("const unsigned SPRITE_%s_VARIANT_COUNT = %d;\n" % (up, len(refs)))
     return "".join(c), "".join(hdr)
 

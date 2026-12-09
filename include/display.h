@@ -3,7 +3,8 @@
 #include <stdint.h>
 #include <time.h>
 
-#include "chores.h" /* CHORE_MAX, CHORE_NAME_BUF for the checklist block below */
+#include "alarm_card.h" /* alarm_card_t, for display_card */
+#include "chores.h"     /* CHORE_MAX, CHORE_NAME_BUF for the checklist block below */
 #include "schedule.h"
 #include "sprite_pick.h" /* sprite_lock_t, for display_lock_art_end */
 #include "timer.h"
@@ -234,6 +235,7 @@ void display_no_clock(void);                             /* no-clock lock (BUG-1
 void display_charge_me(void);                            /* battery lock layout, full refresh */
 void display_bedtime(void);                              /* bed-time lock layout, full refresh */
 void display_alarm(const display_alarm_t *a);            /* alarm ringing / snoozed, full refresh */
+void display_card(const alarm_card_t *c);                /* the Good-morning card, full refresh */
 /* The alarm art variant of the open SPRITE_LOCK_ALARM episode, drawing one at
    random when none is open. The episode is the only place the pick lives: every
    screen of one alarm instance asks again and gets the same variant, and the

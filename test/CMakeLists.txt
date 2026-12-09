@@ -152,6 +152,8 @@ add_host_test(test_qr_render
 # nothing in the suite measures against it; the assert just has to compile.
 add_host_test(test_wake_flow
     EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../main/config_validate.c
+               ${CMAKE_CURRENT_SOURCE_DIR}/../lib/cJSON/cJSON.c # alarm_card.c's parse
+    EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../lib/cJSON
     EXTRA_DEFS CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS=610
                CONFIG_MAGTAG_CHORE_ACK_BURST_MS=1725
                CONFIG_MAGTAG_SWAP_COUNT_QUIET_MS=410

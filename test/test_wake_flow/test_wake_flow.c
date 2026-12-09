@@ -175,6 +175,8 @@ typedef enum {
     EV_ALARM_RELEASE,
     EV_ALARM_SCREEN,
     EV_ALARM_RING,
+    /* the Good-morning card painted */
+    EV_CARD,
 } flow_event_t;
 
 /* Room for a whole watch: the final-minute loop spins at 250 ms for up to
@@ -188,6 +190,12 @@ static void flow_log_push(flow_event_t ev) {
     if (flow_log_n < (int)(sizeof flow_log / sizeof flow_log[0])) {
         flow_log[flow_log_n++] = ev;
     }
+}
+
+/* Forget what happened so far: for a case that runs more than one wake and
+   asserts on the later one alone. */
+static void flow_log_reset(void) {
+    flow_log_n = 0;
 }
 
 /* Position of the first occurrence, or -1. Ordering assertions compare
@@ -1291,6 +1299,12 @@ int mqtt_ha_take_alarm_events_sent(void) {
     return n;
 }
 
+/* The stored Good-morning card (NVS in the shipping build), what alarm_card_load()
+   reads; and a card a window should receive when it opens (its title, or NULL). */
+static alarm_card_t flow_stored_card;
+static bool flow_has_stored_card;
+static const char *flow_card_in_window;
+
 /* The rollover's own window, and the final-minute watch's sharpening
    sync. Steps the clock when a case asks, which is the whole reason `now`
    is an out-param; and can leave the timer somewhere other than RUNNING,
@@ -1302,6 +1316,12 @@ esp_err_t net_apply_try_window(void) {
     flow_window_active = false; /* open, sync and join all happen inside it */
     if (flow_clock_after_window != 0) {
         mock_time_set(flow_clock_after_window);
+    }
+    if (flow_card_in_window != NULL) { /* the retained card the window received, stamped now */
+        memset(&flow_stored_card, 0, sizeof flow_stored_card);
+        snprintf(flow_stored_card.title, sizeof flow_stored_card.title, "%s", flow_card_in_window);
+        flow_stored_card.received = (uint32_t)hal_time_now();
+        flow_has_stored_card = true;
     }
     if (flow_state_after_window >= 0) {
         flow_state = (timer_state_t)flow_state_after_window;
@@ -2261,6 +2281,29 @@ void display_alarm(const display_alarm_t *a) {
     flow_alarm_shots++;
 }
 
+/* display_card: every paint, with the card it was given. */
+static alarm_card_t flow_card_shot;
+static int flow_card_shots;
+
+void display_card(const alarm_card_t *c) {
+    flow_log_push(EV_CARD);
+    flow_card_shot = *c;
+    flow_card_shots++;
+}
+
+esp_err_t nvs_config_get_alarm_card(void *buf, size_t *len) {
+    if (!flow_has_stored_card)
+        return ESP_ERR_NVS_NOT_FOUND;
+    memcpy(buf, &flow_stored_card, sizeof flow_stored_card);
+    *len = sizeof flow_stored_card;
+    return ESP_OK;
+}
+esp_err_t nvs_config_set_alarm_card(const void *buf, size_t len) {
+    (void)buf;
+    (void)len;
+    return ESP_OK; /* alarm_card_store() is the window's; nothing here stores */
+}
+
 void lock_gate_bedtime_release_for_alarm(void) {
     flow_log_push(EV_ALARM_RELEASE);
 }
@@ -2289,6 +2332,7 @@ day_type_t schedule_get_day_type(time_t t) {
 }
 
 // clang-format off
+#include "../../main/alarm_card.c"
 #include "../../main/alarm_event.c"
 #include "../../main/alarm_ring.c"
 #include "../../main/alarm_sched.c"
@@ -2765,6 +2809,10 @@ void setUp(void) {
     flow_events_sent = 0;
     flow_al_lead = 0;
     flow_al_card = 0;
+    flow_card_shots = 0;
+    flow_has_stored_card = false;
+    flow_card_in_window = NULL;
+    memset(&flow_card_shot, 0, sizeof flow_card_shot);
     memset(&flow_posted_snap, 0, sizeof flow_posted_snap);
     flow_light_pct = 0;
     flow_charge_locked = false;
@@ -15184,6 +15232,217 @@ void test_the_d_dismissal_does_not_set_the_glass_flag_itself(void) {
     TEST_ASSERT_FALSE(s_alarm_on_glass);
 }
 
+/* ---- the Good-morning card (phase 4) ---------------------------------------
+   After a dismissal that did not interrupt a running timer the card goes up
+   instead of the timer screen, stays through the minute wakes (nothing repaints
+   it), ends on a press (which does nothing else) or at its timeout, and a ring
+   clears it. The card shown is the stored one when it was received since the
+   pre-alarm window opened, else the built-in one. */
+
+static void flow_card_stored(const char *title, uint32_t received) {
+    memset(&flow_stored_card, 0, sizeof flow_stored_card);
+    snprintf(flow_stored_card.title, sizeof flow_stored_card.title, "%s", title);
+    flow_stored_card.received = received;
+    flow_has_stored_card = true;
+}
+
+void test_dismiss_shows_card_when_no_timer_interrupted(void) {
+    flow_al_card = 30;
+    flow_al_lead = 10; /* the pre-alarm window opened at 6:35; the card came in it at 6:40 */
+    flow_alarm_weekday(645);
+    flow_card_stored("Hello", (uint32_t)flow_at(6, 40));
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_STRING("Hello", flow_card_shot.title);
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_RING) < flow_log_at(EV_CARD));
+    /* the card IS the repaint: the timer layout is not painted over it */
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_FULL_REFRESH));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 30u * 60u, s_alarm.card_until);
+    TEST_ASSERT_TRUE_MESSAGE(s_alarm_on_glass, "a full-screen layout is on the glass: the next timer paint is full");
+}
+
+void test_dismiss_returns_timer_when_timer_interrupted(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(6, 45) + 3600;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_card_shots);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+    TEST_ASSERT_TRUE(flow_log_count(EV_FULL_REFRESH) >= 1);
+}
+
+/* The timer an instance paused stays the reason there is no card when the
+   dismissal comes after a snooze (a later wake, with the timer already paused). */
+void test_a_snoozed_instance_that_paused_a_timer_gets_no_card(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(6, 45) + 3600;
+    flow_ring_result = ALARM_RES_SNOOZE;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+    TEST_ASSERT_EQUAL_UINT8(1, s_alarm.timer_interrupted);
+
+    flow_ring_result = ALARM_RES_DISMISS; /* the re-ring: the timer is paused by now */
+    flow_log_reset();
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(s_alarm.ring_at));
+    TEST_ASSERT_EQUAL_INT(0, flow_card_shots);
+}
+
+void test_a_snooze_and_a_card_off_setting_show_no_card(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(0, flow_card_shots);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+
+    memset(&s_alarm, 0, sizeof s_alarm);
+    flow_ring_result = ALARM_RES_DISMISS;
+    flow_al_card = 0; /* 0 = no card */
+    flow_alarm_wake_at(flow_at(6, 45) + 86400);
+    TEST_ASSERT_EQUAL_INT(0, flow_card_shots);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+}
+
+void test_a_stale_card_is_replaced_by_the_built_in_one(void) {
+    flow_al_card = 30;
+    flow_al_lead = 10;
+    flow_alarm_weekday(645);
+    /* received one second before the pre-alarm window opened (alarm - lead) */
+    flow_card_stored("Yesterday", (uint32_t)flow_at(6, 45) - 601u);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_STRING("Good morning", flow_card_shot.title);
+    TEST_ASSERT_EQUAL_STRING("Weekday", flow_card_shot.lines[0]);
+}
+
+void test_a_card_received_at_the_window_start_is_fresh(void) {
+    flow_al_card = 30;
+    flow_al_lead = 10;
+    flow_alarm_weekday(645);
+    flow_card_stored("Today", (uint32_t)flow_at(6, 45) - 600u);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_STRING("Today", flow_card_shot.title);
+}
+
+/* The card is chosen when it is painted, after the dismissal's own window: with
+   no pre-alarm lead the window of the dismissal is the one that fetches it. */
+void test_a_card_the_dismissal_window_fetched_is_the_one_shown(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_card_in_window = "Just in";
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_TRUE(flow_log_at(EV_TRY_WINDOW) < flow_log_at(EV_CARD));
+    TEST_ASSERT_EQUAL_STRING("Just in", flow_card_shot.title);
+}
+
+void test_no_stored_card_shows_the_built_in_one(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_STRING("Good morning", flow_card_shot.title);
+}
+
+/* The minute wakes in between leave the card on the glass. */
+void test_the_card_survives_minute_ticks_and_reverts_after_its_timeout(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 0));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH),
+                                  "the timer layout must not be painted over the card");
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_TRUE(s_alarm.card_until != 0);
+
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 14));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH));
+
+    /* 6:45 + 30 min: the revert is a FULL refresh (a partial cannot clear it) */
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 15));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_FULL_REFRESH));
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_card_shots, "no second card");
+}
+
+/* The sleep plan wakes for the end, so the revert is on time even with the next
+   alarm a day off. */
+void test_the_card_end_is_a_wake_the_sleep_plan_honours(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_UINT32(s_alarm.card_until, s_alarm_plan_wall);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 86400u, s_alarm_wake_wall); /* the marker is still the alarm */
+}
+
+void test_card_press_returns_without_action(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+
+    flow_log_reset();
+    flow_tick_clock(flow_at(6, 50));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_B; /* B would start the timer */
+    flow_b_result = BTN_B_STARTED;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1)));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_B_APPLY), "the press that ends the card does nothing else");
+    TEST_ASSERT_EQUAL_INT(TIMER_IDLE, flow_state);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_PARTIAL), "a partial cannot clear the card");
+    TEST_ASSERT_TRUE(flow_log_count(EV_FULL_REFRESH) >= 1);
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+}
+
+/* A press with no card up is an ordinary press. */
+void test_a_press_with_no_card_up_is_not_consumed(void) {
+    flow_tick_clock(flow_at(12, 0));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_B;
+    flow_b_result = BTN_B_STARTED;
+    flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY));
+}
+
+void test_the_next_ring_ends_the_card(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_TRUE(s_alarm.card_until != 0);
+    /* the next day's alarm rings, snoozed: the card the dismissal left is over */
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_alarm_wake_at(flow_at(6, 45) + 86400);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+}
+
+/* D while the alarm is snoozed dismisses it (a button wake): the card follows. */
+void test_a_d_dismissal_of_a_snoozed_alarm_shows_the_card(void) {
+    flow_al_card = 30;
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm_on_glass = true;
+    flow_tick_clock(flow_at(6, 50));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 50) + 30u * 60u, s_alarm.card_until);
+    TEST_ASSERT_TRUE(flow_log_at(EV_FULL_REFRESH) < flow_log_at(EV_CARD)); /* the card is the last paint */
+}
+
 /* ---- HA alarm events (phase 3) -------------------------------------------
    Ring-time events are QUEUED in RTC (the radio never overlaps the sound), and
    a window flushes them: the tick wake's sync block opens one for a fresh queue,
@@ -15867,6 +16126,20 @@ int main(void) {
     RUN_TEST(test_snooze_leaves_a_pending_override_alone);
     RUN_TEST(test_d_wake_while_snoozed_dismisses);
     RUN_TEST(test_the_d_dismissal_does_not_set_the_glass_flag_itself);
+    RUN_TEST(test_dismiss_shows_card_when_no_timer_interrupted);
+    RUN_TEST(test_dismiss_returns_timer_when_timer_interrupted);
+    RUN_TEST(test_a_snoozed_instance_that_paused_a_timer_gets_no_card);
+    RUN_TEST(test_a_snooze_and_a_card_off_setting_show_no_card);
+    RUN_TEST(test_a_stale_card_is_replaced_by_the_built_in_one);
+    RUN_TEST(test_a_card_received_at_the_window_start_is_fresh);
+    RUN_TEST(test_a_card_the_dismissal_window_fetched_is_the_one_shown);
+    RUN_TEST(test_no_stored_card_shows_the_built_in_one);
+    RUN_TEST(test_the_card_survives_minute_ticks_and_reverts_after_its_timeout);
+    RUN_TEST(test_the_card_end_is_a_wake_the_sleep_plan_honours);
+    RUN_TEST(test_card_press_returns_without_action);
+    RUN_TEST(test_a_press_with_no_card_up_is_not_consumed);
+    RUN_TEST(test_the_next_ring_ends_the_card);
+    RUN_TEST(test_a_d_dismissal_of_a_snoozed_alarm_shows_the_card);
     RUN_TEST(test_a_ring_queues_ringing_before_the_first_note);
     RUN_TEST(test_a_snooze_queues_snoozed_and_opens_no_window_after_the_sound);
     RUN_TEST(test_the_ring_starts_with_no_window_before_it);
