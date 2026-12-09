@@ -44,6 +44,9 @@ bool alarm_ring_due(alarm_rtc_t *st, time_t now, uint32_t next_alarm, const alar
         return false;
     st->alarm_wall = next_alarm;
     st->tone = day->tone;
+    st->vol_start = day->vol_start;
+    st->vol_max = day->vol_max;
+    st->ramp_s = day->ramp_s;
     st->timeouts = 0;
     return true;
 }

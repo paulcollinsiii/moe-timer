@@ -248,6 +248,23 @@ void test_alarm_defaults(void) {
     TEST_ASSERT_EQUAL_UINT16(0, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_next_at(&w));
     TEST_ASSERT_EQUAL_UINT32(0, w);
+    /* The ring's lights: amber at 40 %. */
+    char color[8];
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_led_color(color, sizeof(color)));
+    TEST_ASSERT_EQUAL_STRING("#FF7800", color);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_led_pct(&v));
+    TEST_ASSERT_EQUAL_UINT16(40, v);
+}
+
+void test_alarm_led_roundtrip(void) {
+    char color[8];
+    uint16_t v = 0;
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_led_color("#00A0FF"));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_led_color(color, sizeof(color)));
+    TEST_ASSERT_EQUAL_STRING("#00A0FF", color);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_led_pct(75));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_led_pct(&v));
+    TEST_ASSERT_EQUAL_UINT16(75, v);
 }
 
 void test_alarm_roundtrip(void) {
@@ -297,7 +314,7 @@ void test_alarm_keys_fit_nvs_and_are_distinct(void) {
         NVS_KEY_ALARM_NEXT_AT,  NVS_KEY_ALARM_WD_VS,   NVS_KEY_ALARM_WD_VM,    NVS_KEY_ALARM_WD_RMP,
         NVS_KEY_ALARM_WE_VS,    NVS_KEY_ALARM_WE_VM,   NVS_KEY_ALARM_WE_RMP,   NVS_KEY_ALARM_HOL_VS,
         NVS_KEY_ALARM_HOL_VM,   NVS_KEY_ALARM_HOL_RMP, NVS_KEY_ALARM_SUM_VS,   NVS_KEY_ALARM_SUM_VM,
-        NVS_KEY_ALARM_SUM_RMP,
+        NVS_KEY_ALARM_SUM_RMP,  NVS_KEY_ALARM_LED,     NVS_KEY_ALARM_LED_PCT,
     };
     size_t n = sizeof keys / sizeof keys[0];
     for (size_t i = 0; i < n; i++) {
@@ -946,6 +963,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_alarm_defaults);
     RUN_TEST(test_alarm_roundtrip);
+    RUN_TEST(test_alarm_led_roundtrip);
     RUN_TEST(test_alarm_keys_fit_nvs_and_are_distinct);
     RUN_TEST(test_defaults_fingerprint_algorithm_pinned);
     RUN_TEST(test_init_defaults_writes_weekday_min);

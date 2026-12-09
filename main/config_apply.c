@@ -157,11 +157,11 @@ static void apply_bool(const cJSON *root, const char *field, esp_err_t (*setter)
 
 /* ---- the "alarm" object ----------------------------------------------------
    "alarm":{"wd":{"on":true,"t":645,"tone":"Marimba arpeggio","vs":10,"vm":150,"rmp":60},
-            "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"next":0}
+            "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"led":"#FF7800","ledp":40,"next":0}
    Every key is optional and absent means unchanged. A bad value is named by
    its dotted path in the ack ("alarm.wd.t"), via a scratch accumulator: the
    shared apply_* helpers name a failure by the key they looked up, which here
-   is the bare "t", not the path. These are the document side of the twenty-eight
+   is the bare "t", not the path. These are the document side of the thirty
    alarm entities in ha_config.c (the durability rule). There is no art key:
    the ringing screen's art is a random pick, not a setting.
 
@@ -316,6 +316,7 @@ static void apply_alarm(const cJSON *root, err_acc_t *e) {
         {"snz", CFG_BOUND_ALARM_SNOOZE_LO, CFG_BOUND_ALARM_SNOOZE_HI, nvs_config_set_alarm_snooze_min},
         {"ring", CFG_BOUND_ALARM_RING_LO, CFG_BOUND_ALARM_RING_HI, nvs_config_set_alarm_ring_min},
         {"rr", 0, CFG_BOUND_ALARM_RERINGS_HI, nvs_config_set_alarm_rerings},
+        {"ledp", 0, CFG_BOUND_ALARM_LED_PCT_HI, nvs_config_set_alarm_led_pct},
     };
     for (size_t i = 0; i < sizeof(singles) / sizeof(singles[0]); i++) {
         err_acc_t s = {.errors = {0}, .count = 0, .truncated = false};
@@ -323,6 +324,9 @@ static void apply_alarm(const cJSON *root, err_acc_t *e) {
         err_alarm(e, &s, NULL, singles[i].key);
     }
     err_acc_t s = {.errors = {0}, .count = 0, .truncated = false};
+    apply_str(al, "led", CFG_BOUND_ALARM_LED_COLOR_MAX, config_is_hex_color, nvs_config_set_alarm_led_color, &s);
+    err_alarm(e, &s, NULL, "led");
+    s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
     apply_hhmm(al, "next", quiet_hhmm_valid, alarm_sched_set_override_now, &s);
     err_alarm(e, &s, NULL, "next");
 }

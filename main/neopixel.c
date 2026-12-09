@@ -142,13 +142,14 @@ static uint8_t s_status_brightness = 100; /* percent */
    also owns the power gate. Everything else posts messages. */
 
 typedef enum {
-    NP_MSG_PIXEL = 0,  /* one pixel, status class (quiet hours + brightness) */
-    NP_MSG_PIXEL_HI,   /* one pixel, alert class */
-    NP_MSG_BINARY4,    /* 4-bit binary on all pixels, status class (idx = value) */
-    NP_MSG_PULSE,      /* begin the slow all-pixel pulse, alert class */
-    NP_MSG_PULSE_STOP, /* end the pulse: all pixels off, gate HIGH */
-    NP_MSG_CLEAR,      /* all pixels off, gate HIGH */
-    NP_MSG_STOP,       /* CLEAR + ack on s_stop_ack (sleep entry) */
+    NP_MSG_PIXEL = 0,   /* one pixel, status class (quiet hours + brightness) */
+    NP_MSG_PIXEL_HI,    /* one pixel, alert class */
+    NP_MSG_BINARY4,     /* 4-bit binary on all pixels, status class (idx = value) */
+    NP_MSG_PULSE,       /* begin the slow all-pixel pulse, alert class */
+    NP_MSG_PULSE_LEVEL, /* hold the running pulse at idx percent */
+    NP_MSG_PULSE_STOP,  /* end the pulse: all pixels off, gate HIGH */
+    NP_MSG_CLEAR,       /* all pixels off, gate HIGH */
+    NP_MSG_STOP,        /* CLEAR + ack on s_stop_ack (sleep entry) */
 } np_msg_type_t;
 
 typedef struct {
@@ -249,6 +250,15 @@ static void set_all_scaled(uint8_t r, uint8_t g, uint8_t b, int step) {
     }
 }
 
+/* The same, scaled by pct/100 (a held pulse level). */
+static void set_all_pct(uint8_t r, uint8_t g, uint8_t b, int pct) {
+    for (int i = 0; i < NEOPIXEL_COUNT; i++) {
+        s_pixels[i * 3 + 0] = (uint8_t)((int)g * pct / 100);
+        s_pixels[i * 3 + 1] = (uint8_t)((int)r * pct / 100);
+        s_pixels[i * 3 + 2] = (uint8_t)((int)b * pct / 100);
+    }
+}
+
 static void all_off_gate_high(void) {
     memset(s_pixels, 0, sizeof(s_pixels));
     flush_pixels();
@@ -262,6 +272,8 @@ typedef struct {
     bool active;
     int step; /* 0..64 triangle: 0..32 up, 33..64 down */
     uint8_t r, g, b;
+    bool held;        /* the caller sets the level (NP_MSG_PULSE_LEVEL): no triangle */
+    uint8_t hold_pct; /* 0..100 */
 } pulse_state_t;
 
 static void led_task_apply(const np_msg_t *m, pulse_state_t *pulse) {
@@ -306,12 +318,19 @@ static void led_task_apply(const np_msg_t *m, pulse_state_t *pulse) {
             break;
         case NP_MSG_PULSE:
             pulse->active = true;
+            pulse->held = false;
             pulse->step = 0;
             pulse->r = m->r;
             pulse->g = m->g;
             pulse->b = m->b;
             gpio_set_level(NEOPIXEL_POWER_GPIO, 0); /* gate ON */
             return;                                 /* steps flush; nothing to paint yet */
+        case NP_MSG_PULSE_LEVEL:
+            if (pulse->active) { /* the next 30 ms frame draws it; a stale post after the end is dropped */
+                pulse->held = true;
+                pulse->hold_pct = m->idx > 100 ? 100 : m->idx;
+            }
+            return;
         case NP_MSG_PULSE_STOP:
             if (pulse->active) {
                 pulse->active = false;
@@ -344,8 +363,12 @@ static void led_task(void *arg) {
         if (xQueueReceive(s_queue, &msg, wait) == pdTRUE) {
             led_task_apply(&msg, &pulse);
         } else if (pulse.active) {
-            int level = (pulse.step <= 32) ? pulse.step : 64 - pulse.step;
-            set_all_scaled(pulse.r, pulse.g, pulse.b, level);
+            if (pulse.held) {
+                set_all_pct(pulse.r, pulse.g, pulse.b, pulse.hold_pct);
+            } else {
+                int level = (pulse.step <= 32) ? pulse.step : 64 - pulse.step;
+                set_all_scaled(pulse.r, pulse.g, pulse.b, level);
+            }
             flush_pixels();
             pulse.step = (pulse.step + 1) % 65;
         }
@@ -380,6 +403,10 @@ void neopixel_status_binary4(uint8_t value, uint8_t r, uint8_t g, uint8_t b) {
 
 void neopixel_alert_pulse_begin(uint8_t r, uint8_t g, uint8_t b) {
     post((np_msg_t){.type = NP_MSG_PULSE, .r = r, .g = g, .b = b}, pdMS_TO_TICKS(50));
+}
+
+void neopixel_alert_pulse_level(uint8_t pct) {
+    post((np_msg_t){.type = NP_MSG_PULSE_LEVEL, .idx = pct}, 0);
 }
 
 void neopixel_alert_pulse_end(void) {

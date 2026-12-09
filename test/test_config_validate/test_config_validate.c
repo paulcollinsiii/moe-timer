@@ -154,6 +154,22 @@ void test_ota_url_otherwise_matches_the_https_rule(void) {
     TEST_ASSERT_FALSE(config_is_ota_url(NULL));
 }
 
+/* ---- the alarm LED colour: "#RRGGBB", either case ---- */
+
+void test_led_color_parse_rejects_bad_hex(void) {
+    TEST_ASSERT_TRUE(config_is_hex_color("#FF7800"));
+    TEST_ASSERT_TRUE(config_is_hex_color("#ff7800"));
+    TEST_ASSERT_TRUE(config_is_hex_color("#000000"));
+    TEST_ASSERT_FALSE(config_is_hex_color(""));
+    TEST_ASSERT_FALSE(config_is_hex_color("FF7800"));   /* no '#' */
+    TEST_ASSERT_FALSE(config_is_hex_color("#FF780"));   /* short */
+    TEST_ASSERT_FALSE(config_is_hex_color("#FF78000")); /* long */
+    TEST_ASSERT_FALSE(config_is_hex_color("#GG7800"));  /* not hex */
+    TEST_ASSERT_FALSE(config_is_hex_color("#FF 800"));
+    TEST_ASSERT_FALSE(config_is_hex_color("#+F7800")); /* strtoul would take this */
+    TEST_ASSERT_FALSE(config_is_hex_color(NULL));
+}
+
 /* ---- JSON-safety rule shared by the set path and the bulk `ver` ---- */
 
 void test_clean_str_accepts_ordinary_values(void) {
@@ -277,6 +293,7 @@ int main(void) {
     RUN_TEST(test_mqtt_uri_check_returns_the_specific_reason);
     RUN_TEST(test_ota_url_allows_empty_as_the_off_switch);
     RUN_TEST(test_ota_url_otherwise_matches_the_https_rule);
+    RUN_TEST(test_led_color_parse_rejects_bad_hex);
     RUN_TEST(test_clean_str_accepts_ordinary_values);
     RUN_TEST(test_clean_str_rejects_json_breaking_characters);
     RUN_TEST(test_chore_free_below_allocation_is_valid);

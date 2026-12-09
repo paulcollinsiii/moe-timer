@@ -81,6 +81,8 @@ bool config_is_mqtt_uri(const char *s);
    turn it off from HA) or a valid https URL. One definition so the two
    paths cannot drift — a non-https URL must be rejected by both. */
 bool config_is_ota_url(const char *s);
+/* "#RRGGBB", six hex digits in either case, nothing else (the alarm LED colour). */
+bool config_is_hex_color(const char *s);
 
 /* True when s contains nothing that would corrupt the JSON documents this
    firmware hand-builds (unescaped quote or backslash) or the MQTT/HA layer
@@ -236,6 +238,9 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 /* The ramp, per day type: start and max percent are 0 to TONES_VOLUME_MAX
    (tones.h); ramp seconds are 0 to this (0 = no ramp, max from the first note). */
 #define CFG_BOUND_ALARM_RAMP_HI 600
+/* The ring's LEDs: "#RRGGBB" plus its terminator, and the peak brightness percent. */
+#define CFG_BOUND_ALARM_LED_COLOR_MAX 8
+#define CFG_BOUND_ALARM_LED_PCT_HI 100
 #define CFG_BOUND_NAME_MAX 32
 #define CFG_BOUND_TZ_MAX 48
 /* OTA manifest endpoint buffer (127 usable chars). Sized for a real

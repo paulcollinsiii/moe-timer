@@ -3706,7 +3706,14 @@ static void wake_flow_alarm_step(time_t *now) {
     s_alarm_on_glass = true;
     /* The CAPTURED tone, not the one next_alarm would use: after a snooze that
        may be a different instance. */
-    const alarm_ring_result_t result = alert_run_alarm(s_alarm.tone, (uint32_t)s_alarm_cfg.ring_min * 60000u);
+    const alarm_look_t look = {
+        .vol_start = s_alarm.vol_start,
+        .vol_max = s_alarm.vol_max,
+        .ramp_s = s_alarm.ramp_s,
+        .led_rgb = s_alarm_cfg.led_rgb,
+        .led_pct = s_alarm_cfg.led_pct,
+    };
+    const alarm_ring_result_t result = alert_run_alarm(s_alarm.tone, (uint32_t)s_alarm_cfg.ring_min * 60000u, &look);
     /* A FRESH clock: the ring took time, and measuring the snooze from before it
        would shorten a 9-minute snooze by the length of the ring. */
     *now = hal_time_now();

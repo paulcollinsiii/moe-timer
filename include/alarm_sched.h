@@ -30,6 +30,11 @@ typedef struct {
 typedef struct {
     alarm_day_cfg_t day[SCHEDULE_DAY_TYPES]; /* indexed by day_type_t */
     uint16_t snooze_min, ring_min, rerings;
+    /* The ring's lights, shared by every day type: colour as 0xRRGGBB (a stored
+       value that is not "#RRGGBB" loads as the default amber) and the
+       brightness peak, clamped to 100. */
+    uint32_t led_rgb;
+    uint8_t led_pct;
     uint32_t override_wall; /* 0 = none */
 } alarm_cfg_t;
 

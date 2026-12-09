@@ -134,6 +134,12 @@ esp_err_t nvs_config_get_alarm_ring_min(uint16_t *out);
 esp_err_t nvs_config_set_alarm_ring_min(uint16_t v);
 esp_err_t nvs_config_get_alarm_rerings(uint16_t *out);
 esp_err_t nvs_config_set_alarm_rerings(uint16_t v);
+/* Shared: the ring's LED colour ("#RRGGBB"; the buffer needs 8 bytes) and its
+   brightness peak in percent. */
+esp_err_t nvs_config_get_alarm_led_color(char *buf, size_t len);
+esp_err_t nvs_config_set_alarm_led_color(const char *rgb);
+esp_err_t nvs_config_get_alarm_led_pct(uint16_t *out);
+esp_err_t nvs_config_set_alarm_led_pct(uint16_t v);
 /* Next-alarm override as HHMM (0 = none) and as the epoch it resolved to
    (0 = none; alarm_sched_resolve_override() computes it). */
 esp_err_t nvs_config_get_alarm_next(uint16_t *out);

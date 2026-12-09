@@ -129,14 +129,24 @@ static void dac_drain(void) {
     }
 }
 
+/* Set only for the length of an audio_play_tone_ramped() play, on the playing
+   task: it replaces the fixed volume with one asked for per chunk. */
+static int (*s_volume_cb)(void);
+
+static int chunk_volume(int fixed_pct) {
+    return s_volume_cb != NULL ? s_volume_cb() : fixed_pct;
+}
+
 static void play_synth_def(const tone_def_t *def, int volume_pct) {
     if (!dac_ensure(SYNTH_RATE_HZ))
         return;
     tone_player_t player;
     tones_player_init_def(&player, def, SYNTH_RATE_HZ);
-    tones_player_set_volume(&player, volume_pct);
     size_t n;
-    while (!s_stop_requested && (n = tones_render(&player, s_pcm, sizeof(s_pcm))) > 0) {
+    for (;;) {
+        tones_player_set_volume(&player, chunk_volume(volume_pct));
+        if (s_stop_requested || (n = tones_render(&player, s_pcm, sizeof(s_pcm))) == 0)
+            break;
         dac_push(s_pcm, n);
     }
 }
@@ -178,9 +188,10 @@ static bool play_wav(int volume_pct) {
             break;
         if (esp_partition_read(part, info.data_offset + pos, s_raw, n) != ESP_OK)
             break;
+        const int chunk_pct = chunk_volume(volume_pct);
         for (uint32_t i = 0; i < n / 2; i++) {
             int16_t s = (int16_t)((uint16_t)s_raw[2 * i] | ((uint16_t)s_raw[2 * i + 1] << 8));
-            int32_t v = ((int32_t)s * volume_pct) / 100; /* >100% clips */
+            int32_t v = ((int32_t)s * chunk_pct) / 100; /* >100% clips */
             if (v > INT16_MAX)
                 v = INT16_MAX;
             else if (v < INT16_MIN)
@@ -236,6 +247,12 @@ static uint16_t alert_volume(void) {
 
 void audio_play_tone(int tone_id, int cycles) {
     play_tone_at(tone_id, cycles, alert_volume());
+}
+
+void audio_play_tone_ramped(int tone_id, int (*volume_pct)(void)) {
+    s_volume_cb = volume_pct;
+    play_tone_at(tone_id, 1, 0); /* the fixed 0 is never used: the callback answers every chunk */
+    s_volume_cb = NULL;
 }
 
 /* Per-alert tone from NVS (HA select); clamp shields against a stored

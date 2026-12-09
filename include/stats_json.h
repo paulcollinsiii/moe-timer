@@ -415,7 +415,8 @@ typedef struct {
         not know the controls exist.
 
    v28: + the twelve alarm ramp controls (alarm_<wd|we|hol|sum>_<vol_start|
-        vol_max|ramp>), ha_config REGISTRY rows 54 -> 66 on the cfg_alarm
+        vol_max|ramp>) and the two shared LED controls (alarm_led_color,
+        alarm_led_pct), ha_config REGISTRY rows 54 -> 68 on the cfg_alarm
         topic, so ENTITIES does not move. Also v28: the three wake-up
         melodies extend the option list of every tone select (tone_expiry,
         tone_break, tone_bed and the four alarm tones), a changed discovery

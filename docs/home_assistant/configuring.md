@@ -56,9 +56,11 @@ value until the device applies the new one.
 | OTA check on sync | `ota_on_sync` | on / off | |
 | Weekday / Weekend / Holiday / Summer alarm | `alarm_wd_on`, `alarm_we_on`, `alarm_hol_on`, `alarm_sum_on` | on / off | Each day type has its own alarm, off by default. The day type is the one the timer uses (holiday, then weekend, then summer, then weekday). |
 | … alarm time (HHMM) | `alarm_wd_time`, `alarm_we_time`, `alarm_hol_time`, `alarm_sum_time` | a real time, 0–2359 | Default 0700. |
-| … alarm tone | `alarm_wd_tone`, `alarm_we_tone`, `alarm_hol_tone`, `alarm_sum_tone` | the Expiry tones, plus Wake arpeggio, Wake reveille, Wake classic | The three Wake melodies (an arpeggio, a bugle call and Grieg's *Morning Mood*) run 13–14 s a play and are offered here only. Plays at **Alert volume** until the ramp below is wired into the player. |
-| … alarm start volume / max volume | `alarm_wd_vol_start`, `alarm_wd_vol_max`, and the same for `we`, `hol`, `sum` | 0–200 % | Where the alarm's volume ramp begins and where it settles. Defaults 10 and 150. A start above the max is held at the max. Stored now; the player does not apply it yet. |
+| … alarm tone | `alarm_wd_tone`, `alarm_we_tone`, `alarm_hol_tone`, `alarm_sum_tone` | the Expiry tones, plus Wake arpeggio, Wake reveille, Wake classic | The three Wake melodies (an arpeggio, a bugle call and Grieg's *Morning Mood*) run 13–14 s a play and are offered here only. Plays at the ramp's volume below, never at **Alert volume**. |
+| … alarm start volume / max volume | `alarm_wd_vol_start`, `alarm_wd_vol_max`, and the same for `we`, `hol`, `sum` | 0–200 % | Where the alarm's volume ramp begins and where it settles. Defaults 10 and 150. A start above the max is held at the max. The ramp is **independent of Alert volume**: muting alerts does not silence or cap the alarm, and the alarm's volume is these two numbers alone. |
 | … alarm ramp time | `alarm_wd_ramp`, `alarm_we_ramp`, `alarm_hol_ramp`, `alarm_sum_ramp` | 0–600 s | How long the volume takes to climb from start to max. Default 60. **0 means no ramp** (max from the first note). A ramp longer than the ring time never reaches max. |
+| Alarm LED color | `alarm_led_color` | `#RRGGBB`, either case | The ring's NeoPixel color, shared by every day type. Default `#FF7800` (amber). Anything else is refused, and so is a blank. |
+| Alarm LED brightness | `alarm_led_pct` | 0–100 % | The peak brightness of the ring's NeoPixels. They climb with the volume ramp to this, then breathe between 30 % and 100 % of it over 4 s. Default 40: a guess pending a brownout measurement at full volume on a low battery, so lower it if the device resets while ringing. |
 | Alarm snooze | `alarm_snooze_min` | 1–60 min | Default 9. |
 | Alarm ring time | `alarm_ring_min` | 1–30 min | How long one ring lasts before it counts as unattended. Default 2. |
 | Alarm re-rings | `alarm_rerings` | 0–10 | How many unattended rings in a row are repeated before the alarm counts as missed. Default 3. A manual snooze resets the count. |
@@ -233,7 +235,7 @@ optional and an absent one leaves the stored value alone:
 "alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio",
                  "vs": 10, "vm": 150, "rmp": 60},
           "we": {…}, "hol": {…}, "sum": {…},
-          "snz": 9, "ring": 2, "rr": 3, "next": 0}
+          "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 40, "next": 0}
 ```
 
 - **`wd`, `we`, `hol`, `sum`** are the four day types. In each, `on` is a JSON
@@ -245,6 +247,9 @@ optional and an absent one leaves the stored value alone:
   and each bad field is named in the ack. The other days still apply.
 - **`snz`**, **`ring`** and **`rr`** are the snooze minutes (1–60), the ring
   minutes (1–30) and the re-rings (0–10).
+- **`led`** is the ring's LED color, a `"#RRGGBB"` string (either case), and
+  **`ledp`** its peak brightness, 0–100. Bad values are named `alarm.led` and
+  `alarm.ledp`.
 - **`next`** is the one-shot override, resolved exactly as the control
   resolves it. **`0` means no override**, and clears a pending one, so
   midnight cannot be an override. It is refused (and named `alarm.next`) while

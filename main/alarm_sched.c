@@ -1,5 +1,7 @@
 #include "alarm_sched.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "config_validate.h"
@@ -62,6 +64,14 @@ void alarm_cfg_load(alarm_cfg_t *out) {
     out->snooze_min = clamp_u16(out->snooze_min, CFG_BOUND_ALARM_SNOOZE_LO, CFG_BOUND_ALARM_SNOOZE_HI);
     out->ring_min = clamp_u16(out->ring_min, CFG_BOUND_ALARM_RING_LO, CFG_BOUND_ALARM_RING_HI);
     out->rerings = clamp_u16(out->rerings, 0, CFG_BOUND_ALARM_RERINGS_HI);
+    char color[CFG_BOUND_ALARM_LED_COLOR_MAX] = NVS_DEFAULT_ALARM_LED_COLOR;
+    (void)nvs_config_get_alarm_led_color(color, sizeof(color));
+    if (!config_is_hex_color(color))
+        (void)snprintf(color, sizeof(color), "%s", NVS_DEFAULT_ALARM_LED_COLOR);
+    out->led_rgb = (uint32_t)strtoul(color + 1, NULL, 16);
+    uint16_t pct = NVS_DEFAULT_ALARM_LED_PCT;
+    (void)nvs_config_get_alarm_led_pct(&pct);
+    out->led_pct = (uint8_t)clamp_u16(pct, 0, CFG_BOUND_ALARM_LED_PCT_HI);
     nvs_config_get_alarm_next_at(&out->override_wall);
 }
 

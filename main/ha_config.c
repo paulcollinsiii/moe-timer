@@ -332,6 +332,10 @@ static const cfg_field_t FIELDS[] = {
             nvs_config_set_alarm_ring_min, nvs_config_get_alarm_ring_min, CFG_GROUP_ALARM),
     NUM_U16("alarm_rerings", "Alarm re-rings", NULL, 0, CFG_BOUND_ALARM_RERINGS_HI, 1, nvs_config_set_alarm_rerings,
             nvs_config_get_alarm_rerings, CFG_GROUP_ALARM),
+    TEXT_V("alarm_led_color", "Alarm LED color", CFG_BOUND_ALARM_LED_COLOR_MAX, nvs_config_set_alarm_led_color,
+           nvs_config_get_alarm_led_color, config_is_hex_color, CFG_GROUP_ALARM),
+    NUM_U16("alarm_led_pct", "Alarm LED brightness", "%", 0, CFG_BOUND_ALARM_LED_PCT_HI, 1,
+            nvs_config_set_alarm_led_pct, nvs_config_get_alarm_led_pct, CFG_GROUP_ALARM),
     /* One-shot next-alarm override: 0 = none (so midnight cannot be one). Its
        setter stores the HHMM and the epoch it resolves to as one write;
        config_apply.c's "alarm.next" calls the same function. */

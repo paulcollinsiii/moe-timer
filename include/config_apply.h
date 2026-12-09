@@ -42,6 +42,8 @@ typedef enum {
    the worst case was 1746 B before them. With the phase-1 alarm object (four
    day types, the limits and the override, at their widest) it is MEASURED at
    2121 B, 438 B under the 2559 usable; the later phases' fields fit in that.
+   With phase 2's ramp keys and the LED colour and level (led, ledp) it is
+   2148 B, 411 B under.
    test_receive_buffer_is_2560 pins the number. */
 #define CONFIG_BUF_MAX 2560
 

@@ -147,6 +147,11 @@
 #define NVS_DEFAULT_ALARM_SNOOZE_MIN 9
 #define NVS_DEFAULT_ALARM_RING_MIN 2
 #define NVS_DEFAULT_ALARM_RERINGS 3
+/* The ring's LEDs: amber, peaking at 40 % of full brightness. The figure is a
+   guess pending the owner's brownout measurement at 150 % volume on a ~15 %
+   battery (docs/behavior/alarm_clock.md). */
+#define NVS_DEFAULT_ALARM_LED_COLOR "#FF7800"
+#define NVS_DEFAULT_ALARM_LED_PCT 40
 #define NVS_DEFAULT_ALARM_NEXT 0
 
 /* Dublin City Schools (Grizzell MS) 2026-27 school year.

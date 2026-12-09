@@ -288,6 +288,8 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
     nvs_config_set_alarm_ring_min(65535);
     nvs_config_set_alarm_rerings(65535);
     nvs_config_set_alarm_next(65535);
+    nvs_config_set_alarm_led_pct(65535);
+    nvs_config_set_alarm_led_color("#FFFFFF");
     ha_config_set("alarm_wd_tone", "Marimba arpeggio", ack, sizeof(ack));
     ha_config_set("alarm_we_tone", "Marimba arpeggio", ack, sizeof(ack));
     ha_config_set("alarm_hol_tone", "Marimba arpeggio", ack, sizeof(ack));
@@ -368,7 +370,7 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
            controls offline (a truncated doc is never published).
 
            MEASURED MAXIMA (HA_CONFIG_STATE_MAX 1536 per group):
-           global 469 B, timer 725 B, alarm 706 B (28 rows; 404 B at the first
+           global 469 B, timer 725 B, alarm 756 B (30 rows; 706 B at 28, 404 B at the first
            sixteen). Before the split the single document was
            1193 B (headroom 343). Every axis above is at its widest:
            65535 on every u16/HHMM key, 65535 on all four timer
@@ -405,15 +407,18 @@ void test_alarm_rows_in_alarm_group(void) {
             count++;
         }
     }
-    static const char *const singles[] = {"alarm_snooze_min", "alarm_ring_min", "alarm_rerings", "alarm_next"};
-    for (unsigned i = 0; i < 4; i++) {
+    static const char *const singles[] = {"alarm_snooze_min", "alarm_ring_min",  "alarm_rerings",
+                                          "alarm_next",       "alarm_led_color", "alarm_led_pct"};
+    for (unsigned i = 0; i < 6; i++) {
         const cfg_field_t *f = field_by_key(singles[i]);
         TEST_ASSERT_NOT_NULL_MESSAGE(f, singles[i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_ALARM, f->group, singles[i]);
         count++;
     }
-    TEST_ASSERT_EQUAL_INT(28, count);
-    TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_INT(30, count);
+    TEST_ASSERT_EQUAL_INT(30, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_STRING("text", field_by_key("alarm_led_color")->component);
+    TEST_ASSERT_EQUAL_STRING("number", field_by_key("alarm_led_pct")->component);
     /* Art is a random pick at ring time, never a setting. */
     TEST_ASSERT_NULL(field_by_key("alarm_wd_art"));
 }
@@ -435,6 +440,14 @@ void test_alarm_set_paths_validate(void) {
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_sum_ramp", "600", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_wd_ramp", "0", ack, sizeof(ack))); /* 0 = no ramp */
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_we_ramp", "601", ack, sizeof(ack)));
+    /* The lights: "#RRGGBB" in either case, and 0-100 percent. */
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_led_color", "#00ff7f", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_led_color", "00ff7f", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_led_color", "#00ff7", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_led_color", "#00ff7g", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_led_pct", "0", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_led_pct", "100", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_led_pct", "101", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "1", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "60", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_snooze_min", "0", ack, sizeof(ack)));
@@ -502,16 +515,16 @@ void test_alarm_entities_durable(void) {
         const char *key;
         const char *want; /* as rendered in the group's state document */
     } WANT[] = {
-        {"alarm_wd_on", "ON"},      {"alarm_wd_time", "545"},      {"alarm_wd_tone", "T1"},
-        {"alarm_we_on", "OFF"},     {"alarm_we_time", "830"},      {"alarm_we_tone", "T2"},
-        {"alarm_hol_on", "ON"},     {"alarm_hol_time", "915"},     {"alarm_hol_tone", "T3"},
-        {"alarm_sum_on", "OFF"},    {"alarm_sum_time", "1000"},    {"alarm_sum_tone", "T4"},
-        {"alarm_snooze_min", "12"}, {"alarm_ring_min", "4"},       {"alarm_rerings", "5"},
-        {"alarm_next", "715"},      {"alarm_wd_vol_start", "11"},  {"alarm_wd_vol_max", "101"},
-        {"alarm_wd_ramp", "61"},    {"alarm_we_vol_start", "12"},  {"alarm_we_vol_max", "102"},
-        {"alarm_we_ramp", "62"},    {"alarm_hol_vol_start", "13"}, {"alarm_hol_vol_max", "103"},
-        {"alarm_hol_ramp", "63"},   {"alarm_sum_vol_start", "14"}, {"alarm_sum_vol_max", "104"},
-        {"alarm_sum_ramp", "64"},
+        {"alarm_wd_on", "ON"},      {"alarm_wd_time", "545"},       {"alarm_wd_tone", "T1"},
+        {"alarm_we_on", "OFF"},     {"alarm_we_time", "830"},       {"alarm_we_tone", "T2"},
+        {"alarm_hol_on", "ON"},     {"alarm_hol_time", "915"},      {"alarm_hol_tone", "T3"},
+        {"alarm_sum_on", "OFF"},    {"alarm_sum_time", "1000"},     {"alarm_sum_tone", "T4"},
+        {"alarm_snooze_min", "12"}, {"alarm_ring_min", "4"},        {"alarm_rerings", "5"},
+        {"alarm_next", "715"},      {"alarm_wd_vol_start", "11"},   {"alarm_wd_vol_max", "101"},
+        {"alarm_wd_ramp", "61"},    {"alarm_we_vol_start", "12"},   {"alarm_we_vol_max", "102"},
+        {"alarm_we_ramp", "62"},    {"alarm_hol_vol_start", "13"},  {"alarm_hol_vol_max", "103"},
+        {"alarm_hol_ramp", "63"},   {"alarm_sum_vol_start", "14"},  {"alarm_sum_vol_max", "104"},
+        {"alarm_sum_ramp", "64"},   {"alarm_led_color", "#12AB34"}, {"alarm_led_pct", "55"},
     };
     const int n_want = (int)(sizeof(WANT) / sizeof(WANT[0]));
     TEST_ASSERT_EQUAL_INT(ha_config_group_field_count(CFG_GROUP_ALARM), n_want);
@@ -530,7 +543,7 @@ void test_alarm_entities_durable(void) {
              "\"we\":{\"on\":false,\"t\":830,\"tone\":\"%s\",\"vs\":12,\"vm\":102,\"rmp\":62},"
              "\"hol\":{\"on\":true,\"t\":915,\"tone\":\"%s\",\"vs\":13,\"vm\":103,\"rmp\":63},"
              "\"sum\":{\"on\":false,\"t\":1000,\"tone\":\"%s\",\"vs\":14,\"vm\":104,\"rmp\":64},"
-             "\"snz\":12,\"ring\":4,\"rr\":5,\"next\":715}}",
+             "\"snz\":12,\"ring\":4,\"rr\":5,\"led\":\"#12AB34\",\"ledp\":55,\"next\":715}}",
              tones_names[1], tones_names[2], tones_names[3], tones_names[4]);
     char ack[256];
     TEST_ASSERT_EQUAL_INT(CONFIG_APPLIED, config_apply(doc, ack, sizeof(ack)));
@@ -603,7 +616,7 @@ void test_group_classification(void) {
             TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_TIMER, f->group, key);
         }
     }
-    TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_INT(30, ha_config_group_field_count(CFG_GROUP_ALARM));
     TEST_ASSERT_EQUAL_INT(10, ha_config_group_field_count(CFG_GROUP_GLOBAL));
     TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_TIMER));
 }
@@ -1254,8 +1267,8 @@ void test_blank_template_on_every_text_control_and_no_other(void) {
             TEST_ASSERT_NULL_MESSAGE(strstr(buf, "cmd_tpl"), fields[i].key);
         }
     }
-    /* name, tz, timer1..4_name, ota_url */
-    TEST_ASSERT_EQUAL_INT(7, texts);
+    /* name, tz, timer1..4_name, ota_url, alarm_led_color */
+    TEST_ASSERT_EQUAL_INT(8, texts);
 }
 
 /* What a text field holds, read the way the device reads it. */
@@ -1285,9 +1298,19 @@ void test_blank_sentinel_clears_every_text_control(void) {
             continue;
         /* Something non-empty first, so the clear is observable. */
         const char *val = (strcmp(f->key, "ota_url") == 0) ? "https://example.com/m.json" : "Abc";
+        if (strcmp(f->key, "alarm_led_color") == 0)
+            val = "#112233";
         TEST_ASSERT_EQUAL_MESSAGE(HA_CFG_OK, ha_config_set(f->key, val, ack, sizeof(ack)), f->key);
         stored_text(f, got, sizeof(got));
         TEST_ASSERT_EQUAL_STRING_MESSAGE(val, got, f->key);
+        if (strcmp(f->key, "alarm_led_color") == 0) {
+            /* The one text field whose rule has no blank: a colour is always
+               set, so the sentinel is refused and the stored value stands. */
+            TEST_ASSERT_EQUAL(HA_CFG_REJECTED, ha_config_set(f->key, HA_CONFIG_TEXT_BLANK, ack, sizeof(ack)));
+            stored_text(f, got, sizeof(got));
+            TEST_ASSERT_EQUAL_STRING(val, got);
+            continue;
+        }
 
         TEST_ASSERT_EQUAL_MESSAGE(HA_CFG_OK, ha_config_set(f->key, HA_CONFIG_TEXT_BLANK, ack, sizeof(ack)), f->key);
         stored_text(f, got, sizeof(got));
@@ -2761,7 +2784,7 @@ void test_chore_free_entities_need_the_discovery_schema_bump(void) {
    STATS_JSON_DISC_SCHEMA_VER.
 
    HA_CONFIG_SET_SLOTS is the other number the count feeds (ha_config.c
-   static-asserts count + 2 <= 78, so the headroom is 10 fields at 66 rows;
+   static-asserts count + 2 <= 78, so the headroom is 8 fields at 68 rows;
    the alarm rows took it from 48 to 60 and the ramp rows' task raised it
    once more, to 78, to cover every later alarm phase's rows too). Do NOT
    raise it casually: it also sizes mqtt_ha.c's
@@ -2770,8 +2793,10 @@ void test_chore_free_entities_need_the_discovery_schema_bump(void) {
 void test_config_registry_count_moves_with_the_discovery_schema(void) {
     int n = 0;
     (void)ha_config_fields(&n);
-    TEST_ASSERT_EQUAL_INT(66, n);
-    /* 28 with the registry count at 66: the twelve per-day-type ramp rows
+    TEST_ASSERT_EQUAL_INT(68, n);
+    /* 28 with the registry count at 68: the two shared LED rows (alarm_led_color
+       and alarm_led_pct) on top of the ramp rows below, both on this one
+       unreleased version. 28 with the registry count at 66: the twelve per-day-type ramp rows
        (start %, max %, ramp seconds, for each of the four day types).
        27 with the registry count at 54: the sixteen alarm entities (four
        day types x on/time/tone, snooze, ring, re-rings, next override).

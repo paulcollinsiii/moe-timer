@@ -135,6 +135,17 @@ bool config_is_ota_url(const char *s) {
     return (*s == '\0') || config_is_https_url(s);
 }
 
+bool config_is_hex_color(const char *s) {
+    if (s == NULL || s[0] != '#')
+        return false;
+    for (int i = 1; i <= 6; i++) {
+        const char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+            return false;
+    }
+    return s[7] == '\0';
+}
+
 bool config_is_clean_str(const char *s) {
     if (s == NULL)
         return false;

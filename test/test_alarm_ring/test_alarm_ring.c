@@ -141,6 +141,22 @@ void test_snoozed_due_keeps_captured_tone(void) {
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
 }
 
+/* The ramp is captured with the tone, so a snoozed re-ring sounds like the
+   instance that was snoozed even when next_alarm now points at another day type. */
+void test_ramp_is_captured_with_the_tone(void) {
+    alarm_day_cfg_t d = {.on = true, .hhmm = 645, .tone = 4, .vol_start = 20, .vol_max = 120, .ramp_s = 45};
+    TEST_ASSERT_TRUE(due(T0, T0, &d));
+    TEST_ASSERT_EQUAL_UINT16(20, st.vol_start);
+    TEST_ASSERT_EQUAL_UINT16(120, st.vol_max);
+    TEST_ASSERT_EQUAL_UINT16(45, st.ramp_s);
+    alarm_ring_after(&st, &cfg, T0 + 5, ALARM_RES_SNOOZE);
+    alarm_day_cfg_t other = {.on = true, .hhmm = 100, .tone = 9, .vol_start = 1, .vol_max = 2, .ramp_s = 3};
+    TEST_ASSERT_TRUE(due(T0 + 5 + 540, 0, &other));
+    TEST_ASSERT_EQUAL_UINT16(20, st.vol_start);
+    TEST_ASSERT_EQUAL_UINT16(120, st.vol_max);
+    TEST_ASSERT_EQUAL_UINT16(45, st.ramp_s);
+}
+
 void test_snooze_sets_ring_at_now_plus_snooze_min(void) {
     due(T0, T0, &day);
     TEST_ASSERT_EQUAL(ALARM_OUT_SNOOZED, alarm_ring_after(&st, &cfg, T0 + 7, ALARM_RES_SNOOZE));
@@ -310,6 +326,7 @@ int main(void) {
     RUN_TEST(test_snoozed_not_superseded_before_next_instance);
     RUN_TEST(test_snoozed_same_instance_is_not_superseding);
     RUN_TEST(test_snoozed_due_keeps_captured_tone);
+    RUN_TEST(test_ramp_is_captured_with_the_tone);
     RUN_TEST(test_snooze_sets_ring_at_now_plus_snooze_min);
     RUN_TEST(test_manual_snooze_does_not_count_timeouts);
     RUN_TEST(test_timeout_auto_snoozes_until_rerings_then_missed);

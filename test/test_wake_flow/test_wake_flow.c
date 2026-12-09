@@ -2168,6 +2168,14 @@ esp_err_t nvs_config_get_alarm_rerings(uint16_t *o) {
     *o = NVS_DEFAULT_ALARM_RERINGS;
     return ESP_OK;
 }
+esp_err_t nvs_config_get_alarm_led_color(char *buf, size_t len) {
+    snprintf(buf, len, "%s", NVS_DEFAULT_ALARM_LED_COLOR);
+    return ESP_OK;
+}
+esp_err_t nvs_config_get_alarm_led_pct(uint16_t *o) {
+    *o = NVS_DEFAULT_ALARM_LED_PCT;
+    return ESP_OK;
+}
 esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
     *w = flow_al_next_at;
     return ESP_OK;
@@ -2204,9 +2212,12 @@ static alarm_ring_result_t flow_ring_result;
 static uint32_t flow_ring_wall; /* s_alarm.alarm_wall as the ring began: the CAPTURED instance */
 static uint8_t flow_ring_phase; /* s_alarm.phase as the ring began */
 
+static alarm_look_t flow_ring_look; /* the volume ramp and lights the ring was handed */
+
 static alarm_ring_result_t flow_alarm_ring_hook(int tone, uint32_t cap_ms);
 
-alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms) {
+alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms, const alarm_look_t *look) {
+    flow_ring_look = *look;
     return flow_alarm_ring_hook(tone, cap_ms);
 }
 
@@ -14833,6 +14844,12 @@ void test_alarm_rings_on_tick_at_alarm_minute(void) {
     TEST_ASSERT_EQUAL_INT(1, flow_rings);
     TEST_ASSERT_EQUAL_INT(NVS_DEFAULT_ALARM_TONE, flow_ring_tone);
     TEST_ASSERT_EQUAL_UINT32(NVS_DEFAULT_ALARM_RING_MIN * 60000u, flow_ring_cap_ms);
+    /* the ring is handed the instance's ramp and the shared lights */
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_VOL_START, flow_ring_look.vol_start);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_VOL_MAX, flow_ring_look.vol_max);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_RAMP_S, flow_ring_look.ramp_s);
+    TEST_ASSERT_EQUAL_UINT32(0xFF7800u, flow_ring_look.led_rgb);
+    TEST_ASSERT_EQUAL_UINT8(NVS_DEFAULT_ALARM_LED_PCT, flow_ring_look.led_pct);
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_alarm_shots, "the alarm screen is painted once, before the ring");
     TEST_ASSERT_FALSE(flow_alarm_shot[0].snoozed);
     TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_SCREEN) < flow_log_at(EV_ALARM_RING));

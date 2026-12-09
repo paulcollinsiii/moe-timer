@@ -82,6 +82,12 @@ void neopixel_highpri_pixel(int idx, uint8_t r, uint8_t g, uint8_t b);
    need afterwards). */
 void neopixel_alert_pulse_begin(uint8_t r, uint8_t g, uint8_t b);
 void neopixel_alert_pulse_end(void);
+/* While a pulse runs: stop the triangle and hold every pixel at `pct` percent
+   (0-100) of the pulse colour. Re-post to change it (a post, so the LED task
+   still owns the channel and the gate). The caller shapes the brightness over
+   time, as the alarm ring's ramp and breath do; a pulse that is never given a
+   level keeps its triangle. begin resets it. */
+void neopixel_alert_pulse_level(uint8_t pct);
 
 #ifdef __cplusplus
 }

@@ -190,20 +190,27 @@ void alerts_set_extend_awake(void (*cb)(int seconds)) {
    what an ordinary wake has, rather than a minute. */
 #define ALARM_EXTEND_MARGIN_SEC CONFIG_MAGTAG_MAX_AWAKE_SEC
 
-static int s_alarm_tone;
+#define ALARM_BREATH_PERIOD_MS 4000
 
-/* One pass of the captured tone at the configured alert volume. */
-static void alarm_audio_once(void) {
-    audio_play_tone(s_alarm_tone, 1);
+static int s_alarm_tone;
+static const alarm_look_t *s_alarm_look; /* the ring's, valid for the whole call */
+/* Time since the RING began, set by the poll loop and read by the audio task's
+   volume callback: the audio restarts on every play, the ramp must not. */
+static volatile uint32_t s_alarm_elapsed_ms;
+
+static int alarm_volume_now(void) {
+    return alarm_ramp_volume(s_alarm_look->vol_start, s_alarm_look->vol_max, s_alarm_look->ramp_s, s_alarm_elapsed_ms);
 }
 
-/* Phase 1: the existing pulse in amber (phase 2 replaces it with the
-   ramp-tracked breathing). Only the fields the ring reads are set: the cap
-   and the dismiss log are the loop's, not the pattern's. */
+/* One pass of the captured tone, its volume asked for per chunk. Not the Alert
+   volume: the alarm has its own ramp. */
+static void alarm_audio_once(void) {
+    audio_play_tone_ramped(s_alarm_tone, alarm_volume_now);
+}
+
+/* Only the fields the ring reads are set (the colour is the look's, set at
+   begin): the cap and the dismiss log are the loop's, not the pattern's. */
 static const alert_pattern_t ALERT_PAT_ALARM = {
-    .r = 255,
-    .g = 120,
-    .b = 0,
     .audio_fn = alarm_audio_once,
     .task_name = "alarm",
 };
@@ -223,7 +230,7 @@ static bool alarm_spawn_audio(void) {
     return true;
 }
 
-alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms) {
+alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms, const alarm_look_t *look) {
     /* Before the first pulse, as in alert_run_locate: a ring the failsafe
        has already cut short cannot be rescued by extending it afterwards.
        s_extend_awake is installed by main.c; NULL is the same safe no-op. */
@@ -233,12 +240,17 @@ alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms) {
         ESP_LOGW(TAG, "Alarm: no awake extender installed - ring may be cut short");
     }
     s_alarm_tone = tone;
+    s_alarm_look = look;
+    s_alarm_elapsed_ms = 0;
     s_alert_active = &ALERT_PAT_ALARM;
     buttons_take_pressed(); /* drain: a press from BEFORE the ring must not pre-answer it */
-    neopixel_alert_pulse_begin(ALERT_PAT_ALARM.r, ALERT_PAT_ALARM.g, ALERT_PAT_ALARM.b);
+    neopixel_alert_pulse_begin((uint8_t)(look->led_rgb >> 16), (uint8_t)(look->led_rgb >> 8), (uint8_t)look->led_rgb);
     bool audio_ok = alarm_spawn_audio();
     alarm_ring_result_t result = ALARM_RES_TIMEOUT;
     for (uint32_t i = 0; i < cap_ms / ALARM_POLL_MS; i++) {
+        s_alarm_elapsed_ms = i * ALARM_POLL_MS;
+        neopixel_alert_pulse_level(alarm_led_level(look->vol_start, look->vol_max, look->ramp_s, s_alarm_elapsed_ms,
+                                                   look->led_pct, ALARM_BREATH_PERIOD_MS));
         /* A and C are consumed here and dropped, so they neither answer the
            alarm nor stay latched for the next wake's drain. */
         uint8_t got = buttons_take_pressed_mask(ALARM_BTN_ALL);

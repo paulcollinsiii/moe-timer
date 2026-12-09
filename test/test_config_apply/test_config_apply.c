@@ -1364,6 +1364,29 @@ void test_alarm_doc_bad_ramp_field_refuses_the_day(void) {
     alarm_defaults_expected(); /* nothing of either day was written */
 }
 
+/* The shared lights: "led" is "#RRGGBB" (either case), "ledp" is 0-100. A bad
+   one is named in the ack and writes nothing, and the other applies. */
+void test_alarm_doc_led_applies_and_refuses_bad(void) {
+    char ack[CONFIG_ACK_MIN];
+    apply("{\"ver\":\"l1\",\"alarm\":{\"led\":\"#00a0ff\",\"ledp\":75}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
+    char color[8];
+    uint16_t v;
+    nvs_config_get_alarm_led_color(color, sizeof(color));
+    TEST_ASSERT_EQUAL_STRING("#00a0ff", color);
+    nvs_config_get_alarm_led_pct(&v);
+    TEST_ASSERT_EQUAL_UINT16(75, v);
+
+    apply("{\"ver\":\"l2\",\"alarm\":{\"led\":\"orange\",\"ledp\":101}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.led\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.ledp\""), ack);
+    nvs_config_get_alarm_led_color(color, sizeof(color));
+    TEST_ASSERT_EQUAL_STRING("#00a0ff", color); /* unchanged */
+    nvs_config_get_alarm_led_pct(&v);
+    TEST_ASSERT_EQUAL_UINT16(75, v);
+}
+
 /* The override needs a plausible clock to resolve; without one the document
    names alarm.next and writes nothing. */
 void test_alarm_doc_next_refused_on_an_implausible_clock(void) {
@@ -1556,8 +1579,8 @@ static size_t build_worst_case_document(void) {
                  alarm_days[i], tone, TONES_VOLUME_MAX, TONES_VOLUME_MAX, CFG_BOUND_ALARM_RAMP_HI);
         wc_cat(kv);
     }
-    snprintf(kv, sizeof(kv), "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"next\":2359},", CFG_BOUND_ALARM_SNOOZE_HI,
-             CFG_BOUND_ALARM_RING_HI, CFG_BOUND_ALARM_RERINGS_HI);
+    snprintf(kv, sizeof(kv), "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"led\":\"#FFFFFF\",\"ledp\":100,\"next\":2359},",
+             CFG_BOUND_ALARM_SNOOZE_HI, CFG_BOUND_ALARM_RING_HI, CFG_BOUND_ALARM_RERINGS_HI);
     wc_cat(kv);
     wc_cat("\"holidays\":[");
     for (int i = 0; i < HOLIDAY_BLOB_CAP / 11; i++)
@@ -1728,6 +1751,7 @@ int main(void) {
     RUN_TEST(test_alarm_doc_rejects_bad_hhmm_names_path);
     RUN_TEST(test_alarm_doc_bad_day_object_applies_nothing_of_that_day);
     RUN_TEST(test_alarm_doc_ramp_applies_per_day);
+    RUN_TEST(test_alarm_doc_led_applies_and_refuses_bad);
     RUN_TEST(test_alarm_doc_bad_ramp_field_refuses_the_day);
     RUN_TEST(test_alarm_doc_next_refused_on_an_implausible_clock);
     RUN_TEST(test_alarm_doc_names_wrong_types_and_shapes);

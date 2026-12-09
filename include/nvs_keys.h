@@ -63,6 +63,9 @@
 #define NVS_KEY_ALARM_SNOOZE "al_snooze"
 #define NVS_KEY_ALARM_RING "al_ring"
 #define NVS_KEY_ALARM_RERINGS "al_rerings"
+/* The ring's LED colour ("#RRGGBB" string) and brightness peak (percent). */
+#define NVS_KEY_ALARM_LED "al_led"
+#define NVS_KEY_ALARM_LED_PCT "al_ledp"
 /* Next-alarm override: HHMM as set (0 = none), and the epoch it resolved to. */
 #define NVS_KEY_ALARM_NEXT "al_next"
 #define NVS_KEY_ALARM_NEXT_AT "al_next_at"

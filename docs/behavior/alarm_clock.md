@@ -39,8 +39,19 @@ The alarm screen shows the picture, the time, `Good morning!`, the day type
 (`School day` for a weekday) and the button labels `Snooze` under B and
 `Dismiss` under D. The picture is chosen at random from the alarm art the
 firmware ships with when the alarm starts, and stays the same through snoozes.
-It is not a setting. The tone loops at the **Alert volume** while the NeoPixels
-pulse amber. Quiet hours do not mute it; an Alert volume of 0 does.
+It is not a setting. The tone loops, and its volume ramps from the day type's
+start volume to its max volume over its ramp time, counted from the moment the
+ring began (not from each play of the tone), then holds. The ramp is
+**independent of the Alert volume**: muting alerts does not silence or cap the
+alarm. The NeoPixels follow the same ramp in the alarm LED color (amber by
+default), climbing to the LED brightness and then breathing between 30 % and
+100 % of it over four seconds; with no ramp (ramp time 0) they breathe from the
+first moment, and a start volume equal to the max, or a max of 0, shows the
+full brightness at once. Quiet hours do not mute it. A snoozed ring starts its
+ramp again, with the volumes and ramp time of the instance that was snoozed.
+Brownout caution: full volume and bright LEDs together draw the most from the
+battery; the defaults (150 %, 40 %) are untested on a low battery, so lower the
+LED brightness if the device resets while ringing.
 
 | Button | While ringing |
 |--------|---------------|

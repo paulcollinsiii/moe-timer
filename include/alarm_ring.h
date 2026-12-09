@@ -19,16 +19,19 @@
 
 #include "alarm_sched.h"
 
-#define ALARM_RTC_VERSION 2 /* 2: the art variant left the struct (the display's art episode keeps it) */
+/* 2: the art variant left the struct (the display's art episode keeps it).
+   3: the day's volume ramp is captured beside the tone. */
+#define ALARM_RTC_VERSION 3
 
 typedef enum { ALARM_PH_IDLE = 0, ALARM_PH_SNOOZED } alarm_phase_t;
 
 typedef struct {
-    uint8_t version, phase, timeouts; /* timeouts: unattended rings so far */
-    uint8_t tone;                     /* captured at first ring */
-    uint32_t alarm_wall;              /* the instance being handled */
-    uint32_t ring_at;                 /* SNOOZED: when to ring again */
-    uint32_t last_handled_wall;       /* dismissed/missed instance: never re-fires */
+    uint8_t version, phase, timeouts;    /* timeouts: unattended rings so far */
+    uint8_t tone;                        /* captured at first ring */
+    uint16_t vol_start, vol_max, ramp_s; /* the instance's volume ramp, captured with the tone */
+    uint32_t alarm_wall;                 /* the instance being handled */
+    uint32_t ring_at;                    /* SNOOZED: when to ring again */
+    uint32_t last_handled_wall;          /* dismissed/missed instance: never re-fires */
 } alarm_rtc_t;
 
 typedef enum { ALARM_RES_SNOOZE, ALARM_RES_DISMISS, ALARM_RES_TIMEOUT } alarm_ring_result_t;
@@ -45,8 +48,8 @@ time_t alarm_ring_sched_from(const alarm_rtc_t *st, time_t now);
 
 /* Should this wake ring? next_alarm = alarm_sched_next(c,
    alarm_ring_sched_from(st, now), ...) with `day` its config. When an alarm
-   is due this captures the instance (alarm_wall, tone, timeouts = 0) into
-   st, so ring with st->tone, not `day`; call it once per wake. The art is not
+   is due this captures the instance (alarm_wall, tone, volume ramp, timeouts
+   = 0) into st, so ring with st's tone and ramp, not `day`'s; call it once per wake. The art is not
    kept here: it is the display's SPRITE_LOCK_ALARM episode (one random draw per
    instance, held until the instance is handled), so every screen of that
    instance shows the same picture.

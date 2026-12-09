@@ -101,9 +101,10 @@ add_host_test(test_chores)
 add_host_test(test_chore_store)
 add_host_test(test_bedtime)
 add_host_test(test_sleep_plan)
-add_host_test(test_alarm_sched)
+add_host_test(test_alarm_sched
+    EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../main/config_validate.c) # config_is_hex_color
 add_host_test(test_alarm_ring)
-add_host_test(test_alarm_ramp)
+add_host_test(test_alarm_ramp EXTRA_LIBS m) # the LED breath is a cosine
 add_host_test(test_lock_gate)
 add_host_test(test_buttons_policy)
 add_host_test(test_button_latch)
@@ -145,6 +146,7 @@ add_host_test(test_qr_render
 # for the same reason as the burst budget. 180 is the Kconfig default and
 # nothing in the suite measures against it; the assert just has to compile.
 add_host_test(test_wake_flow
+    EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../main/config_validate.c
     EXTRA_DEFS CONFIG_MAGTAG_CHORE_PAINT_QUIET_MS=610
                CONFIG_MAGTAG_CHORE_ACK_BURST_MS=1725
                CONFIG_MAGTAG_SWAP_COUNT_QUIET_MS=410
@@ -166,6 +168,8 @@ add_host_test(test_status_led)
 # make the two pattern initialisers compile. The awake budget is the exception:
 # the alarm ring's extension test reads it back, so it is the Kconfig default.
 add_host_test(test_alerts
+    EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../main/alarm_ramp.c
+    EXTRA_LIBS m
     EXTRA_DEFS CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES=5 CONFIG_MAGTAG_BREAK_ALARM_CYCLES=3
                CONFIG_MAGTAG_MAX_AWAKE_SEC=180)
 add_host_test(test_config_cache)

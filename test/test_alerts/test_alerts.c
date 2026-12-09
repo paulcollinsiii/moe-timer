@@ -167,6 +167,17 @@ void neopixel_alert_pulse_end(void) {
     alrt_log_push(EV_PULSE_END);
 }
 
+/* The alarm's LED level, one per poll. */
+#define ALRT_LEVELS_MAX 64
+static uint8_t alrt_levels[ALRT_LEVELS_MAX];
+static int alrt_level_n;
+
+void neopixel_alert_pulse_level(uint8_t pct) {
+    if (alrt_level_n < ALRT_LEVELS_MAX)
+        alrt_levels[alrt_level_n] = pct;
+    alrt_level_n++;
+}
+
 void neopixel_stop(void) {
     alrt_log_push(EV_NEOPIXEL_STOP);
 }
@@ -212,15 +223,20 @@ void audio_stop(void) {
     alrt_log_push(EV_AUDIO_STOP);
 }
 
-/* The alarm's tone: which id and how many cycles it was asked for, and how
-   many times the tone (re)started. */
+/* The alarm's tone: which id it was asked for, how many times it (re)started,
+   and the volume its callback gave at each start (the first chunk of a play).
+   There is deliberately NO audio_play_tone stub: the alarm must not play at the
+   alert volume, and a call to it would not link. */
+#define ALRT_STARTS_MAX 64
 static int alrt_tone_starts;
-static int alrt_tone_id, alrt_tone_cycles;
+static int alrt_tone_id;
+static int alrt_start_vol[ALRT_STARTS_MAX];
 
-void audio_play_tone(int tone_id, int cycles) {
+void audio_play_tone_ramped(int tone_id, int (*volume_pct)(void)) {
+    if (alrt_tone_starts < ALRT_STARTS_MAX)
+        alrt_start_vol[alrt_tone_starts] = volume_pct();
     alrt_tone_starts++;
     alrt_tone_id = tone_id;
-    alrt_tone_cycles = cycles;
     alrt_log_push(EV_AUDIO_RUN);
 }
 
@@ -325,7 +341,8 @@ void setUp(void) {
     alrt_mask_asked = 0;
     memset(alrt_script_poll, 0, sizeof alrt_script_poll);
     memset(alrt_script_bits, 0, sizeof alrt_script_bits);
-    alrt_tone_starts = alrt_tone_id = alrt_tone_cycles = 0;
+    alrt_tone_starts = alrt_tone_id = 0;
+    alrt_level_n = 0;
 }
 
 void tearDown(void) {}
@@ -559,10 +576,18 @@ void test_a_failed_audio_task_still_alarms_visually_and_still_dismisses(void) {
 #define ALRT_B (1u << BTN_B)
 #define ALRT_D (1u << BTN_D)
 
+/* The defaults: amber at 40 %, a 10 -> 150 % ramp over 60 s. */
+static const alarm_look_t ALRT_LOOK = {
+    .vol_start = 10, .vol_max = 150, .ramp_s = 60, .led_rgb = 0xFF7800u, .led_pct = 40};
+
+static alarm_ring_result_t alrt_alarm(int tone, uint32_t cap_ms) {
+    return alert_run_alarm(tone, cap_ms, &ALRT_LOOK);
+}
+
 void test_alarm_b_snoozes(void) {
     alrt_press_at(3, ALRT_B);
 
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_SNOOZE, alert_run_alarm(3, 120000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_SNOOZE, alrt_alarm(3, 120000));
 
     TEST_ASSERT_EQUAL_INT(3, alrt_mask_polls); /* ended on the press, not the cap */
     TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_AUDIO_STOP));
@@ -572,7 +597,7 @@ void test_alarm_b_snoozes(void) {
 void test_alarm_d_dismisses(void) {
     alrt_press_at(2, ALRT_D);
 
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alert_run_alarm(3, 120000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alrt_alarm(3, 120000));
 
     TEST_ASSERT_EQUAL_INT(2, alrt_mask_polls);
     TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_AUDIO_STOP));
@@ -581,14 +606,14 @@ void test_alarm_d_dismisses(void) {
 void test_alarm_d_wins_over_b_in_the_same_poll(void) {
     alrt_press_at(1, ALRT_B | ALRT_D);
 
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alert_run_alarm(3, 120000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alrt_alarm(3, 120000));
 }
 
 void test_alarm_a_and_c_ignored_then_timeout(void) {
     alrt_press_at(2, (uint8_t)(1u << BTN_A));
     alrt_press_at(4, (uint8_t)(1u << BTN_C));
 
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 1000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alrt_alarm(3, 1000));
 
     TEST_ASSERT_EQUAL_INT(10, alrt_mask_polls); /* 1000 ms / 100 ms: the whole cap */
     TEST_ASSERT_EQUAL_HEX8(0, alrt_latched);    /* taken and dropped, not left latched */
@@ -601,7 +626,7 @@ void test_alarm_a_and_c_ignored_then_timeout(void) {
 void test_alarm_press_before_start_drained(void) {
     alrt_latched = ALRT_D;
 
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 500));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alrt_alarm(3, 500));
 
     TEST_ASSERT_EQUAL_HEX8(ALRT_D, alrt_first_drain); /* the drain ate it */
     TEST_ASSERT_EQUAL_INT(5, alrt_mask_polls);
@@ -610,16 +635,48 @@ void test_alarm_press_before_start_drained(void) {
 /* The tone restarts each time it finishes, until the cap. The model's audio
    task completes on the first delay, so it finishes many times in the cap. */
 void test_alarm_tone_loops_until_cap(void) {
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(4, 3000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alrt_alarm(4, 3000));
 
     TEST_ASSERT_TRUE(alrt_tone_starts >= 2);
-    TEST_ASSERT_EQUAL_INT(4, alrt_tone_id);
-    TEST_ASSERT_EQUAL_INT(1, alrt_tone_cycles); /* one pass per start: the loop is the engine's */
+    TEST_ASSERT_EQUAL_INT(4, alrt_tone_id); /* one pass per start: the loop is the engine's */
     TEST_ASSERT_EQUAL_INT(30, alrt_mask_polls);
 }
 
+/* The volume is read per chunk through a callback, and it counts from the START
+   OF THE RING: every restart of the tone (the model restarts it each poll) sees
+   a later point on the ramp, never the beginning of one. 10 -> 150 over 3 s. */
+void test_alarm_sets_volume_per_chunk(void) {
+    const alarm_look_t look = {.vol_start = 10, .vol_max = 150, .ramp_s = 3, .led_rgb = 0xFF7800u, .led_pct = 40};
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 5000, &look));
+
+    TEST_ASSERT_TRUE(alrt_tone_starts >= 10);
+    TEST_ASSERT_EQUAL_INT(10, alrt_start_vol[0]); /* the ring's start: start volume */
+    for (int k = 0; k < alrt_tone_starts && k < ALRT_STARTS_MAX; k++) {
+        /* start k is poll k, k * 100 ms in */
+        TEST_ASSERT_EQUAL_INT_MESSAGE(alarm_ramp_volume(10, 150, 3, (uint32_t)k * 100u), alrt_start_vol[k], "start");
+    }
+    TEST_ASSERT_TRUE(alrt_start_vol[20] > alrt_start_vol[5]); /* not restarted from the bottom */
+    TEST_ASSERT_EQUAL_INT(150, alrt_start_vol[40]);           /* past the ramp: held at max */
+}
+
+/* The lights: the colour comes from the look, and the level follows
+   alarm_led_level() at each poll (ramp fraction, then the breath). */
+void test_alarm_leds_track_the_ramp(void) {
+    const alarm_look_t look = {.vol_start = 10, .vol_max = 150, .ramp_s = 3, .led_rgb = 0x00A0FFu, .led_pct = 40};
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 5000, &look));
+
+    TEST_ASSERT_EQUAL_UINT8(0x00, alrt_pulse_r);
+    TEST_ASSERT_EQUAL_UINT8(0xA0, alrt_pulse_g);
+    TEST_ASSERT_EQUAL_UINT8(0xFF, alrt_pulse_b);
+    TEST_ASSERT_EQUAL_INT(50, alrt_level_n); /* one per poll */
+    for (int i = 0; i < 50; i++)
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(alarm_led_level(10, 150, 3, (uint32_t)i * 100u, 40, 4000), alrt_levels[i],
+                                        "level");
+    TEST_ASSERT_TRUE(alrt_levels[20] > alrt_levels[0]); /* rising with the ramp */
+}
+
 void test_alarm_pulses_amber_once_and_cleans_up(void) {
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 1000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alrt_alarm(3, 1000));
 
     TEST_ASSERT_EQUAL_UINT8(255, alrt_pulse_r);
     TEST_ASSERT_EQUAL_UINT8(120, alrt_pulse_g);
@@ -633,7 +690,7 @@ void test_alarm_without_an_audio_task_still_rings_visually_and_ends(void) {
     alrt_task_create_fails = true;
     alrt_press_at(3, ALRT_D);
 
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alert_run_alarm(3, 120000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_DISMISS, alrt_alarm(3, 120000));
 
     TEST_ASSERT_EQUAL_INT(1, alrt_task_create_calls); /* tried once, not every poll */
     TEST_ASSERT_EQUAL_INT(0, alrt_tone_starts);
@@ -646,14 +703,14 @@ void test_alarm_without_an_audio_task_still_rings_visually_and_ends(void) {
 void test_alarm_extends_the_awake_failsafe_before_ringing(void) {
     alerts_set_extend_awake(alrt_extend_a);
 
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 120000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alrt_alarm(3, 120000));
 
     TEST_ASSERT_EQUAL_INT(1, alrt_extend_a_calls);
     TEST_ASSERT_EQUAL_INT(120 + CONFIG_MAGTAG_MAX_AWAKE_SEC, alrt_extend_a_sec);
 }
 
 void test_alarm_without_an_extender_still_rings(void) {
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 1000));
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alrt_alarm(3, 1000));
     TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_PULSE_BEGIN));
 }
 
@@ -667,6 +724,8 @@ int main(void) {
     RUN_TEST(test_alarm_tone_loops_until_cap);
     RUN_TEST(test_alarm_pulses_amber_once_and_cleans_up);
     RUN_TEST(test_alarm_without_an_audio_task_still_rings_visually_and_ends);
+    RUN_TEST(test_alarm_sets_volume_per_chunk);
+    RUN_TEST(test_alarm_leds_track_the_ramp);
     RUN_TEST(test_alarm_extends_the_awake_failsafe_before_ringing);
     RUN_TEST(test_alarm_without_an_extender_still_rings);
     RUN_TEST(test_the_installed_extender_runs_once_with_the_full_budget);

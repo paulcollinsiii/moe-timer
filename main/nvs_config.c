@@ -313,6 +313,13 @@ ALARM_DAY_ACCESSORS(sum, SUM)
 ALARM_U16_ACCESSORS(snooze_min, NVS_KEY_ALARM_SNOOZE, NVS_DEFAULT_ALARM_SNOOZE_MIN)
 ALARM_U16_ACCESSORS(ring_min, NVS_KEY_ALARM_RING, NVS_DEFAULT_ALARM_RING_MIN)
 ALARM_U16_ACCESSORS(rerings, NVS_KEY_ALARM_RERINGS, NVS_DEFAULT_ALARM_RERINGS)
+ALARM_U16_ACCESSORS(led_pct, NVS_KEY_ALARM_LED_PCT, NVS_DEFAULT_ALARM_LED_PCT)
+esp_err_t nvs_config_get_alarm_led_color(char *buf, size_t len) {
+    return get_str_with_default(NVS_KEY_ALARM_LED, buf, len, NVS_DEFAULT_ALARM_LED_COLOR);
+}
+esp_err_t nvs_config_set_alarm_led_color(const char *rgb) {
+    return write_str_bounded(NVS_KEY_ALARM_LED, rgb, CFG_BOUND_ALARM_LED_COLOR_MAX);
+}
 /* Written out, not through the macro: cppcheck's whole-program pass mapped a
    literal-0 call of the macro-made setter onto the getter's pointer argument
    (a ctunullpointer false positive), and this setter IS called with 0 (none). */

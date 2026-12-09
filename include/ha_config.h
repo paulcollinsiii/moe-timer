@@ -107,8 +107,8 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    select's own list: its default "Off" is the SHORTEST, "Zelda secret" the
    longest), and every string field maxed AND filled with characters the
    escaper doubles. After it the per-group maxima are 469 B
-   (global) and 725 B (timer); the alarm group is 706 B (28 rows, after phase
-   2's ramp rows; 404 B at phase 1's 16).
+   (global) and 725 B (timer); the alarm group is 756 B (30 rows, after phase
+   2's ramp and LED rows; 706 B at 28, 404 B at phase 1's 16).
 
    The value stays 1536 — it was raised from 1280 when 116 B proved to be
    less than one more string field, and the alarm group will fill part of
@@ -136,7 +136,8 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    so no later phase edits it): the twelve ramp rows take the registry to 66
    and the settable rows still to come (the LED color and level, the pre-alarm
    lead, the charge-nag threshold and chirp interval) to 71, so 73 slots are
-   spoken for and 5 are margin. 18 * 152 = 2736 B more of sets[]; mqtt_ha.c's
+   spoken for and 5 are margin. (The LED color and level have landed: 68 rows,
+   70 spoken for, 8 margin.) 18 * 152 = 2736 B more of sets[]; mqtt_ha.c's
    window_mem_t budget moved with it. */
 #define HA_CONFIG_SET_SLOTS 78
 

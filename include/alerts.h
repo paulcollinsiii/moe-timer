@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "alarm_ramp.h" /* alarm_look_t */
 #include "alarm_ring.h" /* alarm_ring_result_t */
 
 /* Audible alert engine: one engine for every alarm (expiry, break start,
@@ -24,16 +25,19 @@ extern "C" {
 /* Returns true when a button dismissed the alert (vs. audio running out). */
 bool alert_run(alert_kind_t kind);
 
-/* The alarm-clock ring: loops `tone` (a tone_id_t) at the configured alert
-   volume under an amber NeoPixel pulse until a button or `cap_ms` runs out.
-   Extends the awake failsafe by cap_ms plus a margin first (see
-   alerts_set_extend_awake). B returns
+/* The alarm-clock ring: loops `tone` (a tone_id_t) under the NeoPixels until a
+   button or `cap_ms` runs out. The volume and the lights follow `look`'s ramp
+   (alarm_ramp.h), counted from the START OF THE RING (not from each play of the
+   tone) and independent of the Alert volume: muting alerts does not silence or
+   cap the alarm. The lights are look->led_rgb at a brightness from
+   alarm_led_level(). Extends the awake failsafe by cap_ms plus a margin first
+   (see alerts_set_extend_awake). B returns
    ALARM_RES_SNOOZE and D returns ALARM_RES_DISMISS (D wins when both are
    pressed in the same poll); A and C are taken and dropped, never a
    dismiss. A press made before the call is drained. The cap is counted in
    100 ms polls, so it is approximate by the time one poll takes. Takes the
    captured tone, not the configured one: see alarm_ring_due(). */
-alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms);
+alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms, const alarm_look_t *look);
 
 /* Install the awake-failsafe extension the locate alarm and the alarm
    ring need. The
