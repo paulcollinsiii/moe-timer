@@ -368,6 +368,9 @@ static void wake_flow_alarm_refresh_wake(time_t now) {
     lock_gate_bedtime_hold_for_alarm(s_alarm.phase == ALARM_PH_SNOOZED);
 }
 
+/* The pre-alarm headroom covers the window's own join bound (alarm_ring.h). */
+_Static_assert(ALARM_PREWAKE_JOIN_SEC * 1000 >= NET_JOIN_TIMEOUT_MS, "pre-alarm headroom below the join bound");
+
 /* Queue an event about the instance being handled. Never publishes: the radio
    must not overlap the sound, so a later window flushes the queue (the tick
    wake's sync block opens one for a fresh queue; wake_flow_on_config_applied
@@ -380,16 +383,21 @@ static void wake_flow_alarm_event(alarm_evt_kind_t kind, time_t at) {
    snooze, and last_handled_wall with it), so the gate is busy while any of these
    would be lost or rung twice:
      - an alarm is snoozed;
-     - the cache names an instance at or before now + OTA_ALARM_GUARD_SEC. A past
-       value means due and not yet rung: a handled instance never stays in the
-       cache (alarm_ring_wake_wall), so there is no "already past, ignore" case;
+     - the cache names an instance at or before now + the guard, which is
+       OTA_ALARM_GUARD_SEC or, with a pre-alarm lead, the whole lead plus the
+       pre-alarm window's headroom if that is longer (a lead of 30 minutes must
+       not let an OTA run between the pre-alarm and the ring). A past value
+       means due and not yet rung: a handled instance never stays in the cache
+       (alarm_ring_wake_wall), so there is no "already past, ignore" case;
      - the last instance was handled within the fire grace: the zeroed RTC would
        forget it, and the next wake's look-back (now - grace) would ring it again.
    Reads RTC only. */
 static bool wake_flow_alarm_busy(time_t now) {
     if (s_alarm.phase == ALARM_PH_SNOOZED)
         return true;
-    if (s_alarm_wake_wall != 0 && (int64_t)s_alarm_wake_wall <= (int64_t)now + OTA_ALARM_GUARD_SEC)
+    const int64_t lead_guard = (int64_t)s_alarm_cfg.lead_min * 60 + ALARM_PREWAKE_MIN_WINDOW_SEC;
+    const int64_t guard = lead_guard > OTA_ALARM_GUARD_SEC ? lead_guard : OTA_ALARM_GUARD_SEC;
+    if (s_alarm_wake_wall != 0 && (int64_t)s_alarm_wake_wall <= (int64_t)now + guard)
         return true;
     return s_alarm.last_handled_wall != 0 && (int64_t)now < (int64_t)s_alarm.last_handled_wall + ALARM_FIRE_GRACE_SEC;
 }
@@ -2974,6 +2982,10 @@ void wake_flow_watch_final_minute(void) {
    paint_current_state_full above — every clock read in this module goes
    through it, and a raw time(NULL) in a host-built TU would read the real
    wall clock straight past the suite's injected one. */
+/* The queue as the window was handed it. The join hook matches what the window
+   sent against THIS, not against the live queue, which may have moved. */
+static alarm_evt_queue_t s_evt_posted;
+
 static void stats_collect(stats_snapshot_t *out) {
     app_state_in_t in = {
         .batt_mv = battery_read_mv(),
@@ -2985,6 +2997,7 @@ static void stats_collect(stats_snapshot_t *out) {
     };
     app_state_stats(&in, hal_time_now(), out);
     out->alarm_evt = s_alarm.evt; /* a copy: the window publishes it, the join hook drops what it sent */
+    s_evt_posted = out->alarm_evt;
 }
 
 /* Collect and hand off the stats snapshot (no-op without a window). */
@@ -3395,7 +3408,7 @@ void wake_flow_on_config_applied(void) {
     config_cache_invalidate();
     /* The window just joined: drop the alarm events it published (0 when it
        never reached the broker, so they stay queued for the next one). */
-    alarm_event_consume(&s_alarm.evt, (unsigned)mqtt_ha_take_alarm_events_sent());
+    alarm_event_consume_sent(&s_alarm.evt, s_evt_posted.ev, (unsigned)mqtt_ha_take_alarm_events_sent());
     wake_flow_alarm_refresh_wake((time_t)hal_time_now());
 }
 
@@ -3723,17 +3736,10 @@ static void wake_flow_alarm_step(time_t *now) {
     const display_alarm_t ringing = wake_flow_alarm_screen(*now, false);
     display_alarm(&ringing);
     s_alarm_on_glass = true;
-    /* `ringing` goes out BEFORE the first note, in a short window the alarm
-       minute bounds (the radio must not overlap the sound); a wake too late for
-       that leaves it queued. A re-ring from a snooze is judged against its
-       alarm's own minute, long gone, so it takes none. */
+    /* `ringing` is only queued: the ring starts on time with no network work
+       before it (the radio never overlaps the sound), and the event rides the
+       flush after the ring like the others. */
     wake_flow_alarm_event(ALARM_EVT_RINGING, *now);
-    if (alarm_ringing_window_fits(s_alarm.alarm_wall, *now)) {
-        net_apply_set_deadline(alarm_ringing_deadline(s_alarm.alarm_wall));
-        (void)net_apply_try_window();
-        net_apply_set_deadline(0);
-        *now = hal_time_now();
-    }
     /* The CAPTURED tone, not the one next_alarm would use: after a snooze that
        may be a different instance. */
     const alarm_look_t look = {
@@ -3772,13 +3778,15 @@ static void wake_flow_alarm_step(time_t *now) {
 }
 
 /* The pre-alarm wake of a timer tick, after the ring decision (a due alarm has
-   rung or returned already). Queues `pre_alarm` and bounds this wake's windows
-   at alarm_prewake_deadline(); the window itself is the wake's usual one (the
-   bed-time gate's, or the sync block's for a fresh queued event), so there is
-   one window, not two, and it also syncs the clock. The instance is marked
-   whether or not the window succeeds: a second attempt belongs to the alarm's
-   own wake. Only for an alarm that will ring: the Charge Me! and Config Error
-   locks silence it, and a warning about a silent alarm would be a lie. */
+   rung or returned already). Queues `pre_alarm`; the window itself is the
+   wake's usual one (the bed-time gate's, or the sync block's for a fresh
+   queued event), so there is one window, not two, and it also syncs the clock.
+   alarm_prewake_due() only passes with the window's whole worst case
+   (ALARM_PREWAKE_MIN_WINDOW_SEC) still ahead, so it has ended before the alarm.
+   The instance is marked whether or not the window succeeds: a second attempt
+   belongs to the alarm's own wake. Only for an alarm that will ring: the
+   Charge Me! and Config Error locks silence it, and a warning about a silent
+   alarm would be a lie. */
 static void wake_flow_alarm_prewake_step(time_t now) {
     if (!time_util_clock_plausible(now) || !alarm_prewake_due(&s_alarm, s_alarm_next, s_alarm_cfg.lead_min, now))
         return;
@@ -3787,7 +3795,6 @@ static void wake_flow_alarm_prewake_step(time_t now) {
         return;
     s_alarm.prealarm_wall = s_alarm_next;
     alarm_event_push(&s_alarm.evt, ALARM_EVT_PRE_ALARM, (uint32_t)now, s_alarm_next);
-    net_apply_set_deadline(alarm_prewake_deadline(s_alarm_next));
     wake_flow_alarm_refresh_wake(now); /* the sleep below now aims at the alarm itself */
 }
 
@@ -3843,7 +3850,7 @@ void wake_flow_handle_timer_tick(void) {
        own outcome, or the one a snooze left for this minute wake). */
     if (wake_policy_sync_due(timer_get_state(), timer_needs_ntp_sync(now), now, timer_last_ntp_sync(),
                              IDLE_SYNC_INTERVAL_SEC) ||
-        alarm_event_flush_due(&s_alarm.evt, (uint32_t)now)) {
+        alarm_event_flush_due(&s_alarm.evt, (uint32_t)now, timer_wifi_join_failures())) {
         net_apply_try_window();
         now = hal_time_now();
         synced_this_wake = true;

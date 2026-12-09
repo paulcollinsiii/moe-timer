@@ -20,19 +20,29 @@ void alarm_event_push(alarm_evt_queue_t *q, alarm_evt_kind_t kind, uint32_t at, 
     q->ev[q->n++] = (alarm_evt_t){.at = at, .alarm = alarm, .kind = (uint8_t)kind};
 }
 
-void alarm_event_consume(alarm_evt_queue_t *q, unsigned n) {
-    if (n >= q->n) {
-        q->n = 0;
-        return;
+static bool was_sent(const alarm_evt_t *e, const alarm_evt_t *sent, unsigned n) {
+    for (unsigned i = 0; i < n; i++) {
+        if (sent[i].at == e->at && sent[i].kind == e->kind)
+            return true;
     }
-    for (unsigned i = n; i < q->n; i++)
-        q->ev[i - n] = q->ev[i];
-    q->n = (uint8_t)(q->n - n);
+    return false;
 }
 
-bool alarm_event_flush_due(const alarm_evt_queue_t *q, uint32_t now) {
-    if (q->n == 0 || q->n > ALARM_EVT_QUEUE_DEPTH)
+void alarm_event_consume_sent(alarm_evt_queue_t *q, const alarm_evt_t *sent, unsigned n) {
+    if (n > ALARM_EVT_QUEUE_DEPTH)
+        n = ALARM_EVT_QUEUE_DEPTH;
+    unsigned drop = 0;
+    while (drop < q->n && was_sent(&q->ev[drop], sent, n))
+        drop++;
+    for (unsigned i = drop; i < q->n; i++)
+        q->ev[i - drop] = q->ev[i];
+    q->n = (uint8_t)(q->n - drop);
+}
+
+bool alarm_event_flush_due(const alarm_evt_queue_t *q, uint32_t now, unsigned wifi_failures) {
+    if (wifi_failures != 0 || q->n == 0 || q->n > ALARM_EVT_QUEUE_DEPTH)
         return false;
     const uint32_t newest = q->ev[q->n - 1].at;
-    return newest >= now || now - newest < ALARM_EVT_FLUSH_FRESH_SEC;
+    const uint32_t gap = newest >= now ? newest - now : now - newest;
+    return gap < ALARM_EVT_FLUSH_FRESH_SEC;
 }

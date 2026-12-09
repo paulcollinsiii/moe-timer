@@ -39,28 +39,73 @@ void test_event_queue_drops_oldest_when_full(void) {
     TEST_ASSERT_EQUAL_UINT32(105, q.ev[ALARM_EVT_QUEUE_DEPTH - 1].at);
 }
 
-void test_consume_drops_the_oldest_n(void) {
+/* The sent entries are matched by (at, kind), so what a window published is
+   dropped even when the queue changed under it. */
+void test_consume_sent_drops_the_leading_entries_that_were_sent(void) {
     alarm_evt_queue_t q;
     memset(&q, 0, sizeof q);
     alarm_event_push(&q, ALARM_EVT_PRE_ALARM, 1, 9);
     alarm_event_push(&q, ALARM_EVT_RINGING, 2, 9);
     alarm_event_push(&q, ALARM_EVT_SNOOZED, 3, 9);
-    alarm_event_consume(&q, 2);
+    const alarm_evt_queue_t snap = q;
+    alarm_event_consume_sent(&q, snap.ev, 2);
     TEST_ASSERT_EQUAL_UINT8(1, q.n);
     TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_SNOOZED, q.ev[0].kind);
-    alarm_event_consume(&q, 7); /* more than queued: empties, no underflow */
+    alarm_event_consume_sent(&q, snap.ev, 0); /* nothing reached the broker */
+    TEST_ASSERT_EQUAL_UINT8(1, q.n);
+    alarm_event_consume_sent(&q, snap.ev, 7); /* more than the snapshot holds is clamped: no overread */
     TEST_ASSERT_EQUAL_UINT8(0, q.n);
+}
+
+/* An event pushed between the snapshot and the consume is not dropped. */
+void test_consume_sent_keeps_an_event_pushed_after_the_snapshot(void) {
+    alarm_evt_queue_t q;
+    memset(&q, 0, sizeof q);
+    alarm_event_push(&q, ALARM_EVT_PRE_ALARM, 1, 9);
+    alarm_event_push(&q, ALARM_EVT_RINGING, 2, 9);
+    const alarm_evt_queue_t snap = q;
+    alarm_event_push(&q, ALARM_EVT_SNOOZED, 3, 9);
+    alarm_event_consume_sent(&q, snap.ev, snap.n);
+    TEST_ASSERT_EQUAL_UINT8(1, q.n);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_SNOOZED, q.ev[0].kind);
+}
+
+/* Full queue: the push after the snapshot dropped the OLDEST sent entry, so a
+   count would take an unsent one with it. */
+void test_consume_sent_survives_a_drop_oldest_between_snapshot_and_consume(void) {
+    alarm_evt_queue_t q;
+    memset(&q, 0, sizeof q);
+    for (uint32_t i = 1; i <= ALARM_EVT_QUEUE_DEPTH; i++)
+        alarm_event_push(&q, ALARM_EVT_RINGING, i, 9);
+    const alarm_evt_queue_t snap = q;              /* at = 1..4 */
+    alarm_event_push(&q, ALARM_EVT_SNOOZED, 5, 9); /* drops at=1: now 2,3,4,5 */
+    alarm_event_consume_sent(&q, snap.ev, snap.n); /* all four were sent */
+    TEST_ASSERT_EQUAL_UINT8(1, q.n);
+    TEST_ASSERT_EQUAL_UINT32(5, q.ev[0].at);
+}
+
+/* A partial drain (the broker dropped mid-way) leaves the unsent ones. */
+void test_consume_sent_stops_at_the_first_unsent_entry(void) {
+    alarm_evt_queue_t q;
+    memset(&q, 0, sizeof q);
+    alarm_event_push(&q, ALARM_EVT_PRE_ALARM, 1, 9);
+    alarm_event_push(&q, ALARM_EVT_RINGING, 2, 9);
+    alarm_event_push(&q, ALARM_EVT_SNOOZED, 3, 9);
+    const alarm_evt_queue_t snap = q;
+    alarm_event_consume_sent(&q, snap.ev, 1);
+    TEST_ASSERT_EQUAL_UINT8(2, q.n);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_RINGING, q.ev[0].kind);
 }
 
 void test_flush_due_only_for_a_fresh_newest_event(void) {
     alarm_evt_queue_t q;
     memset(&q, 0, sizeof q);
-    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000, 0));
     alarm_event_push(&q, ALARM_EVT_DISMISSED, 1000, 900);
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000));
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000 + ALARM_EVT_FLUSH_FRESH_SEC - 1));
+    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000, 0));
+    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000 + ALARM_EVT_FLUSH_FRESH_SEC - 1, 0));
     /* A window that keeps failing must not be retried by every minute wake. */
-    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000 + ALARM_EVT_FLUSH_FRESH_SEC));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000 + ALARM_EVT_FLUSH_FRESH_SEC, 0));
 }
 
 void test_flush_due_follows_the_newest_not_the_oldest(void) {
@@ -68,14 +113,28 @@ void test_flush_due_follows_the_newest_not_the_oldest(void) {
     memset(&q, 0, sizeof q);
     alarm_event_push(&q, ALARM_EVT_PRE_ALARM, 1000, 5000);
     alarm_event_push(&q, ALARM_EVT_RINGING, 5000, 5000);
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 5100));
+    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 5100, 0));
 }
 
-void test_flush_due_tolerates_a_clock_step_back(void) {
+/* |now - newest|: a clock stepped back must not extend freshness forever. */
+void test_flush_due_does_not_trust_a_newest_event_far_ahead_of_the_clock(void) {
     alarm_evt_queue_t q;
     memset(&q, 0, sizeof q);
     alarm_event_push(&q, ALARM_EVT_MISSED, 5000, 4000);
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 100)); /* the event lies ahead of now */
+    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 5000 - ALARM_EVT_FLUSH_FRESH_SEC + 1, 0));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 5000 - ALARM_EVT_FLUSH_FRESH_SEC, 0));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 100, 0));
+}
+
+/* The previous window failed (the join-failure count the timer keeps): the
+   trigger stays off, so a dead WiFi costs no window per minute wake. */
+void test_flush_due_is_off_while_the_last_window_failed(void) {
+    alarm_evt_queue_t q;
+    memset(&q, 0, sizeof q);
+    alarm_event_push(&q, ALARM_EVT_DISMISSED, 1000, 900);
+    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000, 0));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000, 1));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000, 5));
 }
 
 int main(void) {
@@ -83,9 +142,13 @@ int main(void) {
     RUN_TEST(test_names_are_the_five_states);
     RUN_TEST(test_push_keeps_order_oldest_first);
     RUN_TEST(test_event_queue_drops_oldest_when_full);
-    RUN_TEST(test_consume_drops_the_oldest_n);
+    RUN_TEST(test_consume_sent_drops_the_leading_entries_that_were_sent);
+    RUN_TEST(test_consume_sent_keeps_an_event_pushed_after_the_snapshot);
+    RUN_TEST(test_consume_sent_survives_a_drop_oldest_between_snapshot_and_consume);
+    RUN_TEST(test_consume_sent_stops_at_the_first_unsent_entry);
     RUN_TEST(test_flush_due_only_for_a_fresh_newest_event);
     RUN_TEST(test_flush_due_follows_the_newest_not_the_oldest);
-    RUN_TEST(test_flush_due_tolerates_a_clock_step_back);
+    RUN_TEST(test_flush_due_does_not_trust_a_newest_event_far_ahead_of_the_clock);
+    RUN_TEST(test_flush_due_is_off_while_the_last_window_failed);
     return UNITY_END();
 }

@@ -99,24 +99,12 @@ uint32_t alarm_ring_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_
     return lead_wall > (int64_t)now ? (uint32_t)lead_wall : wake_wall;
 }
 
-uint32_t alarm_prewake_deadline(uint32_t alarm_wall) {
-    return alarm_wall - ALARM_PREWAKE_DEADLINE_SEC;
-}
-
 bool alarm_prewake_due(const alarm_rtc_t *st, uint32_t next_alarm, uint16_t lead_min, time_t now) {
     if (next_alarm == 0 || lead_min == 0 || st->phase != ALARM_PH_IDLE || st->prealarm_wall == next_alarm)
         return false;
     if ((int64_t)now < (int64_t)next_alarm - (int64_t)lead_min * 60)
         return false;
-    return (int64_t)alarm_prewake_deadline(next_alarm) - (int64_t)now >= ALARM_PREWAKE_MIN_WINDOW_SEC;
-}
-
-bool alarm_ringing_window_fits(uint32_t alarm_wall, time_t now) {
-    return (int64_t)now + ALARM_RINGING_WINDOW_SEC <= (int64_t)alarm_wall + 60;
-}
-
-uint32_t alarm_ringing_deadline(uint32_t alarm_wall) {
-    return alarm_wall + 59;
+    return (int64_t)next_alarm - (int64_t)now >= ALARM_PREWAKE_MIN_WINDOW_SEC;
 }
 
 bool alarm_ring_consumed_override(const alarm_rtc_t *st, const alarm_cfg_t *c) {

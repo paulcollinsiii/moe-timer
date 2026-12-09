@@ -26,14 +26,17 @@
    5: the last instance whose pre-alarm window ran. */
 #define ALARM_RTC_VERSION 5
 
-/* The pre-alarm window is abandoned this many seconds before the alarm, so the
-   ring starts on time, and is not opened at all with less than the minimum
-   left (slow WiFi would only eat the alarm's own wake). */
-#define ALARM_PREWAKE_DEADLINE_SEC 5
-#define ALARM_PREWAKE_MIN_WINDOW_SEC 20
-/* The short window before the first note is allowed this long (join + sync +
-   publish at the typical worst) and must finish inside the alarm minute. */
-#define ALARM_RINGING_WINDOW_SEC 45
+/* The pre-alarm window is not bounded by a deadline: it is only opened with
+   its whole worst case still ahead, so it has ended before the alarm and the
+   radio never overlaps the sound or the LEDs. The worst case is the window's
+   own join bound, NET_JOIN_TIMEOUT_MS (90 s: the NTP settle NET_NTP_SETTLE_
+   TIMEOUT_MS 35 s, the MQTT connect ~10 s, the event/state drains and the
+   teardown all inside it; a static assert in wake_flow.c keeps this figure at
+   or above it), plus the post-join apply and a margin. A lead too short for
+   that (a 1 minute lead) simply gets no pre-alarm window. */
+#define ALARM_PREWAKE_JOIN_SEC 90
+#define ALARM_PREWAKE_MARGIN_SEC 10
+#define ALARM_PREWAKE_MIN_WINDOW_SEC (ALARM_PREWAKE_JOIN_SEC + ALARM_PREWAKE_MARGIN_SEC)
 
 typedef enum { ALARM_PH_IDLE = 0, ALARM_PH_SNOOZED } alarm_phase_t;
 
@@ -103,19 +106,8 @@ uint32_t alarm_ring_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_
 
 /* Should THIS wake open the pre-alarm window for next_alarm? Idle, a lead, the
    instance not yet warned about, now inside the lead, and still at least
-   ALARM_PREWAKE_MIN_WINDOW_SEC before alarm_prewake_deadline(). */
+   ALARM_PREWAKE_MIN_WINDOW_SEC before the alarm. */
 bool alarm_prewake_due(const alarm_rtc_t *st, uint32_t next_alarm, uint16_t lead_min, time_t now);
-
-/* Where every window of that wake is abandoned: the alarm minus
-   ALARM_PREWAKE_DEADLINE_SEC. */
-uint32_t alarm_prewake_deadline(uint32_t alarm_wall);
-
-/* May the ring spend a window on `ringing` first? Only when ALARM_RINGING_
-   WINDOW_SEC more seconds still end inside the alarm's minute; a late wake gets
-   none and the event simply stays queued. alarm_ringing_deadline() is where
-   that window is abandoned (the last second of the minute). */
-bool alarm_ringing_window_fits(uint32_t alarm_wall, time_t now);
-uint32_t alarm_ringing_deadline(uint32_t alarm_wall);
 
 /* True when the override was the instance just handled (dismissed, missed or
    D-dismissed while snoozed) and must now be cleared (NVS al_next, see the

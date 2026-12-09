@@ -54,12 +54,20 @@ const char *alarm_event_name(alarm_evt_kind_t kind);
 /* Append; a full queue drops its oldest entry first. */
 void alarm_event_push(alarm_evt_queue_t *q, alarm_evt_kind_t kind, uint32_t at, uint32_t alarm);
 
-/* Drop the `n` oldest entries (the ones a window published). More than are
-   queued just empties it. */
-void alarm_event_consume(alarm_evt_queue_t *q, unsigned n);
+/* Drop what a window published: `sent` are the n oldest entries of the
+   snapshot it published (n clamped to the queue depth). The queue's leading
+   entries that match one of them by (at, kind) go; the first that does not
+   stays, with everything after it. Matching, not counting: an event pushed
+   between the snapshot and this call is kept, and a push that dropped the
+   oldest sent entry from a full queue does not take an unsent one with it. */
+void alarm_event_consume_sent(alarm_evt_queue_t *q, const alarm_evt_t *sent, unsigned n);
 
 /* Should this wake open a window for the queue? True when the NEWEST entry is
-   within ALARM_EVT_FLUSH_FRESH_SEC of `now` (or lies ahead of it). */
-bool alarm_event_flush_due(const alarm_evt_queue_t *q, uint32_t now);
+   within ALARM_EVT_FLUSH_FRESH_SEC of `now` either side (a clock stepped back
+   must not extend freshness), and the previous window did not fail
+   (wifi_failures, the timer's consecutive failed-join count, is 0): a dead
+   WiFi costs no window per minute wake. The next successful window of any kind
+   flushes the queue. */
+bool alarm_event_flush_due(const alarm_evt_queue_t *q, uint32_t now, unsigned wifi_failures);
 
 #endif
