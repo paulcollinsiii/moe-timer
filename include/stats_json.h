@@ -444,8 +444,9 @@ typedef struct {
         gains "next_alarm", an epoch, 0 = none, which the template renders as
         "None" so HA shows unknown) and alarm (an MQTT event entity on the
         retained magtag/<id>/alarm topic, event types pre_alarm, ringing,
-        snoozed, dismissed, missed). Until a device republishes at v29, HA
-        does not know either exists. */
+        snoozed, dismissed, missed), and the settable alarm_lead_min (the
+        pre-alarm lead in minutes, one more ha_config row, 68 -> 69). Until a
+        device republishes at v29, HA does not know any of them exists. */
 #define STATS_JSON_DISC_SCHEMA_VER 29
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).

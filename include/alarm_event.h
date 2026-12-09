@@ -21,7 +21,7 @@
    is free to change with an ALARM_RTC_VERSION bump. */
 typedef enum {
     ALARM_EVT_PRE_ALARM = 0, /* the pre-alarm window, lead minutes ahead */
-    ALARM_EVT_RINGING,       /* before the first note of a ring */
+    ALARM_EVT_RINGING,       /* a ring began (queued, published after it) */
     ALARM_EVT_SNOOZED,       /* the ring ended in a snooze */
     ALARM_EVT_DISMISSED,     /* dismissed, from the ring or while snoozed */
     ALARM_EVT_MISSED,        /* the unattended re-rings ran out */

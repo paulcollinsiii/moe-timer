@@ -123,12 +123,17 @@ lock silences is marked handled, so the device does not keep waking for it.
 
 With a lead set (`alarm_lead_min`, default 10, 0 = off) the device wakes that many
 minutes before an idle alarm, queues a `pre_alarm` event, and opens one network
-window to publish it and sync the clock. The window is abandoned five seconds
-before the alarm so the ring starts on time; with under 20 s left no window is
-opened. It runs once per alarm instance, and not when a lock will silence the
-alarm. Just before the first note a short window (at most 45 s, and only if it
-ends inside the alarm minute) publishes `ringing`; a late wake skips it and the
-event waits in the queue for the next window.
+window to publish it and sync the clock. The window is only opened with its
+whole worst case (100 s: the 90 s join bound plus a 10 s margin) still ahead, so
+it is over before the alarm; with less left (a 1 minute lead, or a device that
+woke late) no window is opened and the alarm simply rings on time. It runs once
+per alarm instance, and not when a lock will silence the alarm.
+
+The ring itself starts at the alarm minute with no network work before it: the
+radio never runs over the sound. The `ringing` event is queued when the ring
+starts and arrives after it, with the `snoozed`, `dismissed` or `missed` event
+that ends it. Anything that has to happen at the moment the alarm starts should
+trigger from the next alarm timestamp sensor, not from `ringing`.
 
 ## The timer screen
 
@@ -140,7 +145,8 @@ snoozed it shows the snooze end. It is empty when no alarm is armed.
 ## Updates
 
 The device refuses a firmware update while an alarm is snoozed, due within 15
-minutes (or due and not yet rung), or was dismissed or missed less than five
+minutes or within its pre-alarm lead if that is longer (or due and not yet
+rung), or was dismissed or missed less than five
 minutes ago, because an update reboots the device and a reboot loses that state
 (see below). The check and the download are both skipped; they are tried again
 at the next window. The skip is not reported as an update result.

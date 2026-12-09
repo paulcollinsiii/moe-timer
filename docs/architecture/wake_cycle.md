@@ -73,7 +73,21 @@ setup route ─▶ day rollover ─▶ alarm step ─▶ lock gates ─▶ break
   (`lock_gate_bedtime_hold_for_alarm()`), so no gate or break planner re-engages
   it over the snooze; handling the instance lifts the hold. The button handler has
   one alarm act: D while snoozed dismisses and is consumed. Both handlers owe a full refresh to the first paint over the alarm
-  screen (`s_alarm_on_glass`, RTC).
+  screen (`s_alarm_on_glass`, RTC). The ring does no network work before it:
+  its events (`ringing`, then the outcome) are queued in the alarm's RTC state
+  and a later window flushes them (the post-ring flush of a dismissal or miss,
+  or the next minute wake's sync block while the newest is fresh and the last
+  window did not fail).
+- **Pre-alarm step** (`wake_flow_alarm_prewake_step()`, tick wake only, right
+  after the alarm step). With a lead (`alarm_lead_min`) and an idle alarm whose
+  instance has not been warned about, the first wake inside the lead queues a
+  `pre_alarm` event and marks the instance (`prealarm_wall`, whether or not the
+  window succeeds). The window itself is the wake's usual one, opened by the
+  sync block for the fresh event, so it also syncs the clock. The step only
+  runs with `ALARM_PREWAKE_MIN_WINDOW_SEC` (100 s: the 90 s join bound plus a
+  margin) before the alarm, so the window has ended before the ring and no
+  deadline is passed to `net_apply`. The sleep plans its wake for the lead
+  (`s_alarm_plan_wall`) and for the alarm itself once the lead has run.
 - **Lock gates.** Three of the four locks run here, after the rollover
   because they need the day settled; the charge lock already ran in
   `app_main`. `lock_gate_check_bedtime()` runs all three, despite its name:
@@ -215,8 +229,9 @@ Either way the nap is 5–64 s. Running wakes come 20 s early when a sync is
 due. Any wake is pulled in to land about 70 s before an expiry or a break
 end. A break running behind another timer counts as a second event only when
 its end will chime, because a silent end needs no wake of its own. A pending
-alarm caps the normal nap so the device wakes at the alarm's own minute, with
-no lead. A lock replaces the plan with a fixed interval: 600 s for charge, 7200 s
+alarm caps the normal nap so the device wakes at the alarm's own minute, or
+at the start of its pre-alarm lead while that is still ahead and its window has
+not run. A lock replaces the plan with a fixed interval: 600 s for charge, 7200 s
 for Bed Time, 1800 s for config error and no-clock. Bed Time's interval is cut
 to the alarm, since the alarm rings through it; the charge and config-error
 sleeps ignore the alarm. The two setup sleeps

@@ -2820,9 +2820,7 @@ void test_config_registry_count_moves_with_the_discovery_schema(void) {
        (M4-T1's summary sensors, screen_used_day and day_runs_N, M4-T5's
        day_chores, and the battery's state_class), not editable fields —
        the mirror of v21, which moved this registry and left ENTITIES
-       alone. test_stats_json's joint pin records that side.
-       29 with the registry count unchanged: v29 added two ENTITIES rows
-       (next_alarm and the alarm event entity), no editable field. */
+       alone. test_stats_json's joint pin records that side. */
     TEST_ASSERT_EQUAL_INT(29, STATS_JSON_DISC_SCHEMA_VER);
 }
 

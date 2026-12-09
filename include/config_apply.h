@@ -43,7 +43,9 @@ typedef enum {
    day types, the limits and the override, at their widest) it is MEASURED at
    2121 B, 438 B under the 2559 usable; the later phases' fields fit in that.
    With phase 2's ramp keys and the LED colour and level (led, ledp) it is
-   2148 B, 411 B under.
+   2148 B, 411 B under. With phase 3's pre-alarm lead (lead) it is 2158 B,
+   401 B under (the alarm state group's worst case, test_ha_config: 776 of
+   1536 B).
    test_receive_buffer_is_2560 pins the number. */
 #define CONFIG_BUF_MAX 2560
 

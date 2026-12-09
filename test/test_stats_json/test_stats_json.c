@@ -460,7 +460,9 @@ void test_alarm_event_json_unknown_kind_is_empty(void) {
 }
 
 /* The widest event line (every field at its u32 maximum, the longest state)
-   against the buffer mqtt_ha.c builds it in (the shared payload buffer). */
+   against the buffer mqtt_ha.c builds it in (the shared payload buffer).
+   Measured at the end of phase 3: 56 of 1280 B. (The stat payload's worst case
+   with next_alarm is 1065 of 1280 B, 214 B headroom.) */
 void test_alarm_event_json_worst_case_fits_the_publish_buffer(void) {
     char buf[STATS_JSON_PAYLOAD_MAX];
     const alarm_evt_t e = {.at = 4294967295u, .alarm = 4294967295u, .kind = ALARM_EVT_DISMISSED};
