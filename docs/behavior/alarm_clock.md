@@ -26,7 +26,9 @@ device rings at its next occurrence. It replaces that date's scheduled alarm (so
 an override at 06:30 on a day scheduled for 06:45 does not let the 06:45 ring
 after it), and it adds an alarm on a day whose alarm is off. Once the override
 has rung, been dismissed, been missed or gone by unrung, the control returns to
-0, which means none. Midnight (`0000`) therefore cannot be an override. The
+0, which means none. HA shows it back at 0 about five minutes after it rings,
+even if the alarm is still snoozed then (the device clears an override once its
+own five minutes have passed). Midnight (`0000`) therefore cannot be an override. The
 override date stays suppressed after it is used, and the setting needs a clock
 that has been set at least once.
 
@@ -51,8 +53,10 @@ even if the settings have changed since.
 
 ## Snooze, re-rings and missed
 
-**Snooze** (default 9 min) stops the sound and puts the device to sleep until the
-snooze ends. The screen shows the alarm picture with `Again 6:54`. A snooze
+**Snooze** (default 9 min) stops the sound and puts the device to sleep. The
+screen shows the alarm picture with `Again 6:54` until the device's next minute
+wake repaints the timer screen over it (one full refresh); the device keeps its
+minute wakes while snoozed, and also wakes at the snooze end to ring. A snooze
 counts from the end of the ring, and a manual snooze can be repeated without
 limit; each one resets the unattended count.
 
@@ -62,9 +66,7 @@ A ring that nobody presses a button for stops after the **ring time** (default
 does not fire again. With re-rings at 0 the first unattended ring is missed.
 
 While snoozed, a press of D dismisses the alarm and goes to the timer screen
-without doing D's usual sync. B, A and C keep their timer-screen meaning. The
-snoozed screen stays until the device's next minute wake repaints the timer
-screen over it (one full refresh).
+without doing D's usual sync. B, A and C keep their timer-screen meaning.
 
 A snoozed alarm is also bounded. It rings from its snooze end until five minutes
 after; a wake later than that drops it silently. And a later alarm that is due
@@ -82,7 +84,9 @@ The alarm wins over the rest of the device's business:
 
 - **A running timer pauses** when the alarm starts ringing. A timer whose expiry
   falls at or before the alarm instant is left to expire in the same wake; its
-  TIME'S UP does not play a second sound. A running timer that expires up to
+  TIME'S UP does not play a second sound (if the alarm is snoozed instead, that
+  timer expires at once, silently, so TIME'S UP does not sound over the snoozed
+  screen). A running timer that expires up to
   about 70 s after the alarm makes the device wake early for the expiry, so the
   alarm no longer shares that wake.
 - **A due Screen Break is not started** on the wake the alarm rang; it starts on

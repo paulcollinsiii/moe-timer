@@ -2190,7 +2190,6 @@ static int flow_rings;
 static int32_t flow_ring_sec; /* the clock advance across one ring */
 static alarm_ring_result_t flow_ring_result;
 static uint32_t flow_ring_wall; /* s_alarm.alarm_wall as the ring began: the CAPTURED instance */
-static uint8_t flow_ring_art;   /* s_alarm.art as the ring began */
 static uint8_t flow_ring_phase; /* s_alarm.phase as the ring began */
 
 static alarm_ring_result_t flow_alarm_ring_hook(int tone, uint32_t cap_ms);
@@ -2226,9 +2225,15 @@ bool lock_gate_bedtime_held(void) {
     return flow_bedtime_hold;
 }
 
-/* Every date is a weekday here: the alarm tests do not exercise day types. */
+/* Every date is a weekday, except the one UTC day a case names (flow_day_type_on):
+   the day type is per DATE, and the alarm tests that care about which date is
+   asked pin it by giving one date another type. */
+static time_t flow_day_type_on;        /* any instant of that day; 0 = none */
+static day_type_t flow_day_type_there; /* the type on that day */
+
 day_type_t schedule_get_day_type(time_t t) {
-    (void)t;
+    if (flow_day_type_on != 0 && t / 86400 == flow_day_type_on / 86400)
+        return flow_day_type_there;
     return DAY_WEEKDAY;
 }
 
@@ -2255,7 +2260,6 @@ static alarm_ring_result_t flow_alarm_ring_hook(int tone, uint32_t cap_ms) {
     flow_ring_tone = tone;
     flow_ring_cap_ms = cap_ms;
     flow_ring_wall = s_alarm.alarm_wall;
-    flow_ring_art = s_alarm.art;
     flow_ring_phase = s_alarm.phase;
     if (flow_ring_sec != 0)
         mock_time_set(hal_time_now() + flow_ring_sec); /* the ring takes time, as on device */
@@ -2547,7 +2551,6 @@ void setUp(void) {
     flow_ring_sec = 0;
     flow_ring_result = ALARM_RES_DISMISS;
     flow_ring_wall = 0;
-    flow_ring_art = 0;
     flow_ring_phase = 0;
     flow_alarm_shots = 0;
     memset(&flow_pick, 0, sizeof flow_pick);
@@ -2559,6 +2562,8 @@ void setUp(void) {
     flow_ota_busy_log_pos = -1;
     flow_ota_busy_at_arm = false;
     flow_ota_busy_at_apply = false;
+    flow_day_type_on = 0;
+    flow_day_type_there = DAY_WEEKDAY;
 
     button_latch_reset();
     flow_edge_us = 1000000;
@@ -14835,6 +14840,21 @@ void test_alarm_screen_carries_day_type_and_time(void) {
     TEST_ASSERT_EQUAL_INT64((int64_t)flow_at(6, 45), (int64_t)flow_alarm_shot[0].now);
 }
 
+/* The day type on the screen is the INSTANCE'S date's, not today's: a 23:58
+   weekend alarm still inside its grace at 00:01 on a weekday names the weekend. */
+void test_alarm_screen_names_the_day_type_of_the_instances_own_date(void) {
+    flow_al_on[DAY_WEEKEND] = 1;
+    flow_al_time[DAY_WEEKEND] = 2358;
+    flow_day_type_on = flow_at(23, 58); /* the day before: a weekend */
+    flow_day_type_there = DAY_WEEKEND;
+
+    flow_alarm_wake_at(flow_at(24, 1)); /* 00:01 the next day, a weekday */
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_INT(DAY_WEEKEND, flow_alarm_shot[0].day_type);
+    TEST_ASSERT_EQUAL_INT(DAY_WEEKDAY, schedule_get_day_type(flow_at(24, 1))); /* today's would differ */
+}
+
 /* Not before its minute, and not at all when the alarm is off. */
 void test_alarm_does_not_ring_early_or_when_off(void) {
     flow_alarm_weekday(645);
@@ -14990,6 +15010,41 @@ void test_snooze_paints_snoozed_and_sleeps(void) {
     TEST_ASSERT_TRUE(s_alarm_on_glass);
 }
 
+/* A timer already at or past its expiry when the alarm rings folds into the ring
+   (the dismiss path leaves it for the tick). On the SNOOZE path the device sleeps
+   straight away, so it is expired there and then, silently: left RUNNING it would
+   run TIME'S UP and the expiry alarm over the snoozed screen a few seconds later. */
+void test_snooze_with_a_timer_at_its_expiry_expires_it_silently(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(6, 45);
+    flow_state_after_tick = TIMER_EXPIRED;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PAUSE));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(TIMER_EXPIRED, flow_state, "expired before the sleep");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_EXPIRY));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_TIMER_TICK) < flow_log_at(EV_SLEEP),
+                             "settled by the tick, before the sleep");
+}
+
+/* ...and a snooze over a timer that still has time on it pauses it at the ring,
+   as ever, and leaves the tick alone. */
+void test_snooze_with_a_timer_still_running_pauses_it_and_ticks_nothing(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(6, 45) + 3600;
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_PAUSE));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMER_TICK));
+}
+
 /* The minute tick that follows a snooze repaints over the snoozed screen: that
    paint is FULL once, then the ordinary cadence resumes. */
 void test_tick_after_a_snooze_repaints_full_once(void) {
@@ -15032,6 +15087,7 @@ void test_snooze_leaves_a_pending_override_alone(void) {
 
 void test_d_wake_while_snoozed_dismisses(void) {
     flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm_on_glass = true; /* the snooze left it set: the snoozed screen is on the glass */
     flow_tick_clock(flow_at(6, 50));
     flow_reset_reason = ESP_RST_DEEPSLEEP;
     flow_wakeup_btn = BTN_D;
@@ -15047,6 +15103,19 @@ void test_d_wake_while_snoozed_dismisses(void) {
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
     TEST_ASSERT_TRUE(flow_log_count(EV_FULL_REFRESH) >= 1);
     TEST_ASSERT_EQUAL_UINT32(0, s_alarm_wake_wall);
+}
+
+/* The dismissal leaves the glass flag as the snooze set it: a device that
+   rebooted since (RTC zeroed, flag clear, panel repainted full by the driver)
+   must not be told the alarm screen is on the glass. */
+void test_the_d_dismissal_does_not_set_the_glass_flag_itself(void) {
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm_on_glass = false;
+
+    TEST_ASSERT_EQUAL_INT(BTN_NONE, wake_flow_alarm_d_dismisses(BTN_D));
+
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, s_alarm.phase);
+    TEST_ASSERT_FALSE(s_alarm_on_glass);
 }
 
 /* BED TIME STAYS OFF WHILE THE INSTANCE IS UNHANDLED. Bed 22:00, alarm 23:30,
@@ -15139,7 +15208,11 @@ void test_dismiss_clears_consumed_override_on_the_d_wake_path(void) {
     TEST_ASSERT_EQUAL_INT(0, flow_al_next_at_sets);
 }
 
-void test_dismiss_clears_consumed_override_on_the_silent_miss_path(void) {
+/* The silent miss clears nothing itself: an override dropped unrung is past its
+   own instant + the grace by the time any snooze of it is dropped (a snooze ends
+   after the instant), so the stale rule is what clears it. Asserted as the whole
+   sequence, so it fails if the drop did not happen or the clear did not. */
+void test_a_snoozed_override_dropped_silently_is_cleared_by_the_stale_rule(void) {
     flow_al_next = 645;
     flow_al_next_at = (uint32_t)flow_at(6, 45);
     flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
@@ -15147,6 +15220,8 @@ void test_dismiss_clears_consumed_override_on_the_silent_miss_path(void) {
     flow_alarm_wake_at(flow_at(6, 54) + ALARM_FIRE_GRACE_SEC); /* too late: dropped silently */
 
     TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(ALARM_PH_IDLE, s_alarm.phase, "the instance was dropped");
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.last_handled_wall);
     TEST_ASSERT_EQUAL_UINT16(0, flow_al_next);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), flow_al_next_at);
 }
@@ -15222,7 +15297,7 @@ void test_ring_uses_captured_tone_and_art(void) {
     flow_alarm_wake_at(flow_at(6, 45));
     TEST_ASSERT_EQUAL_INT(TONE_CHIME, flow_ring_tone);
     TEST_ASSERT_EQUAL_UINT8(3, flow_alarm_shot[0].art);
-    TEST_ASSERT_EQUAL_UINT8(3, s_alarm.art);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(3, flow_alarm_shot[1].art, "the snoozed screen shows the same picture");
 
     flow_al_tone[0] = TONE_DING; /* what next_alarm (tomorrow) would use now */
     flow_rand_next = 1;          /* a redraw would give 1 */
@@ -15234,7 +15309,6 @@ void test_ring_uses_captured_tone_and_art(void) {
 
     TEST_ASSERT_EQUAL_INT(1, flow_rings);
     TEST_ASSERT_EQUAL_INT(TONE_CHIME, flow_ring_tone);
-    TEST_ASSERT_EQUAL_UINT8(3, flow_ring_art);
     TEST_ASSERT_EQUAL_UINT8(3, flow_alarm_shot[0].art);
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_rand_calls, "the art is drawn once per instance");
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_art_ends[SPRITE_LOCK_ALARM], "dismissal ends the episode");
@@ -15436,6 +15510,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_alarm_rings_on_tick_at_alarm_minute);
     RUN_TEST(test_alarm_screen_carries_day_type_and_time);
+    RUN_TEST(test_alarm_screen_names_the_day_type_of_the_instances_own_date);
     RUN_TEST(test_alarm_does_not_ring_early_or_when_off);
     RUN_TEST(test_alarm_dismissed_repaints_the_timer_screen_full_with_the_marker);
     RUN_TEST(test_marker_is_empty_without_an_alarm);
@@ -15449,16 +15524,19 @@ int main(void) {
     RUN_TEST(test_break_still_starts_on_a_wake_without_an_alarm);
     RUN_TEST(test_alarm_folds_coincident_expiry);
     RUN_TEST(test_snooze_paints_snoozed_and_sleeps);
+    RUN_TEST(test_snooze_with_a_timer_at_its_expiry_expires_it_silently);
+    RUN_TEST(test_snooze_with_a_timer_still_running_pauses_it_and_ticks_nothing);
     RUN_TEST(test_tick_after_a_snooze_repaints_full_once);
     RUN_TEST(test_snooze_uses_post_ring_time);
     RUN_TEST(test_snooze_leaves_a_pending_override_alone);
     RUN_TEST(test_d_wake_while_snoozed_dismisses);
+    RUN_TEST(test_the_d_dismissal_does_not_set_the_glass_flag_itself);
     RUN_TEST(test_a_snooze_under_bedtime_holds_bedtime_off_until_it_is_handled);
     RUN_TEST(test_a_dropped_snoozed_instance_lifts_the_bedtime_hold);
     RUN_TEST(test_other_buttons_while_snoozed_keep_their_meaning);
     RUN_TEST(test_dismiss_clears_consumed_override_on_the_ring_path);
     RUN_TEST(test_dismiss_clears_consumed_override_on_the_d_wake_path);
-    RUN_TEST(test_dismiss_clears_consumed_override_on_the_silent_miss_path);
+    RUN_TEST(test_a_snoozed_override_dropped_silently_is_cleared_by_the_stale_rule);
     RUN_TEST(test_dismissing_another_instance_keeps_the_override);
     RUN_TEST(test_override_tombstone_suppresses_scheduled_alarm);
     RUN_TEST(test_stale_override_hhmm_cleared_after_grace);

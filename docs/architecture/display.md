@@ -146,9 +146,10 @@ lock (time's up, charge, bed time, a screen break) stays in force:
   setup, sync failed, no clock, config error) neither start nor end an episode.
 - **The alarm screen has a fifth slot** (`alarm`, 180x108) and a fifth episode,
   `SPRITE_LOCK_ALARM`, that is not a lock: it is one alarm instance. The wake
-  flow draws it when the instance starts ringing (`display_alarm_art()`), stores
-  the variant in `alarm_rtc_t.art`, and ends it when the instance is dismissed or
-  missed (a snooze does not end it, so a snoozed re-ring shows the same picture).
+  flow draws it at the instance's first alarm screen (`display_alarm_art()`, asked
+  again for every later screen of the instance), keeps it nowhere else, and ends it
+  when the instance is dismissed, missed or dropped (a snooze does not end it, so a
+  snoozed re-ring shows the same picture).
   The art is a random pick and never a setting; phase 1 ships one variant.
 - The one exception is an `esp_restart` (an OTA commit, a panic): RTC data is
   zeroed, the episode has no pick, and the next paint of the lock draws again.

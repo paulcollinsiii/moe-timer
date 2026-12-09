@@ -315,22 +315,6 @@ void wake_flow_fire_expiry_alert(void);
    before its own window's MQTT phase (lock_gate.h). */
 void wake_flow_handle_day_rollover(time_t *now);
 
-/* The alarm clock's step in a timer-tick wake: AFTER the day rollover (an alarm
-   at 00:10 on a rollover wake must still ring, in that order) and BEFORE
-   lock_gate_check_bedtime(), which may not return and which an alarm rings
-   through. Decides from the wake's one alarm compute (the same values the wake
-   cache and the timer screen's marker use): clears an override that was
-   consumed, stale or half-written, and rings a due instance: stands the Bed
-   Time lock down, pauses a RUNNING timer, paints the alarm screen, runs the
-   ring (alert_run_alarm, with the CAPTURED tone and art), reads the clock again
-   and applies the outcome. A snooze paints the snoozed screen and sleeps (does
-   not return); a dismissal or a miss returns, with `*now` re-read and the
-   wake's break start suppressed, and the normal tick repaints (fully: the
-   alarm screen is on the glass). Rings only on a plausible clock and under
-   the NORMAL or BEDTIME sleep mode: a due instance the Charge Me! or Config
-   Error lock would silence is marked handled, so nothing waits on it. */
-void wake_flow_alarm_step(time_t *now);
-
 /* ---- the awake watches -------------------------------------------------- */
 
 /* Absorb the wake residue so the render lands on the state's grid:

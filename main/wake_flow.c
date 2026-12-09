@@ -3600,21 +3600,20 @@ static void wake_flow_handle_boot_wake(void) {
     enter_deep_sleep(lock_gate_sleep_mode());
 }
 
-/* The override is one-shot and leaves a TOMBSTONE: only the HHMM (al_next) is
-   cleared, never the epoch (al_next_at), which stays as a past instant so
-   alarm_sched_next() keeps suppressing that date's scheduled alarm. Only the
-   HA / document set of 0 clears both. */
-static void wake_flow_alarm_consume_override(void) {
-    nvs_config_set_alarm_next(0);
-}
+/* THE OVERRIDE IS ONE-SHOT AND LEAVES A TOMBSTONE: every clear below is
+   nvs_config_set_alarm_next(0), which clears only the HHMM (al_next), never the
+   epoch (al_next_at). The epoch stays as a past instant so alarm_sched_next()
+   keeps suppressing that date's scheduled alarm. Only the HA / document set of 0
+   clears both.
 
-/* Clears an override HHMM that can never ring or already did, so HA does not
-   show it as pending for ever: `consumed` (the instance just dropped silently
-   was the override), an override that passed unrung (a Charge Me! lock held the
-   device past its grace), or one with no epoch (a power cut between the two
-   writes of alarm_sched_set_override_now(), which writes the epoch first).
+   This clears an override HHMM that can never ring, so HA does not show it as
+   pending for ever: one that passed unrung (a Charge Me! lock held the device
+   past its grace, or a snoozed instance of it was dropped, which always lies
+   past the instance's own grace), or one with no epoch (a power cut between the
+   two writes of alarm_sched_set_override_now(), which writes the epoch first).
+   An override that rang is cleared where it was handled (wake_flow_alarm_handled).
    One NVS read of the HHMM, so a wake with nothing pending writes nothing. */
-static void wake_flow_alarm_tidy_override(time_t now, bool consumed) {
+static void wake_flow_alarm_tidy_override(time_t now) {
     uint16_t hhmm = 0;
     nvs_config_get_alarm_next(&hhmm);
     if (hhmm == 0)
@@ -3622,8 +3621,8 @@ static void wake_flow_alarm_tidy_override(time_t now, bool consumed) {
     const uint32_t wall = s_alarm_cfg.override_wall;
     const bool stale = wall != 0 && (uint32_t)now >= wall + ALARM_FIRE_GRACE_SEC;
     const bool half_written = wall == 0;
-    if (consumed || stale || half_written)
-        wake_flow_alarm_consume_override();
+    if (stale || half_written)
+        nvs_config_set_alarm_next(0);
 }
 
 /* The day type the alarm screen names: the instance's own date's. */
@@ -3631,23 +3630,38 @@ static display_alarm_t wake_flow_alarm_screen(time_t now, bool snoozed) {
     return (display_alarm_t){
         .now = now,
         .day_type = schedule_get_day_type((time_t)s_alarm.alarm_wall),
-        .art = s_alarm.art,
+        .art = display_alarm_art(), /* the instance's episode: drawn at its first screen, held until it is handled */
         .snoozed = snoozed,
         .ring_at = s_alarm.ring_at,
     };
 }
 
 /* A handled instance's end: its art episode is over, a consumed override is
-   cleared (never after a snooze: the instance is still in flight), and the wake
-   cache plans around what is next. */
+   cleared (HHMM only, the tombstone stays: see wake_flow_alarm_tidy_override;
+   never after a snooze: the instance is still in flight), and the wake cache
+   plans around what is next. */
 static void wake_flow_alarm_handled(time_t now) {
     display_lock_art_end(SPRITE_LOCK_ALARM);
     if (alarm_ring_consumed_override(&s_alarm, &s_alarm_cfg))
-        wake_flow_alarm_consume_override();
+        nvs_config_set_alarm_next(0);
     wake_flow_alarm_refresh_wake(now);
 }
 
-void wake_flow_alarm_step(time_t *now) {
+/* The alarm clock's step in a timer-tick wake, AFTER the day rollover (an alarm
+   at 00:10 on a rollover wake must still ring, in that order) and BEFORE
+   lock_gate_check_bedtime(), which may not return and which an alarm rings
+   through. Decides from the wake's one alarm compute (the values the wake cache
+   and the timer screen's marker use): clears an override that went stale or was
+   half-written, and rings a due instance: stands the Bed Time lock down, pauses a
+   RUNNING timer, paints the alarm screen, runs the ring (alert_run_alarm, with
+   the CAPTURED tone), reads the clock again and applies the outcome. A snooze
+   paints the snoozed screen and sleeps (does not return); a dismissal or a miss
+   returns, with `*now` re-read and the wake's break start suppressed, and the
+   normal tick repaints (fully: the alarm screen is on the glass). Rings only on
+   a plausible clock and under the NORMAL or BEDTIME sleep mode: a due instance
+   the Charge Me! or Config Error lock would silence is marked handled, so
+   nothing waits on it. */
+static void wake_flow_alarm_step(time_t *now) {
     /* A clock that was never set has no alarm: the compute left no instance
        (wake_flow_alarm_refresh_wake) and "now" means nothing to the grace. */
     if (!time_util_clock_plausible(*now))
@@ -3655,11 +3669,12 @@ void wake_flow_alarm_step(time_t *now) {
     uint32_t missed = 0;
     const bool due = alarm_ring_due(&s_alarm, *now, s_alarm_next, &s_alarm_day, &missed);
     /* The instance this call silently dropped (a snooze held past its grace by a
-       lock, or superseded by a later due one): its art episode is over, and an
-       override it carried is consumed. */
+       lock, or superseded by a later due one): its art episode is over. An
+       override it carried is cleared by the stale rule just below, within the
+       grace. */
     if (missed != 0)
         display_lock_art_end(SPRITE_LOCK_ALARM);
-    wake_flow_alarm_tidy_override(*now, missed != 0 && missed == s_alarm_cfg.override_wall);
+    wake_flow_alarm_tidy_override(*now);
     if (!due) {
         if (missed != 0)
             wake_flow_alarm_refresh_wake(*now); /* the state changed under the wake's compute */
@@ -3679,12 +3694,13 @@ void wake_flow_alarm_step(time_t *now) {
     /* A running timer stops for the alarm. One already at or past its expiry
        wall is left for the tick to expire, so the expiry folds into this ring
        (wake_flow_fire_expiry_alert) instead of reading as a pause at 0. */
-    if (timer_get_state() == TIMER_RUNNING && timer_expiry_wall() > (int64_t)*now)
+    const bool timer_ran_out = timer_get_state() == TIMER_RUNNING && timer_expiry_wall() <= (int64_t)*now;
+    if (timer_get_state() == TIMER_RUNNING && !timer_ran_out)
         timer_pause(*now);
     s_alarm_rang = true; /* no break start this wake; a coincident expiry folds in */
-    /* The art is drawn once per instance (the episode lasts until it is handled)
-       and captured, so a snoozed re-ring shows the same picture. */
-    s_alarm.art = display_alarm_art();
+    /* The art is drawn once per instance: wake_flow_alarm_screen asks the
+       display's SPRITE_LOCK_ALARM episode, which holds the pick until the
+       instance is handled, so a snoozed re-ring shows the same picture. */
     const display_alarm_t ringing = wake_flow_alarm_screen(*now, false);
     display_alarm(&ringing);
     s_alarm_on_glass = true;
@@ -3696,6 +3712,12 @@ void wake_flow_alarm_step(time_t *now) {
     *now = hal_time_now();
     if (alarm_ring_after(&s_alarm, &s_alarm_cfg, *now, result) == ALARM_OUT_SNOOZED) {
         wake_flow_alarm_refresh_wake(*now); /* the sleep below plans around the snooze end */
+        /* The dismiss path leaves a timer that ran out for the tick to expire
+           (folded into this ring), but the snooze sleeps now: expire it here,
+           silently, or TIME'S UP and the expiry alarm would sound over the snoozed
+           screen at the next wake. */
+        if (timer_ran_out)
+            (void)timer_tick(*now);
         const display_alarm_t snoozed = wake_flow_alarm_screen(*now, true);
         display_alarm(&snoozed);
         enter_deep_sleep(lock_gate_sleep_mode()); /* does not return */
@@ -3711,7 +3733,8 @@ static button_id_t wake_flow_alarm_d_dismisses(button_id_t btn) {
     if (btn != BTN_D || s_alarm.phase != ALARM_PH_SNOOZED)
         return btn;
     alarm_ring_dismiss_snoozed(&s_alarm);
-    s_alarm_on_glass = true; /* the snoozed screen is still on the glass */
+    /* s_alarm_on_glass stays as the snooze left it: set while the snoozed screen
+       is on the glass, and clear after a reboot, whose panel repaints in full. */
     wake_flow_alarm_handled(hal_time_now());
     return BTN_NONE;
 }

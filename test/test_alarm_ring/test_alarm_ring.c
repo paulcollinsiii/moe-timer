@@ -25,11 +25,9 @@ static bool due(time_t now, uint32_t next_alarm, const alarm_day_cfg_t *d) {
 }
 
 void test_due_at_alarm_minute(void) {
-    st.art = 3; /* a previous instance's variant */
     TEST_ASSERT_TRUE(due(T0, T0, &day));
     TEST_ASSERT_EQUAL_UINT32(T0, st.alarm_wall);
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
-    TEST_ASSERT_EQUAL_UINT8(0, st.art); /* reset for the caller's random draw */
     TEST_ASSERT_EQUAL_UINT8(0, st.timeouts);
 }
 
@@ -138,11 +136,9 @@ void test_snoozed_same_instance_is_not_superseding(void) {
 void test_snoozed_due_keeps_captured_tone(void) {
     due(T0, T0, &day);
     alarm_ring_after(&st, &cfg, T0 + 5, ALARM_RES_SNOOZE);
-    st.art = 7; /* the variant drawn at the first ring */
     alarm_day_cfg_t other = {.on = true, .hhmm = 100, .tone = 9};
     TEST_ASSERT_TRUE(due(T0 + 5 + 540, 0, &other));
     TEST_ASSERT_EQUAL_UINT8(4, st.tone);
-    TEST_ASSERT_EQUAL_UINT8(7, st.art);
 }
 
 void test_snooze_sets_ring_at_now_plus_snooze_min(void) {

@@ -58,10 +58,11 @@ setup route ─▶ day rollover ─▶ alarm step ─▶ lock gates ─▶ break
   because `lock_gate_check_bedtime()` may not return and an alarm rings through
   Bed Time. It decides from the wake's one alarm compute (`alarm_sched_next()`
   over the settings, run where NVS is open at the top of the wake): it clears a
-  consumed, stale or half-written override HHMM, and when an instance is due and
+  stale or half-written override HHMM, and when an instance is due and
   the sleep mode is NORMAL or BEDTIME it stands the bed-time lock down
   (`lock_gate_bedtime_release_for_alarm()`), pauses a running timer, draws the
-  art once per instance (`display_alarm_art()`), paints the alarm screen, rings
+  art once per instance (the display's `SPRITE_LOCK_ALARM` episode), paints the
+  alarm screen, rings
   (`alert_run_alarm()`, which extends the awake failsafe), reads the clock again
   and applies the outcome through `alarm_ring_after()`. A snooze paints the
   snoozed screen and sleeps from there; a dismissal or a miss carries on into the
