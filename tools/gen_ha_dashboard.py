@@ -456,6 +456,7 @@ ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in 
     "alarm_led_color",
     "alarm_led_pct",
     "alarm_lead_min",
+    "alarm_card_min",
     "alarm_next",
 ]
 ALARM_WHY = (

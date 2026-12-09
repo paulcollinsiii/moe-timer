@@ -62,6 +62,7 @@ value until the device applies the new one.
 | Alarm LED color | `alarm_led_color` | `#RRGGBB`, either case | The ring's NeoPixel color, shared by every day type. Default `#FF7800` (amber). Anything else is refused, and so is a blank. |
 | Alarm LED brightness | `alarm_led_pct` | 0–100 % | The peak brightness of the ring's NeoPixels. They climb with the volume ramp to this, then breathe between 30 % and 100 % of it over 4 s. Default 40: a guess pending a brownout measurement at full volume on a low battery, so lower it if the device resets while ringing. |
 | Alarm pre-alarm lead | `alarm_lead_min` | 0–60 min | How long before the alarm the device wakes to tell HA (`pre_alarm` event) and sync the clock. 0 turns the pre-alarm wake off. Default 10. The wake needs 100 s before the alarm for its worst-case window, so a lead of 1 minute gets no pre-alarm window, and a wake with less than that left skips it: the alarm rings on time. |
+| Good-morning card time | `alarm_card_min` | 0–240 min | How long the Good-morning card stays up after you dismiss an alarm (a press ends it sooner). 0 means no card: a dismissal goes straight to the timer screen. Default 30. Bulk document key `alarm.card`. |
 | Alarm snooze | `alarm_snooze_min` | 1–60 min | Default 9. |
 | Alarm ring time | `alarm_ring_min` | 1–30 min | How long one ring lasts before it counts as unattended. Default 2. |
 | Alarm re-rings | `alarm_rerings` | 0–10 | How many unattended rings in a row are repeated before the alarm counts as missed. Default 3. A manual snooze resets the count. |
@@ -236,7 +237,7 @@ optional and an absent one leaves the stored value alone:
 "alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio",
                  "vs": 10, "vm": 150, "rmp": 60},
           "we": {…}, "hol": {…}, "sum": {…},
-          "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 40, "lead": 10, "next": 0}
+          "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 40, "lead": 10, "card": 30, "next": 0}
 ```
 
 - **`wd`, `we`, `hol`, `sum`** are the four day types. In each, `on` is a JSON
@@ -251,6 +252,8 @@ optional and an absent one leaves the stored value alone:
 - **`led`** is the ring's LED color, a `"#RRGGBB"` string (either case), and
   **`ledp`** its peak brightness, 0–100. Bad values are named `alarm.led` and
   `alarm.ledp`.
+- **`lead`** is the pre-alarm lead (0–60 min) and **`card`** how long the
+  Good-morning card stays up (0–240 min, 0 = no card).
 - **`next`** is the one-shot override, resolved exactly as the control
   resolves it. **`0` means no override**, and clears a pending one, so
   midnight cannot be an override. It is refused (and named `alarm.next`) while

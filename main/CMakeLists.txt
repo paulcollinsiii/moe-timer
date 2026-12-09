@@ -144,6 +144,7 @@ idf_component_register(
         "alarm_sched.c"
         "alarm_ring.c"
         "alarm_event.c"
+        "alarm_card.c"
         "alarm_ramp.c"
         "lock_gate.c"
         "chores.c"

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "alarm_card.h"
 #include "chores.h"
 #include "cmd_apply.h"
 #include "config_apply.h"
@@ -14,6 +15,7 @@
 #include "ha_config.h"
 #include "ha_day_cmds.h"
 #include "hal_nvs.h"
+#include "hal_time.h"
 #include "mqtt_client.h"
 #include "mqtt_form.h"
 #include "mqtt_rx.h"
@@ -83,7 +85,7 @@ static volatile int s_pub_acks;
 
 /* Window-scoped buffers: allocated at window start, freed at teardown —
    the radio is off (and none of this is needed) for the vast majority of
-   every wake, so these ~17.6 KB (sizeof(window_mem_t), which SET_MAX
+   every wake, so these ~18.7 KB (sizeof(window_mem_t), which SET_MAX
    dominates) no longer sit in .bss permanently. The pointer doubles as
    the "window open" flag for the event handler.
 
@@ -96,16 +98,18 @@ typedef struct {
     char payload[STATS_JSON_PAYLOAD_MAX]; /* stat/summary/discovery payloads */
     char ack[256];
     char cfg_state[HA_CONFIG_STATE_MAX];
-    char config_buf[CONFIG_BUF_MAX]; /* retained config document (HA→device) */
-    char cmd_buf[CMD_BUF_MAX];       /* retained command document */
-    char config_topic[96];           /* subscribed topic, matched by content */
+    char config_buf[CONFIG_BUF_MAX];        /* retained config document (HA→device) */
+    char cmd_buf[CMD_BUF_MAX];              /* retained command document */
+    char card_buf[ALARM_CARD_JSON_MAX + 1]; /* retained Good-morning card + its NUL */
+    char config_topic[96];                  /* subscribed topic, matched by content */
     char cmd_topic[96];
+    char card_topic[96];
     mqtt_set_kv_t sets[SET_MAX]; /* editable-config sets (set/<key>) */
 } window_mem_t;
 
 /* Per-window heap budget. CFG_STR_MAX multiplies through the sets array
    (x SET_MAX), so the ceiling silently controls this figure: at 128 the
-   struct is ~17.6 KB, at 512 it would be ~47 KB with nothing else failing.
+   struct is ~18.7 KB, at 512 it would be ~49 KB with nothing else failing.
    Allocation failure here disables the whole MQTT window, so the growth
    has to be a deliberate edit rather than a side effect.
 
@@ -142,6 +146,21 @@ typedef struct {
    + 256 + 1536 + 2560 + 256 + 96 + 96 + 78*152 = 18064 B, which leaves 368 B
    under 18432. Peak delta for this change is 2736 B on top of the above.
 
+   RAISED AGAIN 18432 -> 18944 (alarm-clock phase 4): the Good-morning card
+   arrives retained alongside config and cmd, so it cannot borrow cmd_buf (or
+   payload/ack/cfg_state, which the publish side is using while it lands) and
+   gets a slot of its own: card_buf, ALARM_CARD_JSON_MAX + 1 = 513 B (the
+   document the receive gate admits, 512 B, and its NUL) and its 96 B topic
+   string, 609 B in all. The sum is now 128 + 1280 + 256 + 1536 + 2560 + 256
+   + 513 + 96 + 96 + 96 + 78*152 = 18673 B, which leaves 271 B under 18944. The
+   limit moves by one 512 B step rather than by exactly what is needed
+   (18673) so the headroom stays at roughly what the previous steps left (368,
+   288, 320) instead of 12 B that would make the next field re-argue the
+   budget. The esp-mqtt receive buffer does not move: a card is at most 512 B
+   and the buffer is 2688 B. Peak heap for this window rises by those 609 B and
+   nothing else; the card is parsed with cJSON after the drain, which is a
+   further ~1 KB transient (freed before the window closes).
+
    THE ASSERT CANNOT SEE THE WHOLE COST, so the rest is written down here.
    The same change also grows esp-mqtt's own receive buffer: .buffer.size
    goes from the 1024 B library default to CONFIG_BUF_MAX +
@@ -166,7 +185,7 @@ typedef struct {
    either way: the calloc below is checked and logs its size, and a failed
    in_buffer malloc makes esp_mqtt_client_init return NULL, which is
    checked too. */
-_Static_assert(sizeof(window_mem_t) <= 18432, "window_mem_t outgrew its per-window heap budget");
+_Static_assert(sizeof(window_mem_t) <= 18944, "window_mem_t outgrew its per-window heap budget");
 /* config_apply.h says callers must not pass less than CONFIG_ACK_MIN; this
    is the only caller, and it was exactly 256 by coincidence. */
 _Static_assert(sizeof(((window_mem_t *)0)->ack) >= CONFIG_ACK_MIN, "ack buffer is below CONFIG_ACK_MIN");
@@ -306,6 +325,11 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base, int32_t event_i
                 case MQTT_RX_CMD_TOO_LONG:
                     ESP_LOGW(TAG, "command document too long (%d B, max %d), refused", ev->total_data_len,
                              CMD_BUF_MAX - 1);
+                    break;
+                case MQTT_RX_CARD_TOO_LONG:
+                    /* Debug only, and no ack: a card nobody can read is the
+                       built-in card's cue, not an operator's error. */
+                    ESP_LOGD(TAG, "card too long (%d B, max %d), refused", ev->total_data_len, ALARM_CARD_JSON_MAX);
                     break;
                 case MQTT_RX_BAD_CHUNK:
                     /* Unreachable with correct framing — mqtt_rx checks it
@@ -657,6 +681,7 @@ static void subscribe_incoming(esp_mqtt_client_handle_t client) {
        Subscribing to and matching the same bytes cannot drift that way. */
     mqtt_topic(s_mem->config_topic, sizeof(s_mem->config_topic), device_id(), "config");
     mqtt_topic(s_mem->cmd_topic, sizeof(s_mem->cmd_topic), device_id(), "cmd");
+    mqtt_topic(s_mem->card_topic, sizeof(s_mem->card_topic), device_id(), "card");
     s_rx = (mqtt_rx_t){
         .config_buf = s_mem->config_buf,
         .config_cap = CONFIG_BUF_MAX,
@@ -664,6 +689,9 @@ static void subscribe_incoming(esp_mqtt_client_handle_t client) {
         .cmd_buf = s_mem->cmd_buf,
         .cmd_cap = CMD_BUF_MAX,
         .cmd_topic = s_mem->cmd_topic,
+        .card_buf = s_mem->card_buf,
+        .card_cap = sizeof(s_mem->card_buf),
+        .card_topic = s_mem->card_topic,
         .sets = s_mem->sets,
         .sets_cap = SET_MAX,
         .set_prefix_len = mqtt_topic(set_topic, sizeof(set_topic), device_id(), "set/"),
@@ -674,6 +702,7 @@ static void subscribe_incoming(esp_mqtt_client_handle_t client) {
     }
     esp_mqtt_client_subscribe(client, s_mem->config_topic, 1);
     esp_mqtt_client_subscribe(client, s_mem->cmd_topic, 1);
+    esp_mqtt_client_subscribe(client, s_mem->card_topic, 1);
     esp_mqtt_client_subscribe(client, set_topic, 1);
 }
 
@@ -802,7 +831,8 @@ static int apply_incoming(esp_mqtt_client_handle_t client, const stats_snapshot_
        at all never settles, so a device whose broker holds neither document
        still pays the full RETAINED_RX_TIMEOUT_MS. That is the existing
        behaviour and this loop is not where it gets fixed. */
-    while (!((s_rx.config_done || s_rx.config_too_long) && (s_rx.cmd_done || s_rx.cmd_too_long)) &&
+    while (!((s_rx.config_done || s_rx.config_too_long) && (s_rx.cmd_done || s_rx.cmd_too_long) &&
+             (s_rx.card_done || s_rx.card_too_long)) &&
            cfg_wait < RETAINED_RX_TIMEOUT_MS) {
         vTaskDelay(pdMS_TO_TICKS(100));
         cfg_wait += 100;
@@ -889,6 +919,13 @@ static int apply_incoming(esp_mqtt_client_handle_t client, const stats_snapshot_
             ESP_LOGI(TAG, "command applied (result %d)", (int)cr);
         }
     }
+
+    /* The card is kept, never acked or cleared: it is retained on purpose, the
+       window that follows the next alarm's pre-alarm lead reads it again, and
+       alarm_card.h says why "received" is this window's time. A card that does
+       not parse leaves the previous one in place. */
+    if (s_rx.card_done && !alarm_card_store(s_mem->card_buf, (uint32_t)hal_time_now()))
+        ESP_LOGD(TAG, "card not kept (does not parse, or the write failed)");
 
     /* Apply any editable-config edits and (always) republish current values
        so HA's number/text controls reflect the confirmed state. */

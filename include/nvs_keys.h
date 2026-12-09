@@ -68,6 +68,10 @@
 #define NVS_KEY_ALARM_LED_PCT "al_ledp"
 /* Minutes before an alarm the device wakes for its pre-alarm network window (0 = none). */
 #define NVS_KEY_ALARM_LEAD "al_lead"
+/* The Good-morning card: how long it stays up (minutes, 0 = no card), and the
+   stored card itself (an alarm_card_t blob, alarm_card.h). */
+#define NVS_KEY_ALARM_CARD_MIN "al_cmin"
+#define NVS_KEY_ALARM_CARD "al_card"
 /* Next-alarm override: HHMM as set (0 = none), and the epoch it resolved to. */
 #define NVS_KEY_ALARM_NEXT "al_next"
 #define NVS_KEY_ALARM_NEXT_AT "al_next_at"

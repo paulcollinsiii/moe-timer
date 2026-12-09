@@ -75,6 +75,9 @@ void alarm_cfg_load(alarm_cfg_t *out) {
     out->lead_min = NVS_DEFAULT_ALARM_LEAD_MIN;
     (void)nvs_config_get_alarm_lead_min(&out->lead_min);
     out->lead_min = clamp_u16(out->lead_min, 0, CFG_BOUND_ALARM_LEAD_HI);
+    out->card_min = NVS_DEFAULT_ALARM_CARD_MIN;
+    (void)nvs_config_get_alarm_card_min(&out->card_min);
+    out->card_min = clamp_u16(out->card_min, 0, CFG_BOUND_ALARM_CARD_HI);
     nvs_config_get_alarm_next_at(&out->override_wall);
 }
 

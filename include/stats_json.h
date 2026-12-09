@@ -446,8 +446,13 @@ typedef struct {
         retained magtag/<id>/alarm topic, event types pre_alarm, ringing,
         snoozed, dismissed, missed), and the settable alarm_lead_min (the
         pre-alarm lead in minutes, one more ha_config row, 68 -> 69). Until a
-        device republishes at v29, HA does not know any of them exists. */
-#define STATS_JSON_DISC_SCHEMA_VER 29
+        device republishes at v29, HA does not know any of them exists.
+
+   v30: + the settable alarm_card_min (how long the Good-morning card stays
+        up after a dismissal, 0 = no card), one more ha_config row, 69 -> 70.
+        A new number, not folded into v29: v29 is already in this branch's
+        history, so a device flashed from it would never be told. */
+#define STATS_JSON_DISC_SCHEMA_VER 30
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).
    Named here because stats_json_stat is what can outgrow it, and a stat

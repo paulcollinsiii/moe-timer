@@ -370,7 +370,7 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
            controls offline (a truncated doc is never published).
 
            MEASURED MAXIMA (HA_CONFIG_STATE_MAX 1536 per group):
-           global 469 B, timer 725 B, alarm 756 B (30 rows; 706 B at 28, 404 B at the first
+           global 469 B, timer 725 B, alarm 796 B (32 rows; 776 B at 31, 756 B at 30, 706 B at 28, 404 B at the first
            sixteen). Before the split the single document was
            1193 B (headroom 343). Every axis above is at its widest:
            65535 on every u16/HHMM key, 65535 on all four timer
@@ -407,16 +407,16 @@ void test_alarm_rows_in_alarm_group(void) {
             count++;
         }
     }
-    static const char *const singles[] = {"alarm_snooze_min", "alarm_ring_min", "alarm_rerings", "alarm_next",
-                                          "alarm_led_color",  "alarm_led_pct",  "alarm_lead_min"};
-    for (unsigned i = 0; i < 7; i++) {
+    static const char *const singles[] = {"alarm_snooze_min", "alarm_ring_min", "alarm_rerings",  "alarm_next",
+                                          "alarm_led_color",  "alarm_led_pct",  "alarm_lead_min", "alarm_card_min"};
+    for (unsigned i = 0; i < 8; i++) {
         const cfg_field_t *f = field_by_key(singles[i]);
         TEST_ASSERT_NOT_NULL_MESSAGE(f, singles[i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_ALARM, f->group, singles[i]);
         count++;
     }
-    TEST_ASSERT_EQUAL_INT(31, count);
-    TEST_ASSERT_EQUAL_INT(31, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_INT(32, count);
+    TEST_ASSERT_EQUAL_INT(32, ha_config_group_field_count(CFG_GROUP_ALARM));
     TEST_ASSERT_EQUAL_STRING("text", field_by_key("alarm_led_color")->component);
     TEST_ASSERT_EQUAL_STRING("number", field_by_key("alarm_led_pct")->component);
     /* Art is a random pick at ring time, never a setting. */
@@ -452,6 +452,10 @@ void test_alarm_set_paths_validate(void) {
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_lead_min", "0", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_lead_min", "60", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_lead_min", "61", ack, sizeof(ack)));
+    /* The Good-morning card's lifetime: 0 (no card) to 240 minutes. */
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_card_min", "0", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_card_min", "240", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_card_min", "241", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "1", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "60", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_snooze_min", "0", ack, sizeof(ack)));
@@ -529,7 +533,7 @@ void test_alarm_entities_durable(void) {
         {"alarm_we_ramp", "62"},    {"alarm_hol_vol_start", "13"},  {"alarm_hol_vol_max", "103"},
         {"alarm_hol_ramp", "63"},   {"alarm_sum_vol_start", "14"},  {"alarm_sum_vol_max", "104"},
         {"alarm_sum_ramp", "64"},   {"alarm_led_color", "#12AB34"}, {"alarm_led_pct", "55"},
-        {"alarm_lead_min", "25"},
+        {"alarm_lead_min", "25"},   {"alarm_card_min", "45"},
     };
     const int n_want = (int)(sizeof(WANT) / sizeof(WANT[0]));
     TEST_ASSERT_EQUAL_INT(ha_config_group_field_count(CFG_GROUP_ALARM), n_want);
@@ -548,7 +552,7 @@ void test_alarm_entities_durable(void) {
              "\"we\":{\"on\":false,\"t\":830,\"tone\":\"%s\",\"vs\":12,\"vm\":102,\"rmp\":62},"
              "\"hol\":{\"on\":true,\"t\":915,\"tone\":\"%s\",\"vs\":13,\"vm\":103,\"rmp\":63},"
              "\"sum\":{\"on\":false,\"t\":1000,\"tone\":\"%s\",\"vs\":14,\"vm\":104,\"rmp\":64},"
-             "\"snz\":12,\"ring\":4,\"rr\":5,\"led\":\"#12AB34\",\"ledp\":55,\"lead\":25,\"next\":715}}",
+             "\"snz\":12,\"ring\":4,\"rr\":5,\"led\":\"#12AB34\",\"ledp\":55,\"lead\":25,\"card\":45,\"next\":715}}",
              tones_names[1], tones_names[2], tones_names[3], tones_names[4]);
     char ack[256];
     TEST_ASSERT_EQUAL_INT(CONFIG_APPLIED, config_apply(doc, ack, sizeof(ack)));
@@ -621,7 +625,7 @@ void test_group_classification(void) {
             TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_TIMER, f->group, key);
         }
     }
-    TEST_ASSERT_EQUAL_INT(31, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_INT(32, ha_config_group_field_count(CFG_GROUP_ALARM));
     TEST_ASSERT_EQUAL_INT(10, ha_config_group_field_count(CFG_GROUP_GLOBAL));
     TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_TIMER));
 }
@@ -2789,7 +2793,7 @@ void test_chore_free_entities_need_the_discovery_schema_bump(void) {
    STATS_JSON_DISC_SCHEMA_VER.
 
    HA_CONFIG_SET_SLOTS is the other number the count feeds (ha_config.c
-   static-asserts count + 2 <= 78, so the headroom is 7 fields at 69 rows;
+   static-asserts count + 2 <= 78, so the headroom is 6 fields at 70 rows;
    the alarm rows took it from 48 to 60 and the ramp rows' task raised it
    once more, to 78, to cover every later alarm phase's rows too). Do NOT
    raise it casually: it also sizes mqtt_ha.c's
@@ -2798,8 +2802,12 @@ void test_chore_free_entities_need_the_discovery_schema_bump(void) {
 void test_config_registry_count_moves_with_the_discovery_schema(void) {
     int n = 0;
     (void)ha_config_fields(&n);
-    TEST_ASSERT_EQUAL_INT(69, n);
-    /* 29 with the registry count at 69: alarm_lead_min, the pre-alarm lead
+    TEST_ASSERT_EQUAL_INT(70, n);
+    /* 30 with the registry count at 70: alarm_card_min, how long the
+       Good-morning card stays up (0 = no card). Bumped rather than folded into
+       29: that version is already on this branch's history, so a device
+       flashed from it would otherwise never be told.
+       29 with the registry count at 69: alarm_lead_min, the pre-alarm lead
        (alongside the two ENTITIES rows the same version added).
        28 with the registry count at 68: the two shared LED rows (alarm_led_color
        and alarm_led_pct) on top of the ramp rows below, both on this one
@@ -2821,7 +2829,7 @@ void test_config_registry_count_moves_with_the_discovery_schema(void) {
        day_chores, and the battery's state_class), not editable fields —
        the mirror of v21, which moved this registry and left ENTITIES
        alone. test_stats_json's joint pin records that side. */
-    TEST_ASSERT_EQUAL_INT(29, STATS_JSON_DISC_SCHEMA_VER);
+    TEST_ASSERT_EQUAL_INT(30, STATS_JSON_DISC_SCHEMA_VER);
 }
 
 int main(void) {

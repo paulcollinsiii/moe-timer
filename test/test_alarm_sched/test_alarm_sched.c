@@ -327,6 +327,18 @@ void test_load_lead_minutes_default_and_clamp(void) {
     TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_LEAD_HI, c.lead_min);
 }
 
+void test_load_card_minutes_default_and_clamp(void) {
+    alarm_cfg_t c;
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(30, c.card_min);
+    hal_nvs_write_u16(NVS_KEY_ALARM_CARD_MIN, 0);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(0, c.card_min); /* 0 is a real setting: no card */
+    nvs_config_set_alarm_card_min(60000);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_CARD_HI, c.card_min);
+}
+
 void test_load_led_settings(void) {
     alarm_cfg_t c;
     alarm_cfg_load(&c);
@@ -416,6 +428,7 @@ int main(void) {
     RUN_TEST(test_load_clamps_corrupt_values);
     RUN_TEST(test_load_clamps_corrupt_ramp);
     RUN_TEST(test_load_lead_minutes_default_and_clamp);
+    RUN_TEST(test_load_card_minutes_default_and_clamp);
     RUN_TEST(test_load_led_settings);
     RUN_TEST(test_midnight_alarm_in_horizon);
     RUN_TEST(test_load_defaults_and_values);

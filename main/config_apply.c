@@ -318,6 +318,7 @@ static void apply_alarm(const cJSON *root, err_acc_t *e) {
         {"rr", 0, CFG_BOUND_ALARM_RERINGS_HI, nvs_config_set_alarm_rerings},
         {"ledp", 0, CFG_BOUND_ALARM_LED_PCT_HI, nvs_config_set_alarm_led_pct},
         {"lead", 0, CFG_BOUND_ALARM_LEAD_HI, nvs_config_set_alarm_lead_min},
+        {"card", 0, CFG_BOUND_ALARM_CARD_HI, nvs_config_set_alarm_card_min},
     };
     for (size_t i = 0; i < sizeof(singles) / sizeof(singles[0]); i++) {
         err_acc_t s = {.errors = {0}, .count = 0, .truncated = false};

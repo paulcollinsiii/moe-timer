@@ -24,6 +24,7 @@ address in hex (for example `magtag-1a0a5c`).
 | `magtag/<id>/set/<key>` | HA → device | yes | One control edit. The device clears it once applied. |
 | `magtag/<id>/config` | HA → device | yes | The bulk config document ([Configuring](configuring.md#the-bulk-config-document)). |
 | `magtag/<id>/cmd` | HA → device | yes | A raw command ([below](#raw-command-topic)). The device clears it once applied. |
+| `magtag/<id>/card` | HA → device | yes | The Good-morning card: `{"title","lines":[…≤5],"icon","temp"}`, at most 512 B (refused whole above that). The device keeps it and never clears it. |
 | `homeassistant/<component>/<id>_<key>/config` | device → HA | yes | MQTT discovery, republished only when an entity is added, renamed or removed. |
 
 To watch everything one device says and hears, use the `mosquitto_sub`

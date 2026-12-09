@@ -315,6 +315,13 @@ ALARM_U16_ACCESSORS(ring_min, NVS_KEY_ALARM_RING, NVS_DEFAULT_ALARM_RING_MIN)
 ALARM_U16_ACCESSORS(rerings, NVS_KEY_ALARM_RERINGS, NVS_DEFAULT_ALARM_RERINGS)
 ALARM_U16_ACCESSORS(led_pct, NVS_KEY_ALARM_LED_PCT, NVS_DEFAULT_ALARM_LED_PCT)
 ALARM_U16_ACCESSORS(lead_min, NVS_KEY_ALARM_LEAD, NVS_DEFAULT_ALARM_LEAD_MIN)
+ALARM_U16_ACCESSORS(card_min, NVS_KEY_ALARM_CARD_MIN, NVS_DEFAULT_ALARM_CARD_MIN)
+esp_err_t nvs_config_get_alarm_card(void *buf, size_t *len) {
+    return hal_nvs_read_blob(NVS_KEY_ALARM_CARD, buf, len);
+}
+esp_err_t nvs_config_set_alarm_card(const void *buf, size_t len) {
+    return hal_nvs_write_blob(NVS_KEY_ALARM_CARD, buf, len);
+}
 esp_err_t nvs_config_get_alarm_led_color(char *buf, size_t len) {
     return get_str_with_default(NVS_KEY_ALARM_LED, buf, len, NVS_DEFAULT_ALARM_LED_COLOR);
 }

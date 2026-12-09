@@ -243,6 +243,8 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 #define CFG_BOUND_ALARM_LED_PCT_HI 100
 /* Pre-alarm lead in minutes; 0 = no pre-alarm wake or window. */
 #define CFG_BOUND_ALARM_LEAD_HI 60
+/* The Good-morning card's lifetime in minutes; 0 = no card. */
+#define CFG_BOUND_ALARM_CARD_HI 240
 #define CFG_BOUND_NAME_MAX 32
 #define CFG_BOUND_TZ_MAX 48
 /* OTA manifest endpoint buffer (127 usable chars). Sized for a real

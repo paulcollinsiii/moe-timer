@@ -121,5 +121,21 @@ mqtt_rx_result_t mqtt_rx_on_data(mqtt_rx_t *rx, const char *topic, int topic_len
         }
         return MQTT_RX_OK;
     }
+    if (topic_is(topic, topic_len, rx->card_topic)) {
+        if (total_len >= rx->card_cap) {
+            /* Payload before flag, for the reason spelled out above. */
+            rx->card_too_long_len = total_len;
+            rx->card_too_long = true;
+            return MQTT_RX_CARD_TOO_LONG;
+        }
+        if (!chunk_within_payload(offset, data_len, total_len))
+            return MQTT_RX_BAD_CHUNK;
+        memcpy(rx->card_buf + offset, data, (size_t)data_len);
+        if (offset + data_len >= total_len) {
+            rx->card_buf[total_len] = '\0';
+            rx->card_done = true;
+        }
+        return MQTT_RX_OK;
+    }
     return MQTT_RX_IGNORED;
 }

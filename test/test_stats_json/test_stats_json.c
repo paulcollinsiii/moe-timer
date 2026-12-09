@@ -352,9 +352,12 @@ void test_discovery_schema_version_moves_with_the_entity_table(void) {
        whose cause is outside ENTITIES is legitimate and is recorded here
        as such. The config registry has a joint pin of its own in
        test_ha_config. */
-    /* v28: + the twelve alarm ramp ha_config REGISTRY rows; ENTITIES unchanged.
+    /* v30: + the ha_config REGISTRY row alarm_card_min (the Good-morning card's
+       lifetime); ENTITIES unchanged.
+       v29: + next_alarm and the alarm event (ENTITIES 33 -> 35) and alarm_lead_min.
+       v28: + the twelve alarm ramp ha_config REGISTRY rows; ENTITIES unchanged.
        v27: + the sixteen alarm ha_config REGISTRY rows; ENTITIES unchanged. */
-    TEST_ASSERT_EQUAL_INT(29, STATS_JSON_DISC_SCHEMA_VER);
+    TEST_ASSERT_EQUAL_INT(30, STATS_JSON_DISC_SCHEMA_VER);
 }
 
 /* ---- the OTA leg of the stat payload ---- */

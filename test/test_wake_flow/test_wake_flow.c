@@ -2196,6 +2196,13 @@ esp_err_t nvs_config_get_alarm_lead_min(uint16_t *o) {
     *o = flow_al_lead;
     return ESP_OK;
 }
+/* The Good-morning card's lifetime: 0 (no card) unless a case asks, so the
+   dismissal cases that predate the card keep seeing the timer screen. */
+static uint16_t flow_al_card;
+esp_err_t nvs_config_get_alarm_card_min(uint16_t *o) {
+    *o = flow_al_card;
+    return ESP_OK;
+}
 esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
     *w = flow_al_next_at;
     return ESP_OK;
@@ -2757,6 +2764,7 @@ void setUp(void) {
     flow_stats_posts = 0;
     flow_events_sent = 0;
     flow_al_lead = 0;
+    flow_al_card = 0;
     memset(&flow_posted_snap, 0, sizeof flow_posted_snap);
     flow_light_pct = 0;
     flow_charge_locked = false;

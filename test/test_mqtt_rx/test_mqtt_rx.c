@@ -3,21 +3,25 @@
 
 /* Single-TU compilation */
 #include "../../main/mqtt_rx.c"
+#include "alarm_card.h" /* ALARM_CARD_JSON_MAX: the card slot's size */
 
 /* Fixed identity for every test: topic lengths mirror mqtt_ha_window's
    setup for device id "magtag-a1b2c3". */
 #define CONFIG_TOPIC "magtag/magtag-a1b2c3/config"
 #define CMD_TOPIC "magtag/magtag-a1b2c3/cmd"
+#define CARD_TOPIC "magtag/magtag-a1b2c3/card"
 #define SET_PREFIX "magtag/magtag-a1b2c3/set/"
 
 static char s_config[128];
 static char s_cmd[64];
+static char s_card[ALARM_CARD_JSON_MAX + 1]; /* the document plus its NUL: mqtt_ha.c's card_buf */
 static mqtt_set_kv_t s_sets[4];
 static mqtt_rx_t s_rx;
 
 void setUp(void) {
     memset(s_config, 0, sizeof(s_config));
     memset(s_cmd, 0, sizeof(s_cmd));
+    memset(s_card, 0, sizeof(s_card));
     memset(s_sets, 0, sizeof(s_sets));
     s_rx = (mqtt_rx_t){
         .config_buf = s_config,
@@ -26,6 +30,9 @@ void setUp(void) {
         .cmd_buf = s_cmd,
         .cmd_cap = sizeof(s_cmd),
         .cmd_topic = CMD_TOPIC,
+        .card_buf = s_card,
+        .card_cap = sizeof(s_card),
+        .card_topic = CARD_TOPIC,
         .sets = s_sets,
         .sets_cap = 4,
         .set_prefix_len = (int)strlen(SET_PREFIX),
@@ -134,6 +141,39 @@ void test_oversize_config_refused_and_recorded(void) {
     TEST_ASSERT_FALSE(s_rx.config_done);
     TEST_ASSERT_TRUE(s_rx.config_too_long);
     TEST_ASSERT_EQUAL_INT((int)sizeof(big), s_rx.config_too_long_len);
+}
+
+void test_card_routes_separately(void) {
+    TEST_ASSERT_EQUAL(MQTT_RX_OK, feed_whole(CARD_TOPIC, "{\"title\":\"Hi\"}"));
+    TEST_ASSERT_TRUE(s_rx.card_done);
+    TEST_ASSERT_FALSE(s_rx.config_done);
+    TEST_ASSERT_FALSE(s_rx.cmd_done);
+    TEST_ASSERT_EQUAL_STRING("{\"title\":\"Hi\"}", s_card);
+}
+
+/* The card's own boundary: 512 bytes is the largest card, 513 is refused whole
+   and recorded (the window logs it at debug level; no ack, nothing retained). */
+void test_card_over_512_refused(void) {
+    char big[ALARM_CARD_JSON_MAX + 1];
+    memset(big, 'x', sizeof(big));
+    TEST_ASSERT_EQUAL(MQTT_RX_OK, feed(CARD_TOPIC, big, ALARM_CARD_JSON_MAX, 0, ALARM_CARD_JSON_MAX));
+    TEST_ASSERT_TRUE(s_rx.card_done);
+    TEST_ASSERT_FALSE(s_rx.card_too_long);
+
+    s_rx.card_done = false;
+    TEST_ASSERT_EQUAL(MQTT_RX_CARD_TOO_LONG,
+                      feed(CARD_TOPIC, big, ALARM_CARD_JSON_MAX + 1, 0, ALARM_CARD_JSON_MAX + 1));
+    TEST_ASSERT_FALSE(s_rx.card_done);
+    TEST_ASSERT_TRUE(s_rx.card_too_long);
+    TEST_ASSERT_EQUAL_INT(ALARM_CARD_JSON_MAX + 1, s_rx.card_too_long_len);
+}
+
+void test_card_route_is_by_topic_content_and_inert_when_unset(void) {
+    TEST_ASSERT_EQUAL(MQTT_RX_IGNORED, feed_whole("magtag/other-dev/card", "{\"title\":\"x\"}"));
+    TEST_ASSERT_FALSE(s_rx.card_done);
+    s_rx.card_topic = NULL;
+    TEST_ASSERT_EQUAL(MQTT_RX_IGNORED, feed_whole(CARD_TOPIC, "{\"title\":\"x\"}"));
+    TEST_ASSERT_FALSE(s_rx.card_done);
 }
 
 void test_oversize_cmd_refused_and_recorded(void) {
@@ -284,6 +324,9 @@ int main(void) {
     RUN_TEST(test_empty_set_payload_ignored);
     RUN_TEST(test_blank_sentinel_set_buffered_verbatim);
     RUN_TEST(test_oversize_config_refused_and_recorded);
+    RUN_TEST(test_card_routes_separately);
+    RUN_TEST(test_card_over_512_refused);
+    RUN_TEST(test_card_route_is_by_topic_content_and_inert_when_unset);
     RUN_TEST(test_oversize_cmd_refused_and_recorded);
     RUN_TEST(test_config_at_the_capacity_boundary);
     RUN_TEST(test_foreign_topic_of_equal_length_is_ignored_not_refused);

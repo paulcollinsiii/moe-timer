@@ -153,6 +153,8 @@
 #define NVS_DEFAULT_ALARM_LED_COLOR "#FF7800"
 #define NVS_DEFAULT_ALARM_LED_PCT 40
 #define NVS_DEFAULT_ALARM_LEAD_MIN 10
+/* How long the Good-morning card stays up after a dismissal; 0 = no card. */
+#define NVS_DEFAULT_ALARM_CARD_MIN 30
 #define NVS_DEFAULT_ALARM_NEXT 0
 
 /* Dublin City Schools (Grizzell MS) 2026-27 school year.

@@ -142,6 +142,11 @@ esp_err_t nvs_config_get_alarm_led_pct(uint16_t *out);
 esp_err_t nvs_config_set_alarm_led_pct(uint16_t v);
 esp_err_t nvs_config_get_alarm_lead_min(uint16_t *out);
 esp_err_t nvs_config_set_alarm_lead_min(uint16_t v);
+esp_err_t nvs_config_get_alarm_card_min(uint16_t *out);
+esp_err_t nvs_config_set_alarm_card_min(uint16_t v);
+/* The stored card, an alarm_card_t (alarm_card.h) as an opaque blob. */
+esp_err_t nvs_config_get_alarm_card(void *buf, size_t *len);
+esp_err_t nvs_config_set_alarm_card(const void *buf, size_t len);
 /* Next-alarm override as HHMM (0 = none) and as the epoch it resolved to
    (0 = none; alarm_sched_resolve_override() computes it). */
 esp_err_t nvs_config_get_alarm_next(uint16_t *out);

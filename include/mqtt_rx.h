@@ -75,6 +75,15 @@ typedef struct {
     volatile bool cmd_done;
     volatile bool cmd_too_long;
     volatile int cmd_too_long_len;
+    /* Retained Good-morning card (alarm_card.h), one chunk like the others.
+       Refused whole above its cap: the window only logs that, it publishes no
+       ack (nothing is waiting on a card the way an operator waits on a config). */
+    char *card_buf;
+    int card_cap;
+    const char *card_topic; /* "magtag/<id>/card" */
+    volatile bool card_done;
+    volatile bool card_too_long;
+    volatile int card_too_long_len;
     /* Editable-config sets (single-chunk key/value pairs). */
     mqtt_set_kv_t *sets;
     int sets_cap;
@@ -100,6 +109,7 @@ typedef enum {
     MQTT_RX_CONFIG_TOO_LONG, /* OUR config topic, document over config_cap */
     MQTT_RX_CMD_TOO_LONG,    /* OUR cmd topic, document over cmd_cap */
     MQTT_RX_BAD_CHUNK,       /* offset/data_len outside total_len (framing) */
+    MQTT_RX_CARD_TOO_LONG,   /* OUR card topic, document over card_cap */
 } mqtt_rx_result_t;
 
 mqtt_rx_result_t mqtt_rx_on_data(mqtt_rx_t *rx, const char *topic, int topic_len, const char *data, int data_len,
