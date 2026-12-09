@@ -152,7 +152,9 @@ add_host_test(test_wake_flow
                CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES=5
                CONFIG_MAGTAG_BREAK_ALARM_CYCLES=3)
 add_host_test(test_status_led)
-# alerts.c reads two alarm-length Kconfig ints straight out of sdkconfig.h,
+# alerts.c reads two alarm-length Kconfig ints (and the awake budget, which the
+# alarm ring's failsafe extension adds to its cap; test_alerts asserts on it)
+# straight out of sdkconfig.h,
 # which the host build has no equivalent of. Supplied here rather than as
 # #ifndef fallbacks inside alerts.c, so a renamed or dropped Kconfig symbol
 # still breaks the firmware build loudly instead of silently compiling
@@ -160,9 +162,11 @@ add_host_test(test_status_led)
 # Kconfig.projbuild's defaults when written and nothing keeps them in step
 # — that is deliberate and harmless, because no test asserts on either
 # value (the locate pattern's poll cap is a literal); they exist only to
-# make the two pattern initialisers compile.
+# make the two pattern initialisers compile. The awake budget is the exception:
+# the alarm ring's extension test reads it back, so it is the Kconfig default.
 add_host_test(test_alerts
-    EXTRA_DEFS CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES=5 CONFIG_MAGTAG_BREAK_ALARM_CYCLES=3)
+    EXTRA_DEFS CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES=5 CONFIG_MAGTAG_BREAK_ALARM_CYCLES=3
+               CONFIG_MAGTAG_MAX_AWAKE_SEC=180)
 add_host_test(test_config_cache)
 add_host_test(test_timer_persist)
 add_host_test(test_time_util)

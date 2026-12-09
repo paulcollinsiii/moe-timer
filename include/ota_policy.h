@@ -169,7 +169,7 @@ typedef struct {
     bool url_set;           /* the configured endpoint is non-empty */
     bool time_valid;        /* NTP has set the clock this session */
     bool charge_locked;     /* lock_gate_charge_locked() */
-    bool alarm_busy;        /* an alarm is snoozed or due within OTA_ALARM_GUARD_SEC */
+    bool alarm_busy;        /* snoozed, due within OTA_ALARM_GUARD_SEC, or just handled (ota_flow.h) */
     int batt_pct;           /* state of charge, or < 0 if unknown */
     int min_batt_pct;       /* CONFIG_MAGTAG_OTA_MIN_BATT_PCT */
     uint32_t free_heap;     /* esp_get_free_heap_size() at the download point */

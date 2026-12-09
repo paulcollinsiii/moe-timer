@@ -187,5 +187,6 @@ the device is locked.
   show it: that screen is only for a chore-free pair
   ([above](#the-device-shows-config-error)).
 - **An update held off.** The device refuses a firmware update while an alarm is
-  snoozed or within 15 minutes of ringing. It is not an error, and it retries at
-  the next window.
+  snoozed, due within 15 minutes, or only just handled
+  ([Alarm clock](../behavior/alarm_clock.md#updates)). It is not an error, and it
+  retries at the next window.

@@ -185,8 +185,10 @@ void alerts_set_extend_awake(void (*cb)(int seconds)) {
    It shares the audio task and the pulse teardown with run_alert. */
 
 #define ALARM_POLL_MS 100
-/* The awake failsafe is pushed out by the cap plus this, the way locate's is. */
-#define ALARM_EXTEND_MARGIN_SEC 60
+/* The awake failsafe is pushed out by the cap plus the ordinary awake budget:
+   after a full ring (and its repaints, and the wake's tail) the wake still has
+   what an ordinary wake has, rather than a minute. */
+#define ALARM_EXTEND_MARGIN_SEC CONFIG_MAGTAG_MAX_AWAKE_SEC
 
 static int s_alarm_tone;
 

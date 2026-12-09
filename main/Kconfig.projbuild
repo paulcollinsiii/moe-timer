@@ -175,7 +175,7 @@ menu "MagTag Timer"
             after this many seconds (WiFi driver hang, stuck BUSY line,
             firmware bug), the device saves the timer snapshot and forces
             deep sleep. The locate alarm, an OTA download, a setup session
-            and the alarm-clock ring (its cap plus 60 s) push the deadline
+            and the alarm-clock ring (its cap plus this budget again) push the deadline
             out themselves and are not counted below. The longest other
             legitimate wake is the final minute:
             the pre-event lead and render-grid wait (95 s), the expiry

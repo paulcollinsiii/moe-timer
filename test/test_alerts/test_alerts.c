@@ -641,14 +641,15 @@ void test_alarm_without_an_audio_task_still_rings_visually_and_ends(void) {
 }
 
 /* The ring is the longest awake stretch the device has after locate: the
-   failsafe must be extended to the cap plus a margin, before the first pulse. */
+   failsafe must be extended to the cap plus the ordinary awake budget, before
+   the first pulse: a full ring leaves the wake a normal one's worth, not 60 s. */
 void test_alarm_extends_the_awake_failsafe_before_ringing(void) {
     alerts_set_extend_awake(alrt_extend_a);
 
     TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 120000));
 
     TEST_ASSERT_EQUAL_INT(1, alrt_extend_a_calls);
-    TEST_ASSERT_EQUAL_INT(120 + 60, alrt_extend_a_sec);
+    TEST_ASSERT_EQUAL_INT(120 + CONFIG_MAGTAG_MAX_AWAKE_SEC, alrt_extend_a_sec);
 }
 
 void test_alarm_without_an_extender_still_rings(void) {

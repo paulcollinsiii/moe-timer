@@ -110,9 +110,10 @@ snoozed it shows the snooze end. It is empty when no alarm is armed.
 
 ## Updates
 
-The device refuses a firmware update while an alarm is snoozed or within 15
-minutes of ringing, because an update reboots the device and a reboot loses a
-snoozed alarm. The check and the download are both skipped; they are tried again
+The device refuses a firmware update while an alarm is snoozed, due within 15
+minutes (or due and not yet rung), or was dismissed or missed less than five
+minutes ago, because an update reboots the device and a reboot loses that state
+(see below). The check and the download are both skipped; they are tried again
 at the next window. The skip is not reported as an update result.
 
 ## What can go wrong
@@ -130,8 +131,10 @@ at the next window. The skip is not reported as an update result.
 - **A time zone change after an override was set** leaves the override at the old
   zone's time, and a document that carries both a new `tz` and `next` resolves
   `next` in the old zone, because the zone takes effect at the next wake.
-- **A reboot loses a snooze.** A power loss or a crash zeroes the device's RTC
-  memory; the snoozed alarm is dropped, and the original alarm re-fires only if
-  it is still inside its five minutes.
+- **A reboot loses the alarm's state.** A power loss, a crash or a reset zeroes
+  the device's RTC memory. A snoozed alarm is dropped, and an alarm dismissed or
+  missed less than five minutes ago rings again at the next wake, because the
+  device no longer remembers handling it. The update reboot is held off for this
+  ([Updates](#updates)); a power loss or a crash is accepted.
 - **A device with no WiFi credentials** is in [setup mode](setup_mode.md), which
   runs ahead of the alarm, so it does not ring.

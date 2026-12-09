@@ -357,12 +357,22 @@ static void wake_flow_alarm_refresh_wake(time_t now) {
     s_alarm_wake_wall = alarm_ring_wake_wall(&s_alarm, s_alarm_next);
 }
 
-/* The OTA gates' alarm fact: an alarm is snoozed, or due within
-   OTA_ALARM_GUARD_SEC. Reads the cache only (RTC). */
+/* The OTA gates' alarm fact. An OTA commit reboots and a reboot zeroes RTC (the
+   snooze, and last_handled_wall with it), so the gate is busy while any of these
+   would be lost or rung twice:
+     - an alarm is snoozed;
+     - the cache names an instance at or before now + OTA_ALARM_GUARD_SEC. A past
+       value means due and not yet rung: a handled instance never stays in the
+       cache (alarm_ring_wake_wall), so there is no "already past, ignore" case;
+     - the last instance was handled within the fire grace: the zeroed RTC would
+       forget it, and the next wake's look-back (now - grace) would ring it again.
+   Reads RTC only. */
 static bool wake_flow_alarm_busy(time_t now) {
     if (s_alarm.phase == ALARM_PH_SNOOZED)
         return true;
-    return s_alarm_wake_wall > (uint32_t)now && s_alarm_wake_wall - (uint32_t)now <= OTA_ALARM_GUARD_SEC;
+    if (s_alarm_wake_wall != 0 && (int64_t)s_alarm_wake_wall <= (int64_t)now + OTA_ALARM_GUARD_SEC)
+        return true;
+    return s_alarm.last_handled_wall != 0 && (int64_t)now < (int64_t)s_alarm.last_handled_wall + ALARM_FIRE_GRACE_SEC;
 }
 
 /* Fed before every ota_flow_arm() and ota_task_run_apply(): the alarm can move

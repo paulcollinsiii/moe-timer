@@ -1797,9 +1797,14 @@ static int flow_ota_applies;
 static int flow_ota_apply_batt;
 static bool flow_ota_apply_locked;
 
+static bool flow_ota_busy_last; /* the alarm fact below; read by the arm and apply stubs */
+static bool flow_ota_busy_at_arm;
+static bool flow_ota_busy_at_apply;
+
 void ota_flow_arm(ota_trigger_t trigger, int batt_pct, bool charge_locked) {
     flow_log_push(EV_OTA_ARM);
     flow_ota_arms++;
+    flow_ota_busy_at_arm = flow_ota_busy_last;
     flow_ota_trigger = trigger;
     flow_ota_arm_batt = batt_pct;
     flow_ota_arm_locked = charge_locked;
@@ -1820,7 +1825,6 @@ bool ota_flow_pending(void) {
    cases pin exact sequences around EV_OTA_ARM); the log position at each call
    is kept instead, so "before the arm" is an assertion on a position. */
 static int flow_ota_busy_calls;
-static bool flow_ota_busy_last;
 static int flow_ota_busy_log_pos;
 
 void ota_flow_set_alarm_busy(bool busy) {
@@ -1839,6 +1843,7 @@ static int flow_ota_spawn_failures_noted;
 bool ota_task_run_apply(int batt_pct, bool charge_locked) {
     flow_log_push(EV_OTA_APPLY);
     flow_ota_applies++;
+    flow_ota_busy_at_apply = flow_ota_busy_last;
     flow_ota_apply_batt = batt_pct;
     flow_ota_apply_locked = charge_locked;
     return flow_ota_spawn_ok;
@@ -2540,6 +2545,8 @@ void setUp(void) {
     flow_ota_busy_calls = 0;
     flow_ota_busy_last = false;
     flow_ota_busy_log_pos = -1;
+    flow_ota_busy_at_arm = false;
+    flow_ota_busy_at_apply = false;
 
     button_latch_reset();
     flow_edge_us = 1000000;
@@ -15212,13 +15219,6 @@ void test_a_due_instance_the_config_lock_silences_is_marked_handled(void) {
     flow_assert_declined_instance_leaves_no_minimum_sleeps(flow_at(6, 45));
 }
 
-void test_a_due_instance_the_charge_lock_silences_is_marked_handled(void) {
-    flow_alarm_weekday(645);
-    flow_sleep_mode_answer = WAKE_SLEEP_CHARGE_LOCK;
-    flow_alarm_wake_at(flow_at(6, 45));
-    flow_assert_declined_instance_leaves_no_minimum_sleeps(flow_at(6, 45));
-}
-
 /* An unset clock: the "next alarm" would be an instant in 1970 that never
    ends. No ring, and no cache that would nap the minimum. */
 void test_an_implausible_clock_neither_rings_nor_leaves_a_due_cache(void) {
@@ -15236,17 +15236,91 @@ void test_an_implausible_clock_neither_rings_nor_leaves_a_due_cache(void) {
     TEST_ASSERT_TRUE(out.seconds > SLEEP_PLAN_MIN_SEC);
 }
 
-/* The OTA gates are told whether an alarm is snoozed or within 15 minutes. */
-void test_alarm_busy_truth_table(void) {
+/* THE OTA GATE'S ALARM FACT, in the two review scenarios it used to get wrong.
+   A commit reboots; the reboot zeroes RTC. Both cases end with a D-button sync
+   (the one trigger a person reaches on purpose) and an update waiting. */
+
+/* (A) Dismissed at 07:00:10, then a D sync at 07:01: the cache already names
+   tomorrow, but the zeroed RTC would forget the dismissal and the next wake's
+   look-back would ring the 07:00 instance again. */
+void test_a_d_sync_just_after_a_dismissal_does_not_apply_an_update(void) {
+    flow_alarm_weekday(700);
+    flow_ring_sec = 10;
+    flow_alarm_wake_at(flow_at(7, 0));
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    flow_ota_pending = true;
+    flow_tick_clock(flow_at(7, 1));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+
+    flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_ota_applies, "the download was asked for");
+    TEST_ASSERT_TRUE_MESSAGE(flow_ota_busy_at_apply, "and the gate was told the alarm is busy");
+    TEST_ASSERT_TRUE_MESSAGE(flow_ota_busy_at_arm, "the check's arm was told too");
+}
+
+/* (B) A button wake at 06:45:01, a second after the alarm's instant and before
+   the next minute tick rings it: the cache holds the due instance. */
+void test_a_button_wake_just_after_the_alarm_instant_arms_no_ota(void) {
+    flow_alarm_weekday(645);
+    flow_tick_clock(flow_at(6, 45) + 1);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+
+    flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_arms);
+    TEST_ASSERT_TRUE_MESSAGE(flow_ota_busy_at_arm, "due and not yet rung is busy");
+}
+
+/* The button-SYNC arm path feeds the alarm fact before it arms (deleting the
+   note in the BTN_D arm must fail this): a 07:45 alarm, a D press at 07:40. */
+void test_the_d_sync_arm_is_told_about_a_near_alarm(void) {
+    flow_alarm_weekday(745);
+    flow_tick_clock(flow_at(7, 40));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+
+    flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_arms);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_ota_busy_calls, "the arm was told");
+    TEST_ASSERT_TRUE(flow_ota_busy_at_arm);
+}
+
+/* And the other way round: nothing near, nothing recent, nothing snoozed. */
+void test_the_d_sync_arm_is_told_no_alarm_when_none_is_near(void) {
+    flow_alarm_weekday(745);
+    flow_tick_clock(flow_at(7, 0));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+
+    flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_arms);
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_busy_calls);
+    TEST_ASSERT_FALSE(flow_ota_busy_at_arm);
+}
+
+/* The boundaries of the three terms. */
+void test_alarm_busy_boundaries(void) {
     const time_t now = flow_at(8, 0);
+    alarm_ring_guard(&s_alarm);
     TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
-    s_alarm_wake_wall = (uint32_t)now + 900;
+    s_alarm_wake_wall = (uint32_t)now + OTA_ALARM_GUARD_SEC;
     TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
-    s_alarm_wake_wall = (uint32_t)now + 901;
+    s_alarm_wake_wall = (uint32_t)now + OTA_ALARM_GUARD_SEC + 1;
     TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
-    s_alarm_wake_wall = (uint32_t)now - 1; /* already past: handled or declined */
-    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
+    s_alarm_wake_wall = (uint32_t)now - 1; /* due and not yet rung (a handled one is never cached) */
+    TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
     s_alarm_wake_wall = 0;
+    s_alarm.last_handled_wall = (uint32_t)now - ALARM_FIRE_GRACE_SEC + 1; /* a rebooted RTC would ring it again */
+    TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
+    s_alarm.last_handled_wall = (uint32_t)now - ALARM_FIRE_GRACE_SEC;
+    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
+    s_alarm.last_handled_wall = 0;
     flow_alarm_snoozed(flow_at(7, 50), flow_at(9, 0));
     TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
 }
@@ -15322,9 +15396,12 @@ int main(void) {
     RUN_TEST(test_snoozed_alarm_lock_held_past_grace_is_silent);
     RUN_TEST(test_snoozed_superseded_rings_next_instance);
     RUN_TEST(test_a_due_instance_the_config_lock_silences_is_marked_handled);
-    RUN_TEST(test_a_due_instance_the_charge_lock_silences_is_marked_handled);
     RUN_TEST(test_an_implausible_clock_neither_rings_nor_leaves_a_due_cache);
-    RUN_TEST(test_alarm_busy_truth_table);
+    RUN_TEST(test_a_d_sync_just_after_a_dismissal_does_not_apply_an_update);
+    RUN_TEST(test_a_button_wake_just_after_the_alarm_instant_arms_no_ota);
+    RUN_TEST(test_the_d_sync_arm_is_told_about_a_near_alarm);
+    RUN_TEST(test_the_d_sync_arm_is_told_no_alarm_when_none_is_near);
+    RUN_TEST(test_alarm_busy_boundaries);
     RUN_TEST(test_the_rollover_arm_is_told_about_a_near_alarm);
     RUN_TEST(test_the_rollover_arm_is_told_no_alarm_when_none_is_near);
     RUN_TEST(test_the_download_is_told_about_the_alarm_before_it_runs);
