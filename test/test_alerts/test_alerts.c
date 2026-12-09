@@ -224,17 +224,17 @@ void audio_stop(void) {
 }
 
 /* The alarm's tone: which id it was asked for, how many times it (re)started,
-   and the volume its callback gave at each start (the first chunk of a play).
-   There is deliberately NO audio_play_tone stub: the alarm must not play at the
-   alert volume, and a call to it would not link. */
+   and the live volume value it was handed, as read at each start (the first
+   chunk of a play). There is deliberately NO audio_play_tone stub: the alarm
+   must not play at the alert volume, and a call to it would not link. */
 #define ALRT_STARTS_MAX 64
 static int alrt_tone_starts;
 static int alrt_tone_id;
 static int alrt_start_vol[ALRT_STARTS_MAX];
 
-void audio_play_tone_ramped(int tone_id, int (*volume_pct)(void)) {
+void audio_play_tone_live(int tone_id, const volatile int *volume_pct) {
     if (alrt_tone_starts < ALRT_STARTS_MAX)
-        alrt_start_vol[alrt_tone_starts] = volume_pct();
+        alrt_start_vol[alrt_tone_starts] = *volume_pct;
     alrt_tone_starts++;
     alrt_tone_id = tone_id;
     alrt_log_push(EV_AUDIO_RUN);
@@ -642,10 +642,11 @@ void test_alarm_tone_loops_until_cap(void) {
     TEST_ASSERT_EQUAL_INT(30, alrt_mask_polls);
 }
 
-/* The volume is read per chunk through a callback, and it counts from the START
-   OF THE RING: every restart of the tone (the model restarts it each poll) sees
-   a later point on the ramp, never the beginning of one. 10 -> 150 over 3 s. */
-void test_alarm_sets_volume_per_chunk(void) {
+/* The live volume value the poll loop publishes counts from the START OF THE
+   RING: every restart of the tone (the model restarts it each poll) sees a later
+   point on the ramp, never the beginning of one. 10 -> 150 over 3 s. That audio.c
+   re-reads it before every chunk is not host-tested (audio.c is the DAC pump). */
+void test_alarm_live_volume_counts_from_ring_start(void) {
     const alarm_look_t look = {.vol_start = 10, .vol_max = 150, .ramp_s = 3, .led_rgb = 0xFF7800u, .led_pct = 40};
     TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 5000, &look));
 
@@ -724,7 +725,7 @@ int main(void) {
     RUN_TEST(test_alarm_tone_loops_until_cap);
     RUN_TEST(test_alarm_pulses_amber_once_and_cleans_up);
     RUN_TEST(test_alarm_without_an_audio_task_still_rings_visually_and_ends);
-    RUN_TEST(test_alarm_sets_volume_per_chunk);
+    RUN_TEST(test_alarm_live_volume_counts_from_ring_start);
     RUN_TEST(test_alarm_leds_track_the_ramp);
     RUN_TEST(test_alarm_extends_the_awake_failsafe_before_ringing);
     RUN_TEST(test_alarm_without_an_extender_still_rings);

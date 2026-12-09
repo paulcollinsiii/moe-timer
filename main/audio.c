@@ -129,36 +129,35 @@ static void dac_drain(void) {
     }
 }
 
-/* Set only for the length of an audio_play_tone_ramped() play, on the playing
-   task: it replaces the fixed volume with one asked for per chunk. */
-static int (*s_volume_cb)(void);
-
-static int chunk_volume(int fixed_pct) {
-    return s_volume_cb != NULL ? s_volume_cb() : fixed_pct;
+/* A play's volume: the fixed percent, or, when `live` is given, the caller's
+   current value. `live` is a parameter all the way down from the entry point and
+   never kept in a static, so a play that does not pass one cannot read another's. */
+static int chunk_volume(int fixed_pct, const volatile int *live) {
+    return live != NULL ? *live : fixed_pct;
 }
 
-static void play_synth_def(const tone_def_t *def, int volume_pct) {
+static void play_synth_def(const tone_def_t *def, int volume_pct, const volatile int *live) {
     if (!dac_ensure(SYNTH_RATE_HZ))
         return;
     tone_player_t player;
     tones_player_init_def(&player, def, SYNTH_RATE_HZ);
     size_t n;
     for (;;) {
-        tones_player_set_volume(&player, chunk_volume(volume_pct));
+        tones_player_set_volume(&player, chunk_volume(volume_pct, live));
         if (s_stop_requested || (n = tones_render(&player, s_pcm, sizeof(s_pcm))) == 0)
             break;
         dac_push(s_pcm, n);
     }
 }
 
-static void play_synth(int tone_id, int volume_pct) {
-    play_synth_def(tones_get(tone_id), volume_pct);
+static void play_synth(int tone_id, int volume_pct, const volatile int *live) {
+    play_synth_def(tones_get(tone_id), volume_pct, live);
 }
 
 /* Stream the assets-partition WAV: header-validate, then read 16-bit LE
    chunks and downmix to the DAC's unsigned 8 bits. Returns false when
    there is no playable WAV (caller falls back to a synth tone). */
-static bool play_wav(int volume_pct) {
+static bool play_wav(int volume_pct, const volatile int *live) {
     const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ASSETS_SUBTYPE, "assets");
     if (part == NULL) {
         ESP_LOGW(TAG, "no assets partition");
@@ -188,7 +187,7 @@ static bool play_wav(int volume_pct) {
             break;
         if (esp_partition_read(part, info.data_offset + pos, s_raw, n) != ESP_OK)
             break;
-        const int chunk_pct = chunk_volume(volume_pct);
+        const int chunk_pct = chunk_volume(volume_pct, live);
         for (uint32_t i = 0; i < n / 2; i++) {
             int16_t s = (int16_t)((uint16_t)s_raw[2 * i] | ((uint16_t)s_raw[2 * i + 1] << 8));
             int32_t v = ((int32_t)s * chunk_pct) / 100; /* >100% clips */
@@ -218,15 +217,15 @@ static void amp_end(void) {
     dac_teardown();
 }
 
-static void play_tone_at(int tone_id, int cycles, int volume) {
+static void play_tone_at(int tone_id, int cycles, int volume, const volatile int *live) {
     amp_begin();
     for (int cycle = 0; cycle < cycles && !s_stop_requested; cycle++) {
         if (tone_id == TONE_CUSTOM) {
-            if (!play_wav(volume)) {
-                play_synth(TONE_CHIME, volume); /* audible fallback beats silence */
+            if (!play_wav(volume, live)) {
+                play_synth(TONE_CHIME, volume, live); /* audible fallback beats silence */
             }
         } else {
-            play_synth(tone_id, volume);
+            play_synth(tone_id, volume, live);
         }
         if (!s_stop_requested && cycle + 1 < cycles) {
             dac_drain();
@@ -246,13 +245,11 @@ static uint16_t alert_volume(void) {
 }
 
 void audio_play_tone(int tone_id, int cycles) {
-    play_tone_at(tone_id, cycles, alert_volume());
+    play_tone_at(tone_id, cycles, alert_volume(), NULL);
 }
 
-void audio_play_tone_ramped(int tone_id, int (*volume_pct)(void)) {
-    s_volume_cb = volume_pct;
-    play_tone_at(tone_id, 1, 0); /* the fixed 0 is never used: the callback answers every chunk */
-    s_volume_cb = NULL;
+void audio_play_tone_live(int tone_id, const volatile int *volume_pct) {
+    play_tone_at(tone_id, 1, 0, volume_pct); /* the fixed 0 is never used: *volume_pct answers every chunk */
 }
 
 /* Per-alert tone from NVS (HA select); clamp shields against a stored
@@ -294,14 +291,14 @@ void audio_chores_done_chime(void) {
     if (def == NULL)
         return;
     amp_begin();
-    play_synth_def(def, volume);
+    play_synth_def(def, volume, NULL);
     amp_end();
 }
 
 void audio_locate_alarm(void) {
     /* Find-my-timer: the point is to be FOUND — classic square-ish beeps
        at the volume ceiling, ignoring the configured volume (even mute). */
-    play_tone_at(TONE_CLASSIC, CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES, TONES_VOLUME_MAX);
+    play_tone_at(TONE_CLASSIC, CONFIG_MAGTAG_EXPIRY_ALARM_CYCLES, TONES_VOLUME_MAX, NULL);
 }
 
 void audio_stop(void) {

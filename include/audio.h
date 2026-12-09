@@ -12,12 +12,14 @@ void audio_init(void);
    assets-partition WAV and falls back to the chime when absent/invalid. */
 void audio_play_tone(int tone_id, int cycles);
 
-/* One play of a tone_id_t whose volume is asked for again before every
-   rendered chunk (a few ms of sound, WAV chunks included), so a ramp keeps
-   climbing through a play. `volume_pct` returns percent, 0-TONES_VOLUME_MAX.
-   It runs on the playing task. Not the Alert volume: the caller owns the level
-   (the alarm ring, alarm_ramp.h). */
-void audio_play_tone_ramped(int tone_id, int (*volume_pct)(void));
+/* One play of a tone_id_t whose volume is read from `*volume_pct` again before
+   every rendered chunk (1024 samples: 64 ms of synth, up to 128 ms of an 8 kHz
+   WAV, plus up to ~256 ms of DMA lag before it is heard), so a ramp keeps
+   climbing through a play. Percent, 0-TONES_VOLUME_MAX. The pointer is used only
+   for this call and must outlive the playing task, not just the call site: give
+   it static storage. Not the Alert volume: the caller owns the level (the alarm
+   ring, alarm_ramp.h). */
+void audio_play_tone_live(int tone_id, const volatile int *volume_pct);
 
 /* Alert wrappers: tone comes from the HA-configurable NVS selection. */
 void audio_beep_sequence(void);    /* timer expiry alarm */

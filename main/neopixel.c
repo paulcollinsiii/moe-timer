@@ -378,7 +378,9 @@ static void led_task(void *arg) {
 static void post(np_msg_t msg, TickType_t timeout) {
     if (s_queue == NULL)
         return; /* task never came up: LEDs stay dark, gate stays HIGH */
-    if (xQueueSend(s_queue, &msg, timeout) != pdTRUE) {
+    /* A dropped PULSE_LEVEL is not logged: the alarm ring posts one every 100 ms,
+       so the next post heals it and a full queue would only flood the log. */
+    if (xQueueSend(s_queue, &msg, timeout) != pdTRUE && msg.type != NP_MSG_PULSE_LEVEL) {
         ESP_LOGW(TAG, "LED queue full, dropping msg type %d", (int)msg.type);
     }
 }

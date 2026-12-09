@@ -151,8 +151,9 @@ as digital gain, clipped at the DAC rails above 100 %.
 
 The amplifier is enabled on GPIO 16 only while sound plays, and the driver
 initializes lazily on first use, so a silent wake never powers it. Alarms
-themselves (pattern, LED pulse, dismissal by any press) are run by
-`alerts.c`, which plays audio from a task of its own.
+themselves are run by `alerts.c`, which plays audio from a task of its own.
+The alerts (pattern, LED pulse) end on any press; the alarm clock ring has a
+ramped volume, breathing LEDs, B snoozes and D dismisses.
 
 ## Battery and light
 

@@ -22,12 +22,4 @@ int alarm_ramp_volume(uint16_t start, uint16_t max, uint16_t ramp_s, uint32_t el
 uint8_t alarm_led_level(uint16_t start, uint16_t max, uint16_t ramp_s, uint32_t elapsed_ms, uint8_t peak_pct,
                         uint32_t breath_period_ms);
 
-/* What one ring looks and sounds like: the day's volume ramp and the shared LED
- * settings (led_rgb is 0xRRGGBB). Built by the wake flow, read by the ring. */
-typedef struct {
-    uint16_t vol_start, vol_max, ramp_s;
-    uint32_t led_rgb;
-    uint8_t led_pct;
-} alarm_look_t;
-
 #endif

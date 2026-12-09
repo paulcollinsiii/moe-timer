@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <time.h>
 
+#include "alarm_ramp.h"
 #include "audio.h"
 #include "buttons.h"
 #include "neopixel.h"
@@ -193,19 +194,17 @@ void alerts_set_extend_awake(void (*cb)(int seconds)) {
 #define ALARM_BREATH_PERIOD_MS 4000
 
 static int s_alarm_tone;
-static const alarm_look_t *s_alarm_look; /* the ring's, valid for the whole call */
-/* Time since the RING began, set by the poll loop and read by the audio task's
-   volume callback: the audio restarts on every play, the ramp must not. */
-static volatile uint32_t s_alarm_elapsed_ms;
+/* The ramp volume at this poll, written by the poll loop (from the time since
+   the RING began, so a restarted tone does not restart the ramp) and read by the
+   audio task before every chunk. Static, not the caller's: an audio task that
+   outlives a timed-out join must never read a dead frame. Only the alarm's own
+   play is handed it; every other alert plays at the Alert volume. */
+static volatile int s_alarm_vol;
 
-static int alarm_volume_now(void) {
-    return alarm_ramp_volume(s_alarm_look->vol_start, s_alarm_look->vol_max, s_alarm_look->ramp_s, s_alarm_elapsed_ms);
-}
-
-/* One pass of the captured tone, its volume asked for per chunk. Not the Alert
-   volume: the alarm has its own ramp. */
+/* One pass of the captured tone at the live ramp volume. Not the Alert volume:
+   the alarm has its own ramp. */
 static void alarm_audio_once(void) {
-    audio_play_tone_ramped(s_alarm_tone, alarm_volume_now);
+    audio_play_tone_live(s_alarm_tone, &s_alarm_vol);
 }
 
 /* Only the fields the ring reads are set (the colour is the look's, set at
@@ -240,16 +239,16 @@ alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms, const alarm_look_
         ESP_LOGW(TAG, "Alarm: no awake extender installed - ring may be cut short");
     }
     s_alarm_tone = tone;
-    s_alarm_look = look;
-    s_alarm_elapsed_ms = 0;
+    s_alarm_vol = alarm_ramp_volume(look->vol_start, look->vol_max, look->ramp_s, 0);
     s_alert_active = &ALERT_PAT_ALARM;
     buttons_take_pressed(); /* drain: a press from BEFORE the ring must not pre-answer it */
     neopixel_alert_pulse_begin((uint8_t)(look->led_rgb >> 16), (uint8_t)(look->led_rgb >> 8), (uint8_t)look->led_rgb);
     bool audio_ok = alarm_spawn_audio();
     alarm_ring_result_t result = ALARM_RES_TIMEOUT;
     for (uint32_t i = 0; i < cap_ms / ALARM_POLL_MS; i++) {
-        s_alarm_elapsed_ms = i * ALARM_POLL_MS;
-        neopixel_alert_pulse_level(alarm_led_level(look->vol_start, look->vol_max, look->ramp_s, s_alarm_elapsed_ms,
+        const uint32_t elapsed_ms = i * ALARM_POLL_MS;
+        s_alarm_vol = alarm_ramp_volume(look->vol_start, look->vol_max, look->ramp_s, elapsed_ms);
+        neopixel_alert_pulse_level(alarm_led_level(look->vol_start, look->vol_max, look->ramp_s, elapsed_ms,
                                                    look->led_pct, ALARM_BREATH_PERIOD_MS));
         /* A and C are consumed here and dropped, so they neither answer the
            alarm nor stay latched for the next wake's drain. */
