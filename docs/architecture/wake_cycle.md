@@ -38,9 +38,9 @@ button, still down, after a sleep of 2 s or less goes straight back to sleep
 as no A–D button. After that, both follow the same shape:
 
 ```
-setup route ─▶ day rollover ─▶ lock gates ─▶ break-end drain ─▶ the wake's own
-      work ─▶ render ─▶ latched presses ─▶ awake watch ─▶ OTA download if pending
-      ─▶ sleep
+setup route ─▶ day rollover ─▶ alarm step ─▶ lock gates ─▶ break-end drain ─▶
+      the wake's own work ─▶ render ─▶ latched presses ─▶ awake watch ─▶ OTA
+      download if pending ─▶ sleep
 ```
 
 - **Setup route.** A no-SSID power-on or press, and every BOOT wake, leave the
@@ -53,6 +53,24 @@ setup route ─▶ day rollover ─▶ lock gates ─▶ break-end drain ─▶ 
   corrected clock. If the corrected clock is still on the stored date (the
   clock ran fast in deep sleep and woke "at midnight" early), the day is kept,
   and the real midnight sends that date's summary again with final counts.
+- **Alarm step** (`wake_flow_alarm_step()`, tick wake only). After the rollover,
+  so an alarm at 00:10 on a rollover wake still rings, and before the lock gates,
+  because `lock_gate_check_bedtime()` may not return and an alarm rings through
+  Bed Time. It decides from the wake's one alarm compute (`alarm_sched_next()`
+  over the settings, run where NVS is open at the top of the wake): it clears a
+  consumed, stale or half-written override HHMM, and when an instance is due and
+  the sleep mode is NORMAL or BEDTIME it stands the bed-time lock down
+  (`lock_gate_bedtime_release_for_alarm()`), pauses a running timer, draws the
+  art once per instance (`display_alarm_art()`), paints the alarm screen, rings
+  (`alert_run_alarm()`, which extends the awake failsafe), reads the clock again
+  and applies the outcome through `alarm_ring_after()`. A snooze paints the
+  snoozed screen and sleeps from there; a dismissal or a miss carries on into the
+  gates and the normal render, with `wake_flow_maybe_start_break()` declining and
+  a coincident expiry folded into the ring. Charge Me! and Config Error mark a
+  due instance handled instead of ringing it; an unset clock leaves no instance
+  at all. The button handler has one alarm act: D while snoozed dismisses and is
+  consumed. Both handlers owe a full refresh to the first paint over the alarm
+  screen (`s_alarm_on_glass`, RTC).
 - **Lock gates.** Three of the four locks run here, after the rollover
   because they need the day settled; the charge lock already ran in
   `app_main`. `lock_gate_check_bedtime()` runs all three, despite its name:
@@ -176,10 +194,14 @@ before sleep, so no tick can lose the edge and none can chime it twice (S10).
 `enter_deep_sleep()` calls `wake_flow_sleep_outcome()`, which gathers the timer
 readings and passes them to the planner in `main/sleep_plan.c`, which is pure and
 host-tested. The readings include the next alarm wake, read from an RTC cache
-that `wake_flow` refreshes at the top of every wake and whenever the network
-window applies a config change, because NVS is already closed when the readings
-are taken. The sleep funnel itself, which the failsafe also reaches, only reads
-the cache:
+that `wake_flow` refreshes at the top of every wake, after an alarm is handled,
+and whenever the network window applies a config change, because NVS is already
+closed when the readings are taken. It is empty on a clock that was never set,
+and an instance that a lock declined is already marked handled, so it never
+names a past instant (that would nap the planner's 5 s floor through the grace).
+The sleep funnel itself, which the failsafe also reaches, only reads the cache.
+The same cache feeds the timer screen's next-alarm marker and the OTA gates'
+"alarm busy" fact:
 
 | State | Wakes on |
 |-------|----------|

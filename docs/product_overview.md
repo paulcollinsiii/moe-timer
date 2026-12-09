@@ -21,6 +21,7 @@ watches it from Home Assistant.
 | Extra timers | Up to four more countdowns, such as Piano or Laundry, with fixed durations | [Timers and schedule](behavior/timers_and_schedule.md) |
 | Screen breaks | An enforced eye-rest break after a set amount of screen exposure | [Screen breaks](behavior/screen_breaks.md) |
 | Chore checklist | Up to three chores that unlock the rest of the day's screen time when they are ticked | [Chores](behavior/chores.md) |
+| Alarm clock | A morning alarm per day type, with snooze and dismiss, that rings even through Bed Time | [Alarm clock](behavior/alarm_clock.md) |
 | Locks | Full-screen stops for a flat battery, bed time, an unset clock and a broken setting | [Locks](behavior/locks.md) |
 | Sleep, sync and updates | Minute-by-minute deep sleep, clock and Home Assistant sync, the battery display, and firmware updates | [Power and sync](behavior/power_and_sync.md) |
 | Setup mode | Entering the WiFi and the MQTT broker on the device, by scanning a QR code and filling in a web page | [Setup mode](behavior/setup_mode.md) |
@@ -48,6 +49,7 @@ the device sleeps.
 | TIME'S UP | A timer has just run out | [Timers and schedule](behavior/timers_and_schedule.md#the-final-minute-and-times-up) |
 | SCREEN BREAK | A break is running and Screen is selected | [Screen breaks](behavior/screen_breaks.md#the-break-screen) |
 | CHORES | The child pressed A | [Chores](behavior/chores.md#the-checklist) |
+| Alarm, Snoozed | The alarm clock is ringing, or snoozed | [Alarm clock](behavior/alarm_clock.md#while-it-rings) |
 | Charge Me!, Bed Time, No Clock, Config Error | A lock is on | [Locks](behavior/locks.md) |
 | Updating Firmware | An update is installing | [Power and sync](behavior/power_and_sync.md#firmware-updates) |
 | Setup, Release to enter setup, Setup complete, Setup timed out, Setup failed | The device has no WiFi, or BOOT was held | [Setup mode](behavior/setup_mode.md) |
@@ -80,7 +82,9 @@ repeated failed syncs it shows a setup hint
   ([Chores](behavior/chores.md#ticking-a-chore)). A press made during the
   wake-up itself is not seen at all ([below](#known-limitations)).
 - **Holding a button does not repeat it.**
-- **Any press silences an alarm**, and that press does nothing else.
+- **Any press silences a timer's or a break's alarm**, and that press does
+  nothing else. The alarm clock is the exception: B snoozes, D dismisses and A
+  and C do nothing ([Alarm clock](behavior/alarm_clock.md#while-it-rings)).
 
 ## Quiet hours
 
@@ -88,7 +92,8 @@ From 22:30 to 08:00 by default, the status lights stay dark: the state light,
 the sync light and the final-seconds countdown. You can change the hours in Home
 Assistant. Setting the start and end to the same time turns quiet hours off.
 Alarm pulses still light, because each one comes with a sound, and so do the
-chore LEDs, because a tick means somebody is awake and pressing buttons.
+chore LEDs, because a tick means somebody is awake and pressing buttons. Quiet
+hours do not mute the alarm clock either.
 
 ## Known limitations
 

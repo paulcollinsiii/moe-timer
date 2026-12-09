@@ -1,0 +1,137 @@
+# Alarm clock
+
+The device is also an alarm clock. A parent gives each day type an alarm in
+Home Assistant, and the device rings it at that time, even from deep sleep and
+even through Bed Time. B snoozes, D dismisses, and an alarm left alone repeats a
+few times and then counts as missed. This is how that behaves on the device.
+The settings are in [Configuring](../home_assistant/configuring.md#the-controls).
+
+## When it rings
+
+Each day type (holiday, weekend, summer, weekday, the same precedence as the
+[day's allowance](timers_and_schedule.md#how-much-time-today)) has its own alarm
+with an on switch, a time and a tone. Every alarm is **off** until a parent turns
+it on; the default time is 07:00 and the default tone is Marimba arpeggio. Times
+are local clock times, so a time zone's daylight-saving change needs no special
+case. The one night that has no 02:30 rings at 03:30 instead; a repeated hour
+rings once.
+
+An alarm instance **fires** from its minute until five minutes after it. A
+device that wakes later than that (a flat battery, a lock that held it) skips the
+alarm silently instead of ringing late. The device wakes at the alarm's own
+minute from deep sleep, in normal operation and under Bed Time.
+
+**The next-alarm override** is a one-shot alarm. A parent sets a time, and the
+device rings at its next occurrence. It replaces that date's scheduled alarm (so
+an override at 06:30 on a day scheduled for 06:45 does not let the 06:45 ring
+after it), and it adds an alarm on a day whose alarm is off. Once the override
+has rung, been dismissed, been missed or gone by unrung, the control returns to
+0, which means none. Midnight (`0000`) therefore cannot be an override. The
+override date stays suppressed after it is used, and the setting needs a clock
+that has been set at least once.
+
+## While it rings
+
+The alarm screen shows the picture, the time, `Good morning!`, the day type
+(`School day` for a weekday) and the button labels `Snooze` under B and
+`Dismiss` under D. The picture is chosen at random from the alarm art the
+firmware ships with when the alarm starts, and stays the same through snoozes.
+It is not a setting. The tone loops at the **Alert volume** while the NeoPixels
+pulse amber. Quiet hours do not mute it; an Alert volume of 0 does.
+
+| Button | While ringing |
+|--------|---------------|
+| B | Snooze |
+| D | Dismiss (wins when both are pressed together) |
+| A, C | Ignored |
+
+Only a press made after the ring starts counts, so a button held through it does
+not dismiss it. The device plays the tone it captured when the alarm first rang,
+even if the settings have changed since.
+
+## Snooze, re-rings and missed
+
+**Snooze** (default 9 min) stops the sound and puts the device to sleep until the
+snooze ends. The screen shows the alarm picture with `Again 6:54`. A snooze
+counts from the end of the ring, and a manual snooze can be repeated without
+limit; each one resets the unattended count.
+
+A ring that nobody presses a button for stops after the **ring time** (default
+2 min) and snoozes by itself. After **re-rings** unattended rings in a row
+(default 3) the alarm is **missed**: it stops, the timer screen returns and it
+does not fire again. With re-rings at 0 the first unattended ring is missed.
+
+While snoozed, a press of D dismisses the alarm and goes to the timer screen
+without doing D's usual sync. B, A and C keep their timer-screen meaning. The
+snoozed screen stays until the device's next minute wake repaints the timer
+screen over it (one full refresh).
+
+A snoozed alarm is also bounded. It rings from its snooze end until five minutes
+after; a wake later than that drops it silently. And a later alarm that is due
+takes its place: the snoozed one is dropped and the later one rings.
+
+## Dismiss
+
+Dismiss, a miss and a drop all leave the device where a normal wake would: the
+timer screen, repainted in full, with the next alarm shown (below). Nothing
+else changes, so the next alarm is simply the next one.
+
+## What else is going on
+
+The alarm wins over the rest of the device's business:
+
+- **A running timer pauses** when the alarm starts ringing. A timer whose expiry
+  falls at or before the alarm instant is left to expire in the same wake; its
+  TIME'S UP does not play a second sound. A running timer that expires up to
+  about 70 s after the alarm makes the device wake early for the expiry, so the
+  alarm no longer shares that wake.
+- **A due Screen Break is not started** on the wake the alarm rang; it starts on
+  the next wake.
+- **Bed Time** does not stop the alarm. The lock stands down for the ring. After
+  Dismiss the same wake checks Bed Time again, and a device that is still inside
+  its bed-time window goes back to the Bed Time screen. Dismissing an alarm at
+  23:30 with bed time at 22:00 therefore ends on Bed Time.
+
+| Lock | Alarm |
+|------|-------|
+| Bed Time | Rings, then Bed Time returns if it still applies |
+| Charge Me! | Does not ring, and the alarm is skipped |
+| Config Error, No Clock | Does not ring, and the alarm is skipped |
+
+A device whose clock has never been set never rings an alarm. An alarm that a
+lock silences is marked handled, so the device does not keep waking for it.
+
+## The timer screen
+
+The timer screen shows the next alarm in the battery row: a small bell and the
+day and time, for example `Tue 6:45 AM`. A long version string is clipped to the
+space left. The marker shows the **earliest upcoming ring**, so while an alarm is
+snoozed it shows the snooze end. It is empty when no alarm is armed.
+
+## Updates
+
+The device refuses a firmware update while an alarm is snoozed or within 15
+minutes of ringing, because an update reboots the device and a reboot loses a
+snoozed alarm. The check and the download are both skipped; they are tried again
+at the next window. The skip is not reported as an update result.
+
+## What can go wrong
+
+- **A reseed re-applies a configuration document whose override was already used.**
+  A reseed means the device lost its settings and rebuilt them from the bulk
+  document, so a document that carries `next` arms the override again, once. A
+  retained document does the same at every `ver` change, so keep `next` out of
+  the document you leave published
+  ([Configuring](../home_assistant/configuring.md#the-bulk-config-document)).
+- **A bad alarm setting is reported only in `config_ack`.** A refused alarm field
+  in the bulk document is named in `config_ack` (`alarm.wd.t` and so on). It does
+  not appear on the device's Config Error screen, which is the chore-free
+  allowance lock ([Locks](locks.md#config-error)).
+- **A time zone change after an override was set** leaves the override at the old
+  zone's time, and a document that carries both a new `tz` and `next` resolves
+  `next` in the old zone, because the zone takes effect at the next wake.
+- **A reboot loses a snooze.** A power loss or a crash zeroes the device's RTC
+  memory; the snoozed alarm is dropped, and the original alarm re-fires only if
+  it is still inside its five minutes.
+- **A device with no WiFi credentials** is in [setup mode](setup_mode.md), which
+  runs ahead of the alarm, so it does not ring.

@@ -23,6 +23,11 @@ because both of those need to know the time. A device that has both a broken
 setting and a flat battery has no way out, neither a button nor a sync, until
 the battery is charged.
 
+**The alarm clock.** An alarm rings through Bed Time (the lock stands down for
+the ring, and comes back after Dismiss if it still applies) and is silent under
+Charge Me!, Config Error and No Clock. An alarm those locks silence is skipped,
+not rung late ([Alarm clock](alarm_clock.md#what-else-is-going-on)).
+
 **Setup mode.** A device with no WiFi opens [setup mode](setup_mode.md) ahead
 of No Clock and Config Error, but not ahead of Charge Me! or Bed Time. On a
 device that has WiFi, holding BOOT also gets out of No Clock into setup, and
@@ -61,6 +66,11 @@ No button works. The device wakes every 2 hours and syncs each time, so a
 changed bed time from Home Assistant takes effect at the next wake. The lock
 clears at the first wake after midnight. It also clears at a wake where the bed
 time has been turned off or moved later than the current time.
+
+An [alarm](alarm_clock.md) set for the morning rings through Bed Time: the
+device wakes at the alarm's minute instead of at its 2-hour check, the lock
+stands down for the ring, and a device still inside its bed-time window goes
+back to the Bed Time screen after Dismiss.
 
 A break that would still be running at bed time is not started. The device goes
 straight to Bed Time with the alarm ([Screen breaks](screen_breaks.md)). A

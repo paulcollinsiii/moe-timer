@@ -19,10 +19,15 @@ opens:
 - nothing else does: not a tick sync, a break end or the final-minute sync.
 
 An armed check still has to pass the gates in `ota_policy`: an OTA URL is
-set, NTP succeeded in this window (TLS needs a clock), no charge lock, and the
-battery is at least `CONFIG_MAGTAG_OTA_MIN_BATT_PCT` (30 %). The download asks
-all four again, since the two windows are minutes apart, and adds a free-heap
-floor. The URL must be https, at config time and on every redirect (S35).
+set, NTP succeeded in this window (TLS needs a clock), no charge lock, no alarm
+that is snoozed or within 15 minutes of ringing (`OTA_REASON_ALARM`: the commit
+reboots, a reboot zeroes RTC, and a snooze would be lost; it is a deferral and
+is never stored in `ota_result`), and the battery is at least
+`CONFIG_MAGTAG_OTA_MIN_BATT_PCT` (30 %). The alarm fact is fed by `wake_flow`
+from its RTC wake cache before each arm and before the download
+(`ota_flow_set_alarm_busy()`). The download asks all five again, since the two
+windows are minutes apart, and adds a free-heap floor. The URL must be https, at
+config time and on every redirect (S35).
 
 ## Two windows
 

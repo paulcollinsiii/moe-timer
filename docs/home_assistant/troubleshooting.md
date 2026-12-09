@@ -159,3 +159,33 @@ the device is locked.
 - **Find my timer did nothing:** it runs at the device's next window, which
   can be an hour away while the device is idle. A charge-locked device opens
   no windows at all, so check **Charge lock**. No Clock does not stop it.
+
+## The alarm did not ring, or rang at a surprise time
+
+[How the alarm clock behaves](../behavior/alarm_clock.md). Check, in order:
+
+- **The day type's alarm switch is on**, and its time is the one you expect.
+  The day type is the one the timer uses (holiday, then weekend, then summer,
+  then weekday), so a holiday on a Monday uses the holiday alarm.
+- **The device was woken late.** An alarm fires from its minute to five minutes
+  after it. A flat battery, Charge Me!, Config Error or No Clock that held the
+  device past that skips the alarm silently.
+- **The device's clock has never been set** (No Clock): it never rings.
+- **A next-alarm override replaced the day's alarm.** An override replaces its
+  own date's scheduled alarm, so an override at 06:30 on a day scheduled for
+  06:45 rings at 06:30 only. After an override is used the control returns to 0,
+  and that date's scheduled alarm stays suppressed.
+- **The override control snapped back to 0** after you set a time on a device
+  whose clock has never been set; it is retried at the next window.
+- **The override came back by itself.** A reseed (the device lost its settings
+  and rebuilt them from the bulk document) re-applies a document that carries
+  `next`, so an override that was already used arms once more. So does a retained
+  document at every `ver` change. Keep `next` out of the document you leave
+  published ([Configuring](configuring.md#the-bulk-config-document)).
+- **A bad alarm field in the bulk document** is named in `config_ack`
+  (`alarm.wd.t`, `alarm.snz` and so on). The device's Config Error screen does not
+  show it: that screen is only for a chore-free pair
+  ([above](#the-device-shows-config-error)).
+- **An update held off.** The device refuses a firmware update while an alarm is
+  snoozed or within 15 minutes of ringing. It is not an error, and it retries at
+  the next window.

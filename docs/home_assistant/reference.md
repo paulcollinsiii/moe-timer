@@ -75,6 +75,10 @@ rest are Diagnostic.
 
 **Configuration**: every control in [Configuring](configuring.md#the-controls),
 whose table gives each key, plus `screen_bonus` (Screen adjust (min) today).
+The sixteen alarm controls (`alarm_wd_on` … `alarm_next`, for the
+[alarm clock](../behavior/alarm_clock.md)) show their values from the
+`cfg_alarm` topic. `alarm_next` is a one-shot override: it returns to 0 once the
+override is used, and 0 means none.
 
 **Diagnostic**
 
