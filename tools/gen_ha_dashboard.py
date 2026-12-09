@@ -449,7 +449,7 @@ ALLOC_PAIRS = (
 # screen_used_day and day_chores are daily summary sensors whose graphs the
 # owner dropped. HA still records their long-term statistics
 # (state_class total), so a statistics graph can be added back by hand.
-ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in ("on", "time", "tone")] + [
+ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in ("on", "time", "tone", "vol_start", "vol_max", "ramp")] + [
     "alarm_snooze_min",
     "alarm_ring_min",
     "alarm_rerings",

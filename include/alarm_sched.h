@@ -20,6 +20,10 @@ typedef struct {
     bool on;
     uint16_t hhmm;
     uint8_t tone;
+    /* The volume ramp (alarm_ramp.h): percent at the first note, percent it
+       settles at, seconds between. Each is at most CFG_BOUND_ALARM_*_HI;
+       vol_start may exceed vol_max (the curve clamps it). */
+    uint16_t vol_start, vol_max, ramp_s;
 } alarm_day_cfg_t;
 
 typedef struct {

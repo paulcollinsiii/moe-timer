@@ -272,6 +272,18 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
     nvs_config_set_alarm_we_time(65535);
     nvs_config_set_alarm_hol_time(65535);
     nvs_config_set_alarm_sum_time(65535);
+    nvs_config_set_alarm_wd_vs(65535);
+    nvs_config_set_alarm_we_vs(65535);
+    nvs_config_set_alarm_hol_vs(65535);
+    nvs_config_set_alarm_sum_vs(65535);
+    nvs_config_set_alarm_wd_vm(65535);
+    nvs_config_set_alarm_we_vm(65535);
+    nvs_config_set_alarm_hol_vm(65535);
+    nvs_config_set_alarm_sum_vm(65535);
+    nvs_config_set_alarm_wd_rmp(65535);
+    nvs_config_set_alarm_we_rmp(65535);
+    nvs_config_set_alarm_hol_rmp(65535);
+    nvs_config_set_alarm_sum_rmp(65535);
     nvs_config_set_alarm_snooze_min(65535);
     nvs_config_set_alarm_ring_min(65535);
     nvs_config_set_alarm_rerings(65535);
@@ -356,7 +368,8 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
            controls offline (a truncated doc is never published).
 
            MEASURED MAXIMA (HA_CONFIG_STATE_MAX 1536 per group):
-           global 469 B, timer 725 B, alarm 404 B (sixteen rows). Before the split the single document was
+           global 469 B, timer 725 B, alarm 706 B (28 rows; 404 B at the first
+           sixteen). Before the split the single document was
            1193 B (headroom 343). Every axis above is at its widest:
            65535 on all fourteen u16/HHMM keys, 65535 on all four timer
            minutes, "OFF" on all nine switches, the longest option string
@@ -380,8 +393,9 @@ void test_alarm_rows_in_alarm_group(void) {
         static const struct {
             const char *suffix;
             const char *component;
-        } KIND[] = {{"on", "switch"}, {"time", "number"}, {"tone", "select"}};
-        for (unsigned k = 0; k < 3; k++) {
+        } KIND[] = {{"on", "switch"},        {"time", "number"},    {"tone", "select"},
+                    {"vol_start", "number"}, {"vol_max", "number"}, {"ramp", "number"}};
+        for (unsigned k = 0; k < 6; k++) {
             char key[24];
             snprintf(key, sizeof(key), "alarm_%s_%s", ALARM_DAYS[d], KIND[k].suffix);
             const cfg_field_t *f = field_by_key(key);
@@ -398,8 +412,8 @@ void test_alarm_rows_in_alarm_group(void) {
         TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_ALARM, f->group, singles[i]);
         count++;
     }
-    TEST_ASSERT_EQUAL_INT(16, count);
-    TEST_ASSERT_EQUAL_INT(16, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_INT(28, count);
+    TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_ALARM));
     /* Art is a random pick at ring time, never a setting. */
     TEST_ASSERT_NULL(field_by_key("alarm_wd_art"));
 }
@@ -413,6 +427,14 @@ void test_alarm_set_paths_validate(void) {
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_we_time", "2460", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_hol_tone", tones_names[1], ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_hol_tone", "Kazoo", ack, sizeof(ack)));
+    /* The ramp: percent 0-200 (start and max) and 0-600 s, per day type. */
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_wd_vol_start", "0", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_we_vol_max", "200", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_hol_vol_start", "201", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_sum_vol_max", "201", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_sum_ramp", "600", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_wd_ramp", "0", ack, sizeof(ack))); /* 0 = no ramp */
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_we_ramp", "601", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "1", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "60", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_snooze_min", "0", ack, sizeof(ack)));
@@ -480,10 +502,16 @@ void test_alarm_entities_durable(void) {
         const char *key;
         const char *want; /* as rendered in the group's state document */
     } WANT[] = {
-        {"alarm_wd_on", "ON"},      {"alarm_wd_time", "545"}, {"alarm_wd_tone", "T1"},    {"alarm_we_on", "OFF"},
-        {"alarm_we_time", "830"},   {"alarm_we_tone", "T2"},  {"alarm_hol_on", "ON"},     {"alarm_hol_time", "915"},
-        {"alarm_hol_tone", "T3"},   {"alarm_sum_on", "OFF"},  {"alarm_sum_time", "1000"}, {"alarm_sum_tone", "T4"},
-        {"alarm_snooze_min", "12"}, {"alarm_ring_min", "4"},  {"alarm_rerings", "5"},     {"alarm_next", "715"},
+        {"alarm_wd_on", "ON"},      {"alarm_wd_time", "545"},      {"alarm_wd_tone", "T1"},
+        {"alarm_we_on", "OFF"},     {"alarm_we_time", "830"},      {"alarm_we_tone", "T2"},
+        {"alarm_hol_on", "ON"},     {"alarm_hol_time", "915"},     {"alarm_hol_tone", "T3"},
+        {"alarm_sum_on", "OFF"},    {"alarm_sum_time", "1000"},    {"alarm_sum_tone", "T4"},
+        {"alarm_snooze_min", "12"}, {"alarm_ring_min", "4"},       {"alarm_rerings", "5"},
+        {"alarm_next", "715"},      {"alarm_wd_vol_start", "11"},  {"alarm_wd_vol_max", "101"},
+        {"alarm_wd_ramp", "61"},    {"alarm_we_vol_start", "12"},  {"alarm_we_vol_max", "102"},
+        {"alarm_we_ramp", "62"},    {"alarm_hol_vol_start", "13"}, {"alarm_hol_vol_max", "103"},
+        {"alarm_hol_ramp", "63"},   {"alarm_sum_vol_start", "14"}, {"alarm_sum_vol_max", "104"},
+        {"alarm_sum_ramp", "64"},
     };
     const int n_want = (int)(sizeof(WANT) / sizeof(WANT[0]));
     TEST_ASSERT_EQUAL_INT(ha_config_group_field_count(CFG_GROUP_ALARM), n_want);
@@ -495,13 +523,13 @@ void test_alarm_entities_durable(void) {
     nvs_config_set_alarm_hol_on(1);
     nvs_config_set_alarm_sum_on(1);
 
-    char doc[600];
+    char doc[800];
     snprintf(doc, sizeof(doc),
              "{\"ver\":\"alarm1\",\"alarm\":{"
-             "\"wd\":{\"on\":true,\"t\":545,\"tone\":\"%s\"},"
-             "\"we\":{\"on\":false,\"t\":830,\"tone\":\"%s\"},"
-             "\"hol\":{\"on\":true,\"t\":915,\"tone\":\"%s\"},"
-             "\"sum\":{\"on\":false,\"t\":1000,\"tone\":\"%s\"},"
+             "\"wd\":{\"on\":true,\"t\":545,\"tone\":\"%s\",\"vs\":11,\"vm\":101,\"rmp\":61},"
+             "\"we\":{\"on\":false,\"t\":830,\"tone\":\"%s\",\"vs\":12,\"vm\":102,\"rmp\":62},"
+             "\"hol\":{\"on\":true,\"t\":915,\"tone\":\"%s\",\"vs\":13,\"vm\":103,\"rmp\":63},"
+             "\"sum\":{\"on\":false,\"t\":1000,\"tone\":\"%s\",\"vs\":14,\"vm\":104,\"rmp\":64},"
              "\"snz\":12,\"ring\":4,\"rr\":5,\"next\":715}}",
              tones_names[1], tones_names[2], tones_names[3], tones_names[4]);
     char ack[256];
@@ -575,7 +603,7 @@ void test_group_classification(void) {
             TEST_ASSERT_EQUAL_INT_MESSAGE(CFG_GROUP_TIMER, f->group, key);
         }
     }
-    TEST_ASSERT_EQUAL_INT(16, ha_config_group_field_count(CFG_GROUP_ALARM));
+    TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_ALARM));
     TEST_ASSERT_EQUAL_INT(10, ha_config_group_field_count(CFG_GROUP_GLOBAL));
     TEST_ASSERT_EQUAL_INT(28, ha_config_group_field_count(CFG_GROUP_TIMER));
 }
@@ -2716,15 +2744,19 @@ void test_chore_free_entities_need_the_discovery_schema_bump(void) {
    STATS_JSON_DISC_SCHEMA_VER.
 
    HA_CONFIG_SET_SLOTS is the other number the count feeds (ha_config.c
-   static-asserts count + 2 <= 60, so the headroom is 4 fields; the alarm
-   rows took it from 48). Do NOT raise it casually: it also sizes mqtt_ha.c's
+   static-asserts count + 2 <= 78, so the headroom is 10 fields at 66 rows;
+   the alarm rows took it from 48 to 60 and the ramp rows' task raised it
+   once more, to 78, to cover every later alarm phase's rows too). Do NOT
+   raise it casually: it also sizes mqtt_ha.c's
    set transport, which lives on the net_win task's window heap (152 B a
    slot, and window_mem_t's budget in mqtt_ha.c moves with it). */
 void test_config_registry_count_moves_with_the_discovery_schema(void) {
     int n = 0;
     (void)ha_config_fields(&n);
-    TEST_ASSERT_EQUAL_INT(54, n);
-    /* 27 with the registry count at 54: the sixteen alarm entities (four
+    TEST_ASSERT_EQUAL_INT(66, n);
+    /* 28 with the registry count at 66: the twelve per-day-type ramp rows
+       (start %, max %, ramp seconds, for each of the four day types).
+       27 with the registry count at 54: the sixteen alarm entities (four
        day types x on/time/tone, snooze, ring, re-rings, next override).
        26 with the registry count unchanged: the state topics were split per
        group, so every row's stat_t moved (no field added or removed).
@@ -2740,7 +2772,7 @@ void test_config_registry_count_moves_with_the_discovery_schema(void) {
        day_chores, and the battery's state_class), not editable fields —
        the mirror of v21, which moved this registry and left ENTITIES
        alone. test_stats_json's joint pin records that side. */
-    TEST_ASSERT_EQUAL_INT(27, STATS_JSON_DISC_SCHEMA_VER);
+    TEST_ASSERT_EQUAL_INT(28, STATS_JSON_DISC_SCHEMA_VER);
 }
 
 int main(void) {

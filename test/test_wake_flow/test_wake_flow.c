@@ -2138,6 +2138,18 @@ static int flow_al_next_at_sets; /* the tombstone must never be written by the w
     esp_err_t nvs_config_get_alarm_##d##_tone(uint16_t *o) { \
         *o = flow_al_tone[i];                                \
         return ESP_OK;                                       \
+    }                                                        \
+    esp_err_t nvs_config_get_alarm_##d##_vs(uint16_t *o) {   \
+        *o = NVS_DEFAULT_ALARM_VOL_START;                    \
+        return ESP_OK;                                       \
+    }                                                        \
+    esp_err_t nvs_config_get_alarm_##d##_vm(uint16_t *o) {   \
+        *o = NVS_DEFAULT_ALARM_VOL_MAX;                      \
+        return ESP_OK;                                       \
+    }                                                        \
+    esp_err_t nvs_config_get_alarm_##d##_rmp(uint16_t *o) {  \
+        *o = NVS_DEFAULT_ALARM_RAMP_S;                       \
+        return ESP_OK;                                       \
     }
 FLOW_AL_DAY(wd, 0)
 FLOW_AL_DAY(we, 1)

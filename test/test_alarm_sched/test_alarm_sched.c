@@ -296,6 +296,23 @@ void test_load_clamps_corrupt_values(void) {
     TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_RING_HI, c.ring_min);
 }
 
+void test_load_clamps_corrupt_ramp(void) {
+    nvs_config_set_alarm_wd_vs(500);
+    nvs_config_set_alarm_we_vm(65535);
+    nvs_config_set_alarm_hol_rmp(9999);
+    alarm_cfg_t c;
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_VOL_HI, c.day[DAY_WEEKDAY].vol_start);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_VOL_HI, c.day[DAY_WEEKEND].vol_max);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_RAMP_HI, c.day[DAY_HOLIDAY].ramp_s);
+    /* A start above the max is stored as is; the ramp curve clamps it. */
+    nvs_config_set_alarm_sum_vs(180);
+    nvs_config_set_alarm_sum_vm(100);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(180, c.day[DAY_SUMMER].vol_start);
+    TEST_ASSERT_EQUAL_UINT16(100, c.day[DAY_SUMMER].vol_max);
+}
+
 void test_midnight_alarm_in_horizon(void) {
     alarm_cfg_t c = cfg_weekday_645();
     c.day[DAY_WEEKDAY].hhmm = 0; /* 00:00 is a valid alarm time */
@@ -310,6 +327,9 @@ void test_load_defaults_and_values(void) {
         TEST_ASSERT_FALSE(c.day[i].on);
         TEST_ASSERT_EQUAL_UINT16(700, c.day[i].hhmm);
         TEST_ASSERT_EQUAL_UINT8(TONE_MARIMBA, c.day[i].tone);
+        TEST_ASSERT_EQUAL_UINT16(10, c.day[i].vol_start);
+        TEST_ASSERT_EQUAL_UINT16(150, c.day[i].vol_max);
+        TEST_ASSERT_EQUAL_UINT16(60, c.day[i].ramp_s);
     }
     TEST_ASSERT_EQUAL_UINT16(9, c.snooze_min);
     TEST_ASSERT_EQUAL_UINT16(2, c.ring_min);
@@ -319,9 +339,15 @@ void test_load_defaults_and_values(void) {
     nvs_config_set_alarm_hol_on(1);
     nvs_config_set_alarm_hol_time(1015);
     nvs_config_set_alarm_sum_tone(TONE_GRANVALS);
+    nvs_config_set_alarm_hol_vs(30);
+    nvs_config_set_alarm_hol_vm(120);
+    nvs_config_set_alarm_hol_rmp(90);
     nvs_config_set_alarm_snooze_min(5);
     nvs_config_set_alarm_next_at(1800000000u);
     alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(30, c.day[DAY_HOLIDAY].vol_start);
+    TEST_ASSERT_EQUAL_UINT16(120, c.day[DAY_HOLIDAY].vol_max);
+    TEST_ASSERT_EQUAL_UINT16(90, c.day[DAY_HOLIDAY].ramp_s);
     TEST_ASSERT_TRUE(c.day[DAY_HOLIDAY].on);
     TEST_ASSERT_EQUAL_UINT16(1015, c.day[DAY_HOLIDAY].hhmm);
     TEST_ASSERT_EQUAL_UINT8(TONE_GRANVALS, c.day[DAY_SUMMER].tone);
@@ -354,6 +380,7 @@ int main(void) {
     RUN_TEST(test_set_override_reports_a_failed_write);
     RUN_TEST(test_set_override_refused_on_an_implausible_clock);
     RUN_TEST(test_load_clamps_corrupt_values);
+    RUN_TEST(test_load_clamps_corrupt_ramp);
     RUN_TEST(test_midnight_alarm_in_horizon);
     RUN_TEST(test_load_defaults_and_values);
     return UNITY_END();

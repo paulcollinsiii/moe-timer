@@ -401,14 +401,26 @@ sections:
             - binary_sensor.magtag_1a0a5c_chore_2
             - binary_sensor.magtag_1a0a5c_chore_3
             - binary_sensor.magtag_1a0a5c_screen_break
+            - number.magtag_1a0a5c_alarm_hol_ramp
             - number.magtag_1a0a5c_alarm_hol_time
+            - number.magtag_1a0a5c_alarm_hol_vol_max
+            - number.magtag_1a0a5c_alarm_hol_vol_start
             - number.magtag_1a0a5c_alarm_next
             - number.magtag_1a0a5c_alarm_rerings
             - number.magtag_1a0a5c_alarm_ring_min
             - number.magtag_1a0a5c_alarm_snooze_min
+            - number.magtag_1a0a5c_alarm_sum_ramp
             - number.magtag_1a0a5c_alarm_sum_time
+            - number.magtag_1a0a5c_alarm_sum_vol_max
+            - number.magtag_1a0a5c_alarm_sum_vol_start
+            - number.magtag_1a0a5c_alarm_wd_ramp
             - number.magtag_1a0a5c_alarm_wd_time
+            - number.magtag_1a0a5c_alarm_wd_vol_max
+            - number.magtag_1a0a5c_alarm_wd_vol_start
+            - number.magtag_1a0a5c_alarm_we_ramp
             - number.magtag_1a0a5c_alarm_we_time
+            - number.magtag_1a0a5c_alarm_we_vol_max
+            - number.magtag_1a0a5c_alarm_we_vol_start
             - number.magtag_1a0a5c_alert_volume
             - number.magtag_1a0a5c_bedtime
             - number.magtag_1a0a5c_break_duration_min
@@ -712,7 +724,7 @@ class TestCoverage(unittest.TestCase):
             args = g._split_top(re.match(r"^\w+\((.*)\)$", row, re.S).group(1))
             if args[-1].strip() == "CFG_GROUP_ALARM":
                 alarm_rows.add(g._c_string(args[0], {}))
-        self.assertEqual(len(alarm_rows), 16)
+        self.assertEqual(len(alarm_rows), 28)
         self.assertEqual(set(g.ALARM_KEYS), alarm_rows)
 
     def test_chore_flags_are_left_out_with_a_true_reason(self):

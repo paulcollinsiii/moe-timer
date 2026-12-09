@@ -107,7 +107,8 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    select's own list: its default "Off" is the SHORTEST, "Zelda secret" the
    longest), and every string field maxed AND filled with characters the
    escaper doubles. After it the per-group maxima are 469 B
-   (global) and 725 B (timer); phase 1 adds the alarm group at 404 B.
+   (global) and 725 B (timer); the alarm group is 706 B (28 rows, after phase
+   2's ramp rows; 404 B at phase 1's 16).
 
    The value stays 1536 — it was raised from 1280 when 116 B proved to be
    less than one more string field, and the alarm group will fill part of
@@ -129,8 +130,15 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    spoken for and 4 are margin: 60 is the smallest round figure that keeps the
    assert's margin at the 4 the last growth left). Each slot is 152 B of
    window heap, so this cost 1824 B; mqtt_ha.c's window_mem_t budget moved
-   with it. */
-#define HA_CONFIG_SET_SLOTS 60
+   with it.
+
+   60 -> 78 with the alarm clock's later phases (alarm-clock phase 2, once,
+   so no later phase edits it): the twelve ramp rows take the registry to 66
+   and the settable rows still to come (the LED color and level, the pre-alarm
+   lead, the charge-nag threshold and chirp interval) to 71, so 73 slots are
+   spoken for and 5 are margin. 18 * 152 = 2736 B more of sets[]; mqtt_ha.c's
+   window_mem_t budget moved with it. */
+#define HA_CONFIG_SET_SLOTS 78
 
 const cfg_field_t *ha_config_fields(int *count);
 /* Validate `value` (a string from MQTT) for `key` and persist via the

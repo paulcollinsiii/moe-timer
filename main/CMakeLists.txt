@@ -143,6 +143,7 @@ idf_component_register(
         "sleep_plan.c"
         "alarm_sched.c"
         "alarm_ring.c"
+        "alarm_ramp.c"
         "lock_gate.c"
         "chores.c"
         "chore_store.c"

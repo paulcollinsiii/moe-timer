@@ -156,12 +156,12 @@ static void apply_bool(const cJSON *root, const char *field, esp_err_t (*setter)
 }
 
 /* ---- the "alarm" object ----------------------------------------------------
-   "alarm":{"wd":{"on":true,"t":645,"tone":"Marimba arpeggio"},
+   "alarm":{"wd":{"on":true,"t":645,"tone":"Marimba arpeggio","vs":10,"vm":150,"rmp":60},
             "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"next":0}
    Every key is optional and absent means unchanged. A bad value is named by
    its dotted path in the ack ("alarm.wd.t"), via a scratch accumulator: the
    shared apply_* helpers name a failure by the key they looked up, which here
-   is the bare "t", not the path. These are the document side of the sixteen
+   is the bare "t", not the path. These are the document side of the twenty-eight
    alarm entities in ha_config.c (the durability rule). There is no art key:
    the ringing screen's art is a random pick, not a setting.
 
@@ -189,13 +189,28 @@ typedef struct {
     esp_err_t (*set_on)(uint16_t);
     esp_err_t (*set_time)(uint16_t);
     esp_err_t (*set_tone)(uint16_t);
+    esp_err_t (*set_vs)(uint16_t);
+    esp_err_t (*set_vm)(uint16_t);
+    esp_err_t (*set_rmp)(uint16_t);
 } alarm_day_setters_t;
 
+/* The ramp keys of a day object, in the order of alarm_day_setters_t. */
+static const struct {
+    const char *key;
+    int hi;
+} k_alarm_ramp[] = {{"vs", CFG_BOUND_ALARM_VOL_HI}, {"vm", CFG_BOUND_ALARM_VOL_HI}, {"rmp", CFG_BOUND_ALARM_RAMP_HI}};
+#define K_ALARM_RAMP_N (sizeof(k_alarm_ramp) / sizeof(k_alarm_ramp[0]))
+
+#define ALARM_DAY(k, d)                                                                                     \
+    {                                                                                                       \
+        k, nvs_config_set_alarm_##d##_on, nvs_config_set_alarm_##d##_time, nvs_config_set_alarm_##d##_tone, \
+            nvs_config_set_alarm_##d##_vs, nvs_config_set_alarm_##d##_vm, nvs_config_set_alarm_##d##_rmp    \
+    }
 static const alarm_day_setters_t k_alarm_days[] = {
-    {"wd", nvs_config_set_alarm_wd_on, nvs_config_set_alarm_wd_time, nvs_config_set_alarm_wd_tone},
-    {"we", nvs_config_set_alarm_we_on, nvs_config_set_alarm_we_time, nvs_config_set_alarm_we_tone},
-    {"hol", nvs_config_set_alarm_hol_on, nvs_config_set_alarm_hol_time, nvs_config_set_alarm_hol_tone},
-    {"sum", nvs_config_set_alarm_sum_on, nvs_config_set_alarm_sum_time, nvs_config_set_alarm_sum_tone},
+    ALARM_DAY("wd", wd),
+    ALARM_DAY("we", we),
+    ALARM_DAY("hol", hol),
+    ALARM_DAY("sum", sum),
 };
 
 /* Name `leaf` (under day `day`, or directly under "alarm" when day is NULL)
@@ -242,6 +257,13 @@ static bool alarm_day_valid(const cJSON *day, const char *key, err_acc_t *e) {
         err_path(e, key, "tone");
         ok = false;
     }
+    for (size_t i = 0; i < K_ALARM_RAMP_N; i++) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(day, k_alarm_ramp[i].key);
+        if (v != NULL && (!cJSON_IsNumber(v) || v->valuedouble < 0 || v->valuedouble > k_alarm_ramp[i].hi)) {
+            err_path(e, key, k_alarm_ramp[i].key);
+            ok = false;
+        }
+    }
     return ok;
 }
 
@@ -275,6 +297,12 @@ static void apply_alarm(const cJSON *root, err_acc_t *e) {
         s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
         apply_enum(day, "tone", tones_names, TONE_COUNT, d->set_tone, &s);
         err_alarm(e, &s, d->key, "tone");
+        esp_err_t (*const set[K_ALARM_RAMP_N])(uint16_t) = {d->set_vs, d->set_vm, d->set_rmp};
+        for (size_t r = 0; r < K_ALARM_RAMP_N; r++) {
+            s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
+            apply_u16(day, k_alarm_ramp[r].key, 0, k_alarm_ramp[r].hi, set[r], &s);
+            err_alarm(e, &s, d->key, k_alarm_ramp[r].key);
+        }
     }
     static const struct {
         const char *key;

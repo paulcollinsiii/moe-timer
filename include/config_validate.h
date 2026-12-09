@@ -233,6 +233,10 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 #define CFG_BOUND_ALARM_RING_LO 1
 #define CFG_BOUND_ALARM_RING_HI 30
 #define CFG_BOUND_ALARM_RERINGS_HI 10
+/* The ramp, per day type: start and max percent (0 to TONES_VOLUME_MAX, which
+   alarm_sched.c asserts) and ramp seconds (0 = no ramp, max from the first note). */
+#define CFG_BOUND_ALARM_VOL_HI 200
+#define CFG_BOUND_ALARM_RAMP_HI 600
 #define CFG_BOUND_NAME_MAX 32
 #define CFG_BOUND_TZ_MAX 48
 /* OTA manifest endpoint buffer (127 usable chars). Sized for a real

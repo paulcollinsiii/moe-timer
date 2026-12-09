@@ -108,14 +108,21 @@ esp_err_t nvs_config_get_alert_volume(uint16_t *out);
 esp_err_t nvs_config_set_alert_volume(uint16_t pct);
 
 /* Alarm clock. Per day type <d> in wd, we, hol, sum: _on (0/1), _time (HHMM),
-   _tone (tone_id_t index). */
+   _tone (tone_id_t index), and the volume ramp: _vs (start %), _vm (max %),
+   _rmp (ramp seconds). */
 #define NVS_CONFIG_ALARM_DAY_DECL(d)                          \
     esp_err_t nvs_config_get_alarm_##d##_on(uint16_t *out);   \
     esp_err_t nvs_config_set_alarm_##d##_on(uint16_t v);      \
     esp_err_t nvs_config_get_alarm_##d##_time(uint16_t *out); \
     esp_err_t nvs_config_set_alarm_##d##_time(uint16_t v);    \
     esp_err_t nvs_config_get_alarm_##d##_tone(uint16_t *out); \
-    esp_err_t nvs_config_set_alarm_##d##_tone(uint16_t v)
+    esp_err_t nvs_config_set_alarm_##d##_tone(uint16_t v);    \
+    esp_err_t nvs_config_get_alarm_##d##_vs(uint16_t *out);   \
+    esp_err_t nvs_config_set_alarm_##d##_vs(uint16_t v);      \
+    esp_err_t nvs_config_get_alarm_##d##_vm(uint16_t *out);   \
+    esp_err_t nvs_config_set_alarm_##d##_vm(uint16_t v);      \
+    esp_err_t nvs_config_get_alarm_##d##_rmp(uint16_t *out);  \
+    esp_err_t nvs_config_set_alarm_##d##_rmp(uint16_t v)
 NVS_CONFIG_ALARM_DAY_DECL(wd);
 NVS_CONFIG_ALARM_DAY_DECL(we);
 NVS_CONFIG_ALARM_DAY_DECL(hol);

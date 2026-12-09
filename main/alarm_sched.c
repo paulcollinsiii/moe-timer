@@ -17,27 +17,47 @@ static uint16_t clamp_u16(uint16_t v, uint16_t lo, uint16_t hi) {
    failed read leaves that field at its default. A corrupt stored value is
    clamped to the config bounds (an unusable hhmm or tone falls back to its
    default) so it cannot give a zero-length snooze or ring. */
-static void load_day(alarm_day_cfg_t *d, esp_err_t (*on)(uint16_t *), esp_err_t (*t)(uint16_t *),
-                     esp_err_t (*tone)(uint16_t *)) {
+typedef struct {
+    esp_err_t (*on)(uint16_t *);
+    esp_err_t (*time)(uint16_t *);
+    esp_err_t (*tone)(uint16_t *);
+    esp_err_t (*vs)(uint16_t *);
+    esp_err_t (*vm)(uint16_t *);
+    esp_err_t (*rmp)(uint16_t *);
+} day_getters_t;
+
+_Static_assert(CFG_BOUND_ALARM_VOL_HI == TONES_VOLUME_MAX, "the ramp bound is the loudest the player can render");
+
+static void load_day(alarm_day_cfg_t *d, const day_getters_t *g) {
     uint16_t v = 0;
-    on(&v);
+    g->on(&v);
     d->on = v != 0;
-    t(&v);
+    g->time(&v);
     d->hhmm = (v / 100 <= 23 && v % 100 <= 59) ? v : NVS_DEFAULT_ALARM_TIME;
-    tone(&v);
+    g->tone(&v);
     d->tone = v < TONE_COUNT ? (uint8_t)v : (uint8_t)NVS_DEFAULT_ALARM_TONE;
+    g->vs(&v);
+    d->vol_start = clamp_u16(v, 0, CFG_BOUND_ALARM_VOL_HI);
+    g->vm(&v);
+    d->vol_max = clamp_u16(v, 0, CFG_BOUND_ALARM_VOL_HI);
+    g->rmp(&v);
+    d->ramp_s = clamp_u16(v, 0, CFG_BOUND_ALARM_RAMP_HI);
 }
+
+#define DAY_GETTERS(d)                                                                                   \
+    {                                                                                                    \
+        nvs_config_get_alarm_##d##_on, nvs_config_get_alarm_##d##_time, nvs_config_get_alarm_##d##_tone, \
+            nvs_config_get_alarm_##d##_vs, nvs_config_get_alarm_##d##_vm, nvs_config_get_alarm_##d##_rmp \
+    }
 
 void alarm_cfg_load(alarm_cfg_t *out) {
     memset(out, 0, sizeof *out);
-    load_day(&out->day[DAY_WEEKDAY], nvs_config_get_alarm_wd_on, nvs_config_get_alarm_wd_time,
-             nvs_config_get_alarm_wd_tone);
-    load_day(&out->day[DAY_WEEKEND], nvs_config_get_alarm_we_on, nvs_config_get_alarm_we_time,
-             nvs_config_get_alarm_we_tone);
-    load_day(&out->day[DAY_HOLIDAY], nvs_config_get_alarm_hol_on, nvs_config_get_alarm_hol_time,
-             nvs_config_get_alarm_hol_tone);
-    load_day(&out->day[DAY_SUMMER], nvs_config_get_alarm_sum_on, nvs_config_get_alarm_sum_time,
-             nvs_config_get_alarm_sum_tone);
+    static const day_getters_t wd = DAY_GETTERS(wd), we = DAY_GETTERS(we), hol = DAY_GETTERS(hol),
+                               sum = DAY_GETTERS(sum);
+    load_day(&out->day[DAY_WEEKDAY], &wd);
+    load_day(&out->day[DAY_WEEKEND], &we);
+    load_day(&out->day[DAY_HOLIDAY], &hol);
+    load_day(&out->day[DAY_SUMMER], &sum);
     nvs_config_get_alarm_snooze_min(&out->snooze_min);
     nvs_config_get_alarm_ring_min(&out->ring_min);
     nvs_config_get_alarm_rerings(&out->rerings);

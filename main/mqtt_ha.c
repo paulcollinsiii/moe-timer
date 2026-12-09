@@ -136,6 +136,12 @@ typedef struct {
    budget had before, give or take). That is peak heap for the window with the
    radio up, on top of the esp-mqtt buffers below.
 
+   RAISED AGAIN 15616 -> 18432 (alarm-clock phase 2): HA_CONFIG_SET_SLOTS went
+   from 60 to 78 (the twelve ramp rows, and the slots the later alarm phases
+   will fill), 18 * 152 = 2736 B more of sets[], so the sum is now 128 + 1280
+   + 256 + 1536 + 2560 + 256 + 96 + 96 + 78*152 = 18064 B, which leaves 368 B
+   under 18432. Peak delta for this change is 2736 B on top of the above.
+
    THE ASSERT CANNOT SEE THE WHOLE COST, so the rest is written down here.
    The same change also grows esp-mqtt's own receive buffer: .buffer.size
    goes from the 1024 B library default to CONFIG_BUF_MAX +
@@ -160,7 +166,7 @@ typedef struct {
    either way: the calloc below is checked and logs its size, and a failed
    in_buffer malloc makes esp_mqtt_client_init return NULL, which is
    checked too. */
-_Static_assert(sizeof(window_mem_t) <= 15616, "window_mem_t outgrew its per-window heap budget");
+_Static_assert(sizeof(window_mem_t) <= 18432, "window_mem_t outgrew its per-window heap budget");
 /* config_apply.h says callers must not pass less than CONFIG_ACK_MIN; this
    is the only caller, and it was exactly 256 by coincidence. */
 _Static_assert(sizeof(((window_mem_t *)0)->ack) >= CONFIG_ACK_MIN, "ack buffer is below CONFIG_ACK_MIN");

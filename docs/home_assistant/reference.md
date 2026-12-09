@@ -16,7 +16,7 @@ address in hex (for example `magtag-1a0a5c`).
 | `magtag/<id>/summary` | device → HA | yes | The finished day's totals, at the first window after midnight ([Dashboard](dashboard.md#graphs-and-statistics)). |
 | `magtag/<id>/cfg` | device → HA | yes | The global settings' current values, every window. The controls show it. |
 | `magtag/<id>/cfg_timer` | device → HA | yes | The timer settings' current values, every window. |
-| `magtag/<id>/cfg_alarm` | device → HA | yes | The alarm settings' current values, every window. The sixteen alarm controls show it. |
+| `magtag/<id>/cfg_alarm` | device → HA | yes | The alarm settings' current values, every window. The twenty-eight alarm controls show it. |
 | `magtag/<id>/act` | device → HA | yes | Screen adjust and Find my timer state. |
 | `magtag/<id>/config_ack` | device → HA | yes | The result of the last bulk document applied ([Troubleshooting](troubleshooting.md#a-document-did-not-take)). |
 | `magtag/<id>/event` | device → HA | no | The result of a raw command. |
@@ -75,7 +75,7 @@ rest are Diagnostic.
 
 **Configuration**: every control in [Configuring](configuring.md#the-controls),
 whose table gives each key, plus `screen_bonus` (Screen adjust (min) today).
-The sixteen alarm controls (`alarm_wd_on` … `alarm_next`, for the
+The twenty-eight alarm controls (`alarm_wd_on` … `alarm_next`, for the
 [alarm clock](../behavior/alarm_clock.md)) show their values from the
 `cfg_alarm` topic. `alarm_next` is a one-shot override: it returns to 0 once the
 override is used, and 0 means none.

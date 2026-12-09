@@ -1241,13 +1241,19 @@ void test_a_full_chore_document_applies_whole(void) {
 static void alarm_defaults_expected(void) {
     uint16_t v;
     uint32_t at;
-#define EXPECT_DAY(d)                    \
-    nvs_config_get_alarm_##d##_on(&v);   \
-    TEST_ASSERT_EQUAL_UINT16(0, v);      \
-    nvs_config_get_alarm_##d##_time(&v); \
-    TEST_ASSERT_EQUAL_UINT16(700, v);    \
-    nvs_config_get_alarm_##d##_tone(&v); \
-    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TONE, v)
+#define EXPECT_DAY(d)                                         \
+    nvs_config_get_alarm_##d##_on(&v);                        \
+    TEST_ASSERT_EQUAL_UINT16(0, v);                           \
+    nvs_config_get_alarm_##d##_time(&v);                      \
+    TEST_ASSERT_EQUAL_UINT16(700, v);                         \
+    nvs_config_get_alarm_##d##_tone(&v);                      \
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TONE, v);      \
+    nvs_config_get_alarm_##d##_vs(&v);                        \
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_VOL_START, v); \
+    nvs_config_get_alarm_##d##_vm(&v);                        \
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_VOL_MAX, v);   \
+    nvs_config_get_alarm_##d##_rmp(&v);                       \
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_RAMP_S, v)
     EXPECT_DAY(wd);
     EXPECT_DAY(we);
     EXPECT_DAY(hol);
@@ -1302,6 +1308,45 @@ void test_alarm_doc_bad_day_object_applies_nothing_of_that_day(void) {
     TEST_ASSERT_EQUAL_UINT16(1, v);
     nvs_config_get_alarm_ring_min(&v);
     TEST_ASSERT_EQUAL_UINT16(5, v);
+}
+
+/* The per-type ramp keys: "vs", "vm" and "rmp" in each day object, stored per
+   day type and bounded like the entities (0-200, 0-200, 0-600). */
+void test_alarm_doc_ramp_applies_per_day(void) {
+    char ack[CONFIG_ACK_MIN];
+    apply(
+        "{\"ver\":\"r1\",\"alarm\":{\"wd\":{\"vs\":20,\"vm\":200,\"rmp\":600},\"hol\":{\"vs\":0,\"vm\":0,\"rmp\":0}}}",
+        ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
+    uint16_t v;
+    nvs_config_get_alarm_wd_vs(&v);
+    TEST_ASSERT_EQUAL_UINT16(20, v);
+    nvs_config_get_alarm_wd_vm(&v);
+    TEST_ASSERT_EQUAL_UINT16(200, v);
+    nvs_config_get_alarm_wd_rmp(&v);
+    TEST_ASSERT_EQUAL_UINT16(600, v);
+    nvs_config_get_alarm_hol_rmp(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    nvs_config_get_alarm_we_vm(&v); /* a day the document did not name */
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_VOL_MAX, v);
+}
+
+/* A bad ramp field refuses the whole day object, like a bad "t": the good
+   fields beside it are not applied, and only the bad one is named. */
+void test_alarm_doc_bad_ramp_field_refuses_the_day(void) {
+    char ack[CONFIG_ACK_MIN];
+    apply(
+        "{\"ver\":\"r2\",\"alarm\":{\"wd\":{\"on\":true,\"vs\":201,\"vm\":100,\"rmp\":601},"
+        "\"we\":{\"vm\":\"loud\",\"rmp\":-1,\"vs\":50}}}",
+        ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.wd.vs\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.wd.rmp\""), ack);
+    TEST_ASSERT_NULL_MESSAGE(strstr(ack, "\"alarm.wd.vm\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.we.vm\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.we.rmp\""), ack);
+    TEST_ASSERT_NULL_MESSAGE(strstr(ack, "\"alarm.we.vs\""), ack);
+    alarm_defaults_expected(); /* nothing of either day was written */
 }
 
 /* The override needs a plausible clock to resolve; without one the document
@@ -1486,7 +1531,8 @@ static size_t build_worst_case_document(void) {
     wc_cat("\"alarm\":{");
     static const char *const alarm_days[] = {"wd", "we", "hol", "sum"};
     for (size_t i = 0; i < sizeof(alarm_days) / sizeof(alarm_days[0]); i++) {
-        snprintf(kv, sizeof(kv), "\"%s\":{\"on\":false,\"t\":2359,\"tone\":\"%s\"},", alarm_days[i], tone);
+        snprintf(kv, sizeof(kv), "\"%s\":{\"on\":false,\"t\":2359,\"tone\":\"%s\",\"vs\":%d,\"vm\":%d,\"rmp\":%d},",
+                 alarm_days[i], tone, CFG_BOUND_ALARM_VOL_HI, CFG_BOUND_ALARM_VOL_HI, CFG_BOUND_ALARM_RAMP_HI);
         wc_cat(kv);
     }
     snprintf(kv, sizeof(kv), "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"next\":2359},", CFG_BOUND_ALARM_SNOOZE_HI,
@@ -1660,6 +1706,8 @@ int main(void) {
     RUN_TEST(test_a_full_chore_document_applies_whole);
     RUN_TEST(test_alarm_doc_rejects_bad_hhmm_names_path);
     RUN_TEST(test_alarm_doc_bad_day_object_applies_nothing_of_that_day);
+    RUN_TEST(test_alarm_doc_ramp_applies_per_day);
+    RUN_TEST(test_alarm_doc_bad_ramp_field_refuses_the_day);
     RUN_TEST(test_alarm_doc_next_refused_on_an_implausible_clock);
     RUN_TEST(test_alarm_doc_names_wrong_types_and_shapes);
     RUN_TEST(test_alarm_doc_absent_keys_unchanged);

@@ -412,8 +412,13 @@ typedef struct {
         tone>, alarm_snooze_min, alarm_ring_min, alarm_rerings,
         alarm_next), ha_config REGISTRY rows 38 -> 54 on the cfg_alarm topic,
         so ENTITIES does not move. Until a device republishes at v27, HA does
-        not know the controls exist. */
-#define STATS_JSON_DISC_SCHEMA_VER 27
+        not know the controls exist.
+
+   v28: + the twelve alarm ramp controls (alarm_<wd|we|hol|sum>_<vol_start|
+        vol_max|ramp>), ha_config REGISTRY rows 54 -> 66 on the cfg_alarm
+        topic, so ENTITIES does not move. Until a device republishes at v28,
+        HA does not know the controls exist. */
+#define STATS_JSON_DISC_SCHEMA_VER 28
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).
    Named here because stats_json_stat is what can outgrow it, and a stat

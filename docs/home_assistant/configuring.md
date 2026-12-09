@@ -56,7 +56,9 @@ value until the device applies the new one.
 | OTA check on sync | `ota_on_sync` | on / off | |
 | Weekday / Weekend / Holiday / Summer alarm | `alarm_wd_on`, `alarm_we_on`, `alarm_hol_on`, `alarm_sum_on` | on / off | Each day type has its own alarm, off by default. The day type is the one the timer uses (holiday, then weekend, then summer, then weekday). |
 | … alarm time (HHMM) | `alarm_wd_time`, `alarm_we_time`, `alarm_hol_time`, `alarm_sum_time` | a real time, 0–2359 | Default 0700. |
-| … alarm tone | `alarm_wd_tone`, `alarm_we_tone`, `alarm_hol_tone`, `alarm_sum_tone` | the same tones as the Expiry tone | Plays at **Alert volume**: phase 1 has no separate alarm volume. |
+| … alarm tone | `alarm_wd_tone`, `alarm_we_tone`, `alarm_hol_tone`, `alarm_sum_tone` | the same tones as the Expiry tone | Plays at **Alert volume** until the ramp below is wired into the player. |
+| … alarm start volume / max volume | `alarm_wd_vol_start`, `alarm_wd_vol_max`, and the same for `we`, `hol`, `sum` | 0–200 % | Where the alarm's volume ramp begins and where it settles. Defaults 10 and 150. A start above the max is held at the max. Stored now; the player does not apply it yet. |
+| … alarm ramp time | `alarm_wd_ramp`, `alarm_we_ramp`, `alarm_hol_ramp`, `alarm_sum_ramp` | 0–600 s | How long the volume takes to climb from start to max. Default 60. **0 means no ramp** (max from the first note). A ramp longer than the ring time never reaches max. |
 | Alarm snooze | `alarm_snooze_min` | 1–60 min | Default 9. |
 | Alarm ring time | `alarm_ring_min` | 1–30 min | How long one ring lasts before it counts as unattended. Default 2. |
 | Alarm re-rings | `alarm_rerings` | 0–10 | How many unattended rings in a row are repeated before the alarm counts as missed. Default 3. A manual snooze resets the count. |
@@ -228,14 +230,16 @@ document states also survives anything that wipes the stored table.
 optional and an absent one leaves the stored value alone:
 
 ```json
-"alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio"},
+"alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio",
+                 "vs": 10, "vm": 150, "rmp": 60},
           "we": {…}, "hol": {…}, "sum": {…},
           "snz": 9, "ring": 2, "rr": 3, "next": 0}
 ```
 
 - **`wd`, `we`, `hol`, `sum`** are the four day types. In each, `on` is a JSON
   `true` or `false`, `t` is the time as an HHMM number (`645` is 06:45), `tone`
-  is the tone's name exactly as the control's option. A day object is one
+  is the tone's name exactly as the control's option, and `vs`, `vm` and
+  `rmp` are the ramp's start % and max % (0–200) and its seconds (0–600). A day object is one
   unit: if any field in it is bad, the whole object is refused (nothing of
   that day is written, so a bad `t` cannot switch the day on at its old time)
   and each bad field is named in the ack. The other days still apply.

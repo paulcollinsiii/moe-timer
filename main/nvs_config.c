@@ -298,10 +298,13 @@ esp_err_t nvs_config_set_alert_volume(uint16_t pct) {
         return hal_nvs_write_u16(key, v);                  \
     }
 
-#define ALARM_DAY_ACCESSORS(d, D)                                                   \
-    ALARM_U16_ACCESSORS(d##_on, NVS_KEY_ALARM_##D##_ON, NVS_DEFAULT_ALARM_ON)       \
-    ALARM_U16_ACCESSORS(d##_time, NVS_KEY_ALARM_##D##_TIME, NVS_DEFAULT_ALARM_TIME) \
-    ALARM_U16_ACCESSORS(d##_tone, NVS_KEY_ALARM_##D##_TONE, NVS_DEFAULT_ALARM_TONE)
+#define ALARM_DAY_ACCESSORS(d, D)                                                    \
+    ALARM_U16_ACCESSORS(d##_on, NVS_KEY_ALARM_##D##_ON, NVS_DEFAULT_ALARM_ON)        \
+    ALARM_U16_ACCESSORS(d##_time, NVS_KEY_ALARM_##D##_TIME, NVS_DEFAULT_ALARM_TIME)  \
+    ALARM_U16_ACCESSORS(d##_tone, NVS_KEY_ALARM_##D##_TONE, NVS_DEFAULT_ALARM_TONE)  \
+    ALARM_U16_ACCESSORS(d##_vs, NVS_KEY_ALARM_##D##_VS, NVS_DEFAULT_ALARM_VOL_START) \
+    ALARM_U16_ACCESSORS(d##_vm, NVS_KEY_ALARM_##D##_VM, NVS_DEFAULT_ALARM_VOL_MAX)   \
+    ALARM_U16_ACCESSORS(d##_rmp, NVS_KEY_ALARM_##D##_RMP, NVS_DEFAULT_ALARM_RAMP_S)
 
 ALARM_DAY_ACCESSORS(wd, WD)
 ALARM_DAY_ACCESSORS(we, WE)

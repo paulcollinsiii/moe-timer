@@ -228,6 +228,16 @@ void test_alarm_defaults(void) {
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_tone(&v));
     TEST_ASSERT_EQUAL_UINT16(TONE_MARIMBA, v);
 
+    /* Ramp: start 10, max 150, 60 s, per day type. */
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_vs(&v));
+    TEST_ASSERT_EQUAL_UINT16(10, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_vm(&v));
+    TEST_ASSERT_EQUAL_UINT16(150, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_rmp(&v));
+    TEST_ASSERT_EQUAL_UINT16(60, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_vs(&v));
+    TEST_ASSERT_EQUAL_UINT16(10, v);
+
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_snooze_min(&v));
     TEST_ASSERT_EQUAL_UINT16(9, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_ring_min(&v));
@@ -252,6 +262,15 @@ void test_alarm_roundtrip(void) {
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_we_tone(3));
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_tone(&v));
     TEST_ASSERT_EQUAL_UINT16(3, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_hol_vs(25));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_vs(&v));
+    TEST_ASSERT_EQUAL_UINT16(25, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_wd_vm(200));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_vm(&v));
+    TEST_ASSERT_EQUAL_UINT16(200, v);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_sum_rmp(600));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_rmp(&v));
+    TEST_ASSERT_EQUAL_UINT16(600, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_snooze_min(20));
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_snooze_min(&v));
     TEST_ASSERT_EQUAL_UINT16(20, v);
@@ -275,7 +294,10 @@ void test_alarm_keys_fit_nvs_and_are_distinct(void) {
         NVS_KEY_ALARM_WE_TIME,  NVS_KEY_ALARM_WE_TONE, NVS_KEY_ALARM_HOL_ON,   NVS_KEY_ALARM_HOL_TIME,
         NVS_KEY_ALARM_HOL_TONE, NVS_KEY_ALARM_SUM_ON,  NVS_KEY_ALARM_SUM_TIME, NVS_KEY_ALARM_SUM_TONE,
         NVS_KEY_ALARM_SNOOZE,   NVS_KEY_ALARM_RING,    NVS_KEY_ALARM_RERINGS,  NVS_KEY_ALARM_NEXT,
-        NVS_KEY_ALARM_NEXT_AT,
+        NVS_KEY_ALARM_NEXT_AT,  NVS_KEY_ALARM_WD_VS,   NVS_KEY_ALARM_WD_VM,    NVS_KEY_ALARM_WD_RMP,
+        NVS_KEY_ALARM_WE_VS,    NVS_KEY_ALARM_WE_VM,   NVS_KEY_ALARM_WE_RMP,   NVS_KEY_ALARM_HOL_VS,
+        NVS_KEY_ALARM_HOL_VM,   NVS_KEY_ALARM_HOL_RMP, NVS_KEY_ALARM_SUM_VS,   NVS_KEY_ALARM_SUM_VM,
+        NVS_KEY_ALARM_SUM_RMP,
     };
     size_t n = sizeof keys / sizeof keys[0];
     for (size_t i = 0; i < n; i++) {
