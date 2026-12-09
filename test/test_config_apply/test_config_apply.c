@@ -223,6 +223,21 @@ void test_tone_enum_unknown_or_nonstring_rejected(void) {
     TEST_ASSERT_NOT_NULL(strstr(ack, "tone_bed"));
 }
 
+/* The wake melodies are alarm-tone options only: an alert tone refuses them. */
+void test_alert_tones_refuse_the_wake_melodies(void) {
+    char ack[256];
+    apply(
+        "{\"ver\":\"1\",\"tone_break\":\"Wake classic\",\"tone_expiry\":\"Wake arpeggio\","
+        "\"tone_bed\":\"Wake reveille\"}",
+        ack, sizeof(ack));
+    uint16_t v;
+    nvs_config_get_tone_break(&v);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_TONE_BREAK, v);
+    TEST_ASSERT_NOT_NULL(strstr(ack, "tone_break"));
+    TEST_ASSERT_NOT_NULL(strstr(ack, "tone_expiry"));
+    TEST_ASSERT_NOT_NULL(strstr(ack, "tone_bed"));
+}
+
 void test_tone_chores_applied_from_its_own_option_list(void) {
     char ack[256];
     apply("{\"ver\":\"1\",\"tone_chores\":\"Mario 1-up\"}", ack, sizeof(ack));
@@ -1496,15 +1511,21 @@ static size_t build_worst_case_document(void) {
     wc_num("bedtime", 2359);
     wc_num("break_interval_min", CFG_BOUND_BREAK_INT_HI);
     wc_num("break_duration_min", CFG_BOUND_BREAK_DUR_HI);
-    const char *tone = tones_names[0];
-    for (int i = 1; i < TONE_COUNT; i++) {
+    /* The alert selects offer TONE_ALERT_COUNT options, the alarm selects all. */
+    const char *alert_tone = tones_names[0];
+    for (int i = 1; i < TONE_ALERT_COUNT; i++) {
+        if (strlen(tones_names[i]) > strlen(alert_tone))
+            alert_tone = tones_names[i];
+    }
+    const char *tone = alert_tone;
+    for (int i = TONE_ALERT_COUNT; i < TONE_COUNT; i++) {
         if (strlen(tones_names[i]) > strlen(tone))
             tone = tones_names[i];
     }
     char kv[128];
     static const char *const tone_keys[] = {"tone_expiry", "tone_break", "tone_bed"};
     for (size_t i = 0; i < sizeof(tone_keys) / sizeof(tone_keys[0]); i++) {
-        snprintf(kv, sizeof(kv), "\"%s\":\"%s\",", tone_keys[i], tone);
+        snprintf(kv, sizeof(kv), "\"%s\":\"%s\",", tone_keys[i], alert_tone);
         wc_cat(kv);
     }
     /* The chores select has its own list: longest option, not the alert one. */
@@ -1532,7 +1553,7 @@ static size_t build_worst_case_document(void) {
     static const char *const alarm_days[] = {"wd", "we", "hol", "sum"};
     for (size_t i = 0; i < sizeof(alarm_days) / sizeof(alarm_days[0]); i++) {
         snprintf(kv, sizeof(kv), "\"%s\":{\"on\":false,\"t\":2359,\"tone\":\"%s\",\"vs\":%d,\"vm\":%d,\"rmp\":%d},",
-                 alarm_days[i], tone, CFG_BOUND_ALARM_VOL_HI, CFG_BOUND_ALARM_VOL_HI, CFG_BOUND_ALARM_RAMP_HI);
+                 alarm_days[i], tone, TONES_VOLUME_MAX, TONES_VOLUME_MAX, CFG_BOUND_ALARM_RAMP_HI);
         wc_cat(kv);
     }
     snprintf(kv, sizeof(kv), "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"next\":2359},", CFG_BOUND_ALARM_SNOOZE_HI,

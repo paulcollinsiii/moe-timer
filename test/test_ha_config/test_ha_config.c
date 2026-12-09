@@ -371,7 +371,7 @@ void test_state_json_worst_case_fits_firmware_buffer(void) {
            global 469 B, timer 725 B, alarm 706 B (28 rows; 404 B at the first
            sixteen). Before the split the single document was
            1193 B (headroom 343). Every axis above is at its widest:
-           65535 on all fourteen u16/HHMM keys, 65535 on all four timer
+           65535 on every u16/HHMM key, 65535 on all four timer
            minutes, "OFF" on all nine switches, the longest option string
            on all four selects (the chores one from its own list), and every
            string maxed AND filled with characters the escaper doubles. A
@@ -829,14 +829,30 @@ void test_discovery_select_lists_options(void) {
     const cfg_field_t *f = field_by_key("tone_bed");
     TEST_ASSERT_NOT_NULL(f);
     TEST_ASSERT_EQUAL_STRING("select", f->component);
-    char buf[700]; /* the payload is 506 B with the nine options */
+    TEST_ASSERT_EQUAL_INT(TONE_ALERT_COUNT, f->n_options);
+    char buf[700];
     ha_config_discovery(buf, sizeof(buf), "magtag-a1b2c3", "K", "fw", f);
     TEST_ASSERT_NOT_NULL(strstr(buf,
                                 "\"options\":[\"Classic beep\",\"Ding-ding\",\"Gentle chime\","
-                                "\"Marimba arpeggio\",\"Gran Vals\",\"Custom WAV\","
-                                "\"Wake arpeggio\",\"Wake reveille\",\"Wake classic\"]"));
+                                "\"Marimba arpeggio\",\"Gran Vals\",\"Custom WAV\"]"));
+    TEST_ASSERT_NULL(strstr(buf, "Wake"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"optimistic\":true"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"cmd_t\":\"magtag/magtag-a1b2c3/set/tone_bed\""));
+}
+
+void test_discovery_alarm_tone_select_adds_the_wake_melodies(void) {
+    static const char *const keys[] = {"alarm_wd_tone", "alarm_we_tone", "alarm_hol_tone", "alarm_sum_tone"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        const cfg_field_t *f = field_by_key(keys[i]);
+        TEST_ASSERT_NOT_NULL(f);
+        TEST_ASSERT_EQUAL_INT(TONE_COUNT, f->n_options);
+        char buf[700];
+        ha_config_discovery(buf, sizeof(buf), "magtag-a1b2c3", "K", "fw", f);
+        TEST_ASSERT_NOT_NULL(strstr(buf,
+                                    "\"options\":[\"Classic beep\",\"Ding-ding\",\"Gentle chime\","
+                                    "\"Marimba arpeggio\",\"Gran Vals\",\"Custom WAV\","
+                                    "\"Wake arpeggio\",\"Wake reveille\",\"Wake classic\"]"));
+    }
 }
 
 /* ---- chore reward select (CFG_ENUM with its OWN option list) ---- */
@@ -849,7 +865,7 @@ void test_tone_chores_select_has_its_own_option_list(void) {
     TEST_ASSERT_EQUAL_INT(REWARD_COUNT, f->n_options);
     TEST_ASSERT_TRUE(f->options == reward_tones_names);
     /* the alert selects keep theirs, and do not gain the jingles */
-    TEST_ASSERT_EQUAL_INT(TONE_COUNT, field_by_key("tone_bed")->n_options);
+    TEST_ASSERT_EQUAL_INT(TONE_ALERT_COUNT, field_by_key("tone_bed")->n_options);
     TEST_ASSERT_TRUE(field_by_key("tone_bed")->options == tones_names);
     char buf[700];
     ha_config_discovery(buf, sizeof(buf), "magtag-a1b2c3", "K", "fw", f);
@@ -2834,6 +2850,7 @@ int main(void) {
     RUN_TEST(test_tone_chores_rejects_alert_tone_names);
     RUN_TEST(test_state_json_clamps_out_of_range_tone_chores_to_off);
     RUN_TEST(test_discovery_select_lists_options);
+    RUN_TEST(test_discovery_alarm_tone_select_adds_the_wake_melodies);
     RUN_TEST(test_set_alert_volume_valid_persists);
     RUN_TEST(test_set_alert_volume_out_of_range_rejected);
     RUN_TEST(test_alert_volume_discovery_and_state);

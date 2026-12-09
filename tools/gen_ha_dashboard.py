@@ -475,7 +475,7 @@ LEFT_OUT: dict[str, str] = {
         )
         for n in CHORES
     },
-    # The sixteen alarm-clock controls (phase 1): not on the owner's tab yet.
+    # The 28 alarm-clock controls (ALARM_KEYS): not on the owner's tab yet.
     # They are set from the device page (the cfg_alarm entities), the config
     # document or an automation; a dashboard card is the owner's call, since
     # this tab is his saved layout.

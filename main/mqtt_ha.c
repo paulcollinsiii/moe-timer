@@ -83,7 +83,7 @@ static volatile int s_pub_acks;
 
 /* Window-scoped buffers: allocated at window start, freed at teardown —
    the radio is off (and none of this is needed) for the vast majority of
-   every wake, so these ~15.0 KB (sizeof(window_mem_t), which SET_MAX
+   every wake, so these ~17.6 KB (sizeof(window_mem_t), which SET_MAX
    dominates) no longer sit in .bss permanently. The pointer doubles as
    the "window open" flag for the event handler.
 
@@ -105,7 +105,7 @@ typedef struct {
 
 /* Per-window heap budget. CFG_STR_MAX multiplies through the sets array
    (x SET_MAX), so the ceiling silently controls this figure: at 128 the
-   struct is ~15.0 KB, at 512 it would be ~40 KB with nothing else failing.
+   struct is ~17.6 KB, at 512 it would be ~47 KB with nothing else failing.
    Allocation failure here disables the whole MQTT window, so the growth
    has to be a deliberate edit rather than a side effect.
 

@@ -26,8 +26,6 @@ typedef struct {
     esp_err_t (*rmp)(uint16_t *);
 } day_getters_t;
 
-_Static_assert(CFG_BOUND_ALARM_VOL_HI == TONES_VOLUME_MAX, "the ramp bound is the loudest the player can render");
-
 static void load_day(alarm_day_cfg_t *d, const day_getters_t *g) {
     uint16_t v = 0;
     g->on(&v);
@@ -37,9 +35,9 @@ static void load_day(alarm_day_cfg_t *d, const day_getters_t *g) {
     g->tone(&v);
     d->tone = v < TONE_COUNT ? (uint8_t)v : (uint8_t)NVS_DEFAULT_ALARM_TONE;
     g->vs(&v);
-    d->vol_start = clamp_u16(v, 0, CFG_BOUND_ALARM_VOL_HI);
+    d->vol_start = v; /* not clamped here: alarm_ramp_volume() is the one clamp */
     g->vm(&v);
-    d->vol_max = clamp_u16(v, 0, CFG_BOUND_ALARM_VOL_HI);
+    d->vol_max = v;
     g->rmp(&v);
     d->ramp_s = clamp_u16(v, 0, CFG_BOUND_ALARM_RAMP_HI);
 }

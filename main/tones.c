@@ -70,15 +70,16 @@ static const tone_note_t NOTES_WAKE_REVEILLE[] = {
 };
 
 /* Grieg, "Morning Mood" (Peer Gynt, Suite No. 1, 1875; public domain): the
-   opening flute theme, simplified. The six-note figure B G# E D# E G# is
-   stated twice, then again a step up (C# A F# E# F# A), then higher still
-   (E C# A G# A C#), and the call ends on a long E5. */
+   opening flute theme, simplified. The six-note figure sol-mi-re-do-re-mi
+   (E major: B G# F# E F# G#) is stated twice, then again a step up in F#
+   major (C# A# G# F# G# A#), then an octave above the first in E major
+   (B G# F# E F# G#), and the call ends on a long E5. */
 static const tone_note_t NOTES_WAKE_CLASSIC[] = {
-    {494, 250}, {415, 250}, {330, 250}, {311, 250}, {330, 250}, {415, 500}, {494, 250}, {415, 250},
-    {330, 250}, {311, 250}, {330, 250}, {415, 500}, {0, 300},   {554, 250}, {440, 250}, {370, 250},
-    {349, 250}, {370, 250}, {440, 500}, {554, 250}, {440, 250}, {370, 250}, {349, 250}, {370, 250},
-    {440, 500}, {0, 300},   {659, 250}, {554, 250}, {440, 250}, {415, 250}, {440, 250}, {554, 500},
-    {659, 250}, {554, 250}, {440, 250}, {415, 250}, {440, 250}, {554, 500}, {0, 300},   {659, 1500},
+    {494, 250}, {415, 250}, {370, 250}, {330, 250}, {370, 250}, {415, 500}, {494, 250}, {415, 250},
+    {370, 250}, {330, 250}, {370, 250}, {415, 500}, {0, 300},   {554, 250}, {466, 250}, {415, 250},
+    {370, 250}, {415, 250}, {466, 500}, {554, 250}, {466, 250}, {415, 250}, {370, 250}, {415, 250},
+    {466, 500}, {0, 300},   {988, 250}, {831, 250}, {740, 250}, {659, 250}, {740, 250}, {831, 500},
+    {988, 250}, {831, 250}, {740, 250}, {659, 250}, {740, 250}, {831, 500}, {0, 300},   {659, 1500},
 };
 
 #define N(tbl) (sizeof(tbl) / sizeof((tbl)[0]))

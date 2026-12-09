@@ -194,13 +194,6 @@ typedef struct {
     esp_err_t (*set_rmp)(uint16_t);
 } alarm_day_setters_t;
 
-/* The ramp keys of a day object, in the order of alarm_day_setters_t. */
-static const struct {
-    const char *key;
-    int hi;
-} k_alarm_ramp[] = {{"vs", CFG_BOUND_ALARM_VOL_HI}, {"vm", CFG_BOUND_ALARM_VOL_HI}, {"rmp", CFG_BOUND_ALARM_RAMP_HI}};
-#define K_ALARM_RAMP_N (sizeof(k_alarm_ramp) / sizeof(k_alarm_ramp[0]))
-
 #define ALARM_DAY(k, d)                                                                                     \
     {                                                                                                       \
         k, nvs_config_set_alarm_##d##_on, nvs_config_set_alarm_##d##_time, nvs_config_set_alarm_##d##_tone, \
@@ -239,6 +232,15 @@ static bool tone_name_valid(const cJSON *item) {
     return false;
 }
 
+/* One numeric day field: absent, or a number in 0..hi. Names a bad one. */
+static bool day_u16_valid(const cJSON *day, const char *key, const char *leaf, int hi, err_acc_t *e) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(day, leaf);
+    if (v == NULL || (cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= hi))
+        return true;
+    err_path(e, key, leaf);
+    return false;
+}
+
 /* Check every present field of a day object, naming each bad one. */
 static bool alarm_day_valid(const cJSON *day, const char *key, err_acc_t *e) {
     const cJSON *on = cJSON_GetObjectItemCaseSensitive(day, "on");
@@ -257,13 +259,12 @@ static bool alarm_day_valid(const cJSON *day, const char *key, err_acc_t *e) {
         err_path(e, key, "tone");
         ok = false;
     }
-    for (size_t i = 0; i < K_ALARM_RAMP_N; i++) {
-        const cJSON *v = cJSON_GetObjectItemCaseSensitive(day, k_alarm_ramp[i].key);
-        if (v != NULL && (!cJSON_IsNumber(v) || v->valuedouble < 0 || v->valuedouble > k_alarm_ramp[i].hi)) {
-            err_path(e, key, k_alarm_ramp[i].key);
-            ok = false;
-        }
-    }
+    if (!day_u16_valid(day, key, "vs", TONES_VOLUME_MAX, e))
+        ok = false;
+    if (!day_u16_valid(day, key, "vm", TONES_VOLUME_MAX, e))
+        ok = false;
+    if (!day_u16_valid(day, key, "rmp", CFG_BOUND_ALARM_RAMP_HI, e))
+        ok = false;
     return ok;
 }
 
@@ -297,12 +298,15 @@ static void apply_alarm(const cJSON *root, err_acc_t *e) {
         s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
         apply_enum(day, "tone", tones_names, TONE_COUNT, d->set_tone, &s);
         err_alarm(e, &s, d->key, "tone");
-        esp_err_t (*const set[K_ALARM_RAMP_N])(uint16_t) = {d->set_vs, d->set_vm, d->set_rmp};
-        for (size_t r = 0; r < K_ALARM_RAMP_N; r++) {
-            s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
-            apply_u16(day, k_alarm_ramp[r].key, 0, k_alarm_ramp[r].hi, set[r], &s);
-            err_alarm(e, &s, d->key, k_alarm_ramp[r].key);
-        }
+        s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
+        apply_u16(day, "vs", 0, TONES_VOLUME_MAX, d->set_vs, &s);
+        err_alarm(e, &s, d->key, "vs");
+        s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
+        apply_u16(day, "vm", 0, TONES_VOLUME_MAX, d->set_vm, &s);
+        err_alarm(e, &s, d->key, "vm");
+        s = (err_acc_t){.errors = {0}, .count = 0, .truncated = false};
+        apply_u16(day, "rmp", 0, CFG_BOUND_ALARM_RAMP_HI, d->set_rmp, &s);
+        err_alarm(e, &s, d->key, "rmp");
     }
     static const struct {
         const char *key;
@@ -972,9 +976,10 @@ config_result_t config_apply(const char *json, char *ack, size_t ack_len) {
               nvs_config_set_break_interval_min, &e);
     apply_u16(root, "break_duration_min", CFG_BOUND_BREAK_DUR_LO, CFG_BOUND_BREAK_DUR_HI,
               nvs_config_set_break_duration_min, &e);
-    apply_enum(root, "tone_expiry", tones_names, TONE_COUNT, nvs_config_set_tone_expiry, &e);
-    apply_enum(root, "tone_break", tones_names, TONE_COUNT, nvs_config_set_tone_break, &e);
-    apply_enum(root, "tone_bed", tones_names, TONE_COUNT, nvs_config_set_tone_bed, &e);
+    /* The alert tones do not take the wake melodies (alarm tones only). */
+    apply_enum(root, "tone_expiry", tones_names, TONE_ALERT_COUNT, nvs_config_set_tone_expiry, &e);
+    apply_enum(root, "tone_break", tones_names, TONE_ALERT_COUNT, nvs_config_set_tone_break, &e);
+    apply_enum(root, "tone_bed", tones_names, TONE_ALERT_COUNT, nvs_config_set_tone_bed, &e);
     /* The chore reward jingle: its OWN option list (Off + three jingles), not
        the alert tones — and, like the three above, an HA select, so it must
        be expressible here (the durability rule, ha_config.c above FIELDS). */

@@ -239,11 +239,12 @@ void audio_play_tone(int tone_id, int cycles) {
 }
 
 /* Per-alert tone from NVS (HA select); clamp shields against a stored
-   index from a future/older firmware. */
+   index from a future/older firmware. The alert tones do not take the wake
+   melodies (TONE_ALERT_COUNT and up): those fall back to the default. */
 static int cfg_tone(esp_err_t (*get)(uint16_t *), int fallback) {
     uint16_t v = (uint16_t)fallback;
     (void)get(&v);
-    return tones_clamp_id((int)v, fallback);
+    return v < TONE_ALERT_COUNT ? tones_clamp_id((int)v, fallback) : fallback;
 }
 
 void audio_beep_sequence(void) {

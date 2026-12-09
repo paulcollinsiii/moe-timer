@@ -20,12 +20,16 @@ typedef enum {
     TONE_CUSTOM,      /* 16-bit mono WAV from the assets partition */
     /* The wake-up melodies, appended AFTER TONE_CUSTOM so every stored index
        keeps its meaning. Each is one phrase of 10-20 s, meant to loop under
-       the alarm clock's ring; they are offered on every tone select. */
+       the alarm clock's ring; they are offered on the four alarm tone selects
+       only (the expiry/break/bed selects list the first TONE_ALERT_COUNT). */
     TONE_WAKE_ARPEGGIO, /* rising broken chords, C Am F G C */
     TONE_WAKE_REVEILLE, /* simplified bugle call, after the traditional Reveille (public domain) */
     TONE_WAKE_CLASSIC,  /* Grieg, Morning Mood opening theme (public domain) */
     TONE_COUNT,
 } tone_id_t;
+
+/* The alert tones (expiry, break, bed) are the ids before the wake melodies. */
+#define TONE_ALERT_COUNT TONE_WAKE_ARPEGGIO
 
 typedef struct {
     uint16_t freq_hz; /* 0 = rest */

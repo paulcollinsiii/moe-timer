@@ -21,8 +21,9 @@ typedef struct {
     uint16_t hhmm;
     uint8_t tone;
     /* The volume ramp (alarm_ramp.h): percent at the first note, percent it
-       settles at, seconds between. Each is at most CFG_BOUND_ALARM_*_HI;
-       vol_start may exceed vol_max (the curve clamps it). */
+       settles at, seconds between. The volumes are loaded as stored and
+       alarm_ramp_volume() clamps them (to TONES_VOLUME_MAX, and start to
+       max); ramp_s is clamped to CFG_BOUND_ALARM_RAMP_HI on load. */
     uint16_t vol_start, vol_max, ramp_s;
 } alarm_day_cfg_t;
 

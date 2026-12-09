@@ -302,8 +302,10 @@ void test_load_clamps_corrupt_ramp(void) {
     nvs_config_set_alarm_hol_rmp(9999);
     alarm_cfg_t c;
     alarm_cfg_load(&c);
-    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_VOL_HI, c.day[DAY_WEEKDAY].vol_start);
-    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_VOL_HI, c.day[DAY_WEEKEND].vol_max);
+    /* The volumes are stored as is: alarm_ramp_volume() is the one clamp
+       (test_alarm_ramp pins it). */
+    TEST_ASSERT_EQUAL_UINT16(500, c.day[DAY_WEEKDAY].vol_start);
+    TEST_ASSERT_EQUAL_UINT16(65535, c.day[DAY_WEEKEND].vol_max);
     TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_RAMP_HI, c.day[DAY_HOLIDAY].ramp_s);
     /* A start above the max is stored as is; the ramp curve clamps it. */
     nvs_config_set_alarm_sum_vs(180);

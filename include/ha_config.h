@@ -101,7 +101,7 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    for each group.
 
    Before the split the whole registry was one document, 1193 B MEASURED
-   with every axis at its widest: 65535 on all fourteen u16/HHMM keys,
+   with every axis at its widest: 65535 on every u16/HHMM key,
    65535 on all four timer minutes, "OFF" on all nine switches, the longest
    option string on all four selects (three alert tones, plus the chores
    select's own list: its default "Off" is the SHORTEST, "Zelda secret" the
