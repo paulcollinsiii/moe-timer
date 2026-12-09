@@ -103,6 +103,14 @@ static bool s_config_released; /* fix applied: repaint over Config Error */
 static RTC_DATA_ATTR bool s_clock_locked;
 static bool s_clock_released; /* clock set: repaint over "No Clock" */
 
+/* Bed Time is held off while an alarm instance is unhandled (snoozed): the
+   snooze released it for the ring (lock_gate_bedtime_release_for_alarm), and the
+   next minute tick must not raise it again over a snooze that D has to be able
+   to dismiss. Set by the wake flow at the top of every wake from the alarm's own
+   RTC state, so it is a plain static: a wake is one boot and the next sets it
+   again. */
+static bool s_bedtime_alarm_hold;
+
 wake_sleep_mode_t lock_gate_sleep_mode(void) {
     return wake_sleep_mode_select(s_charge_locked, s_bedtime_locked, s_config_locked || s_clock_locked);
 }
@@ -112,10 +120,11 @@ bool lock_gate_clock_locked(void) {
 }
 
 bool lock_gate_bedtime_in_force(time_t now) {
-    /* The same two questions check_bedtime() asks, answered without any of
-       its effects. An unset clock gets no bed-time decision (BUG-11), so it
-       is never in force here either. */
-    return time_util_clock_plausible(now) &&
+    /* The same questions check_bedtime() asks, answered without any of its
+       effects. An unset clock gets no bed-time decision (BUG-11), so it is
+       never in force here either, and neither is Bed Time while an alarm holds
+       it off. */
+    return !s_bedtime_alarm_hold && time_util_clock_plausible(now) &&
            bedtime_active(time_util_minutes_of_day(now), config_cache_bedtime_minutes());
 }
 
@@ -384,6 +393,14 @@ void lock_gate_bedtime_release_for_alarm(void) {
     s_bedtime_locked = false;
 }
 
+void lock_gate_bedtime_hold_for_alarm(bool hold) {
+    s_bedtime_alarm_hold = hold;
+}
+
+bool lock_gate_bedtime_held(void) {
+    return s_bedtime_alarm_hold;
+}
+
 void lock_gate_bedtime_engage(time_t now, bool alert) {
     s_bedtime_locked = true;
     /* Read once, into a local, BEFORE the log rather than inside its
@@ -456,6 +473,11 @@ static bool check_bedtime(time_t *now) {
         ESP_LOGI(TAG, "Bed time not evaluated: clock not set");
         return false;
     }
+    /* An unhandled alarm holds Bed Time off (s_bedtime_alarm_hold): no decision,
+       like the unset clock. The lock cannot be up here, since the ring released
+       it and nothing raised it since. */
+    if (s_bedtime_alarm_hold)
+        return false;
     if (!bedtime_active(time_util_minutes_of_day(*now), config_cache_bedtime_minutes())) {
         if (s_bedtime_locked) {
             s_bedtime_locked = false;

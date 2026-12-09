@@ -355,6 +355,11 @@ static void wake_flow_alarm_refresh_wake(time_t now) {
             alarm_sched_next(&s_alarm_cfg, alarm_ring_sched_from(&s_alarm, now), schedule_get_day_type, &s_alarm_day);
     }
     s_alarm_wake_wall = alarm_ring_wake_wall(&s_alarm, s_alarm_next);
+    /* Bed Time stays off while an instance is unhandled: the snooze released it
+       for the ring, and the next tick must not raise it over a snooze D has to
+       dismiss. Every state change of the instance (a snooze, a dismissal, a drop)
+       refreshes the compute, so this is the one place the hold is set. */
+    lock_gate_bedtime_hold_for_alarm(s_alarm.phase == ALARM_PH_SNOOZED);
 }
 
 /* The OTA gates' alarm fact. An OTA commit reboots and a reboot zeroes RTC (the
@@ -2489,7 +2494,7 @@ bool wake_flow_maybe_start_break(time_t now) {
        besides lock_gate_check_bedtime() that raises the bed-time flag, and
        that gate holds the flag on an unset clock, so an engage here would
        stand until NTP worked. The break just starts instead. */
-    if (time_util_clock_plausible(now) &&
+    if (time_util_clock_plausible(now) && !lock_gate_bedtime_held() &&
         bedtime_break_would_cross(time_util_minutes_of_day(now), (int)duration_min, config_cache_bedtime_minutes())) {
         ESP_LOGW(TAG, "Screen break due but would cross bed time");
         lock_gate_bedtime_engage(now, true); /* no return */

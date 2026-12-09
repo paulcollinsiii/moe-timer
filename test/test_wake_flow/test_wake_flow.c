@@ -1703,6 +1703,7 @@ static jmp_buf flow_sleep_jmp;
 
 static time_t flow_bedtime_arg;
 static bool flow_bedtime_locks;       /* the gate ends the wake */
+static bool flow_bedtime_hold;        /* an unhandled alarm holds Bed Time off (lock_gate.h) */
 static wake_render_t flow_promote_in; /* what lock_gate_promote_render saw */
 static int flow_promote_out;          /* -1 = pass through, as an unlocked wake does */
 
@@ -1770,7 +1771,7 @@ bool lock_gate_clock_locked(void) {
    flow_bedtime_locks stands for "the window is active". An unset clock is
    never in force, as in the real one. */
 bool lock_gate_bedtime_in_force(time_t now) {
-    return flow_bedtime_locks && time_util_clock_plausible(now);
+    return flow_bedtime_locks && !flow_bedtime_hold && time_util_clock_plausible(now);
 }
 
 /* ---- the OTA call sites -------------------------------------------------
@@ -1964,7 +1965,7 @@ bool lock_gate_check_bedtime(time_t now) {
         flow_log_push(EV_NO_CLOCK_PAINT);
         enter_deep_sleep(lock_gate_sleep_mode());
     }
-    if (flow_bedtime_locks) {
+    if (flow_bedtime_locks && !flow_bedtime_hold) {
         flow_bed_engaged = true;
         flow_bed_engage_now = now;
         longjmp(flow_bed_jmp, 1);
@@ -2212,6 +2213,17 @@ void display_alarm(const display_alarm_t *a) {
 
 void lock_gate_bedtime_release_for_alarm(void) {
     flow_log_push(EV_ALARM_RELEASE);
+}
+
+/* The hold the wake flow sets from the alarm's state (the real one is
+   lock_gate's, tested there); here the gate stubs honour it, so a case can see
+   Bed Time stay off while snoozed and resume once handled. */
+void lock_gate_bedtime_hold_for_alarm(bool hold) {
+    flow_bedtime_hold = hold;
+}
+
+bool lock_gate_bedtime_held(void) {
+    return flow_bedtime_hold;
 }
 
 /* Every date is a weekday here: the alarm tests do not exercise day types. */
@@ -2591,6 +2603,7 @@ void setUp(void) {
     flow_alert_dismissed = false;
     flow_alert_seconds = 0;
     flow_bed_engaged = false;
+    flow_bedtime_hold = false;
     flow_bed_engage_alert = false;
 
     /* The day rollover. Not a new day by default, and a restore that
@@ -4838,6 +4851,18 @@ void test_row21_a_break_that_would_cross_bed_time_goes_to_bed_instead(void) {
     flow_assert_nothing_painted();
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_ALERT_BREAK));
     TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PERSIST_SAVE));
+}
+
+/* The same break under an unhandled alarm's Bed Time hold starts the break: the
+   planner is the other site that raises the lock, and it must not either. */
+void test_row21_an_alarm_hold_keeps_the_break_planner_from_engaging_bed_time(void) {
+    flow_break_due_ret = true;
+    flow_duration_min = 15;
+    flow_bed_min = flow_bed_at(20, 0);
+    flow_bedtime_hold = true;
+    (void)flow_run_break_gate(flow_at(19, 50));
+    TEST_ASSERT_FALSE(flow_bed_engaged);
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_START_BREAK));
 }
 
 /* Audibly, unconditionally: this is the one alerting path that begins
@@ -15024,6 +15049,51 @@ void test_d_wake_while_snoozed_dismisses(void) {
     TEST_ASSERT_EQUAL_UINT32(0, s_alarm_wake_wall);
 }
 
+/* BED TIME STAYS OFF WHILE THE INSTANCE IS UNHANDLED. Bed 22:00, alarm 23:30,
+   snoozed: the next minute tick must not re-engage Bed Time (a repaint, a lock
+   window and a buttonless sleep), or D could never dismiss. */
+void test_a_snooze_under_bedtime_holds_bedtime_off_until_it_is_handled(void) {
+    flow_alarm_weekday(2330);
+    flow_bedtime_locks = true; /* the window is active all evening */
+    flow_ring_result = ALARM_RES_SNOOZE;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(23, 30)));
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, s_alarm.phase);
+    TEST_ASSERT_TRUE_MESSAGE(flow_bedtime_hold, "the snooze holds Bed Time off");
+    TEST_ASSERT_FALSE(flow_bed_engaged);
+
+    /* the next tick: the timer screen, no Bed Time */
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(23, 31)));
+    TEST_ASSERT_FALSE_MESSAGE(flow_bed_engaged, "no re-engage under the snooze");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_BEDTIME_ENGAGE));
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, s_alarm.phase);
+
+    /* D dismisses (and is only that); Bed Time resumes in the same wake */
+    flow_tick_clock(flow_at(23, 35));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_BEDTIME, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1)));
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, s_alarm.phase);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(23, 30), s_alarm.last_handled_wall);
+    TEST_ASSERT_FALSE(flow_bedtime_hold);
+    TEST_ASSERT_TRUE_MESSAGE(flow_bed_engaged, "handled: Bed Time resumes");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_OTA_ARM), "D was the dismissal, not the sync button");
+}
+
+/* A snoozed instance dropped silently (a lock held the device past its grace)
+   is handled too: the hold lifts and the same wake's gate engages Bed Time. */
+void test_a_dropped_snoozed_instance_lifts_the_bedtime_hold(void) {
+    flow_alarm_weekday(2330);
+    flow_bedtime_locks = true;
+    flow_alarm_snoozed(flow_at(23, 30), flow_at(23, 39));
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_BEDTIME, flow_alarm_wake_at(flow_at(23, 39) + ALARM_FIRE_GRACE_SEC));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, s_alarm.phase);
+    TEST_ASSERT_FALSE(flow_bedtime_hold);
+    TEST_ASSERT_TRUE(flow_bed_engaged);
+}
+
 /* B, A and C keep their timer-screen meaning while snoozed, and their repaint
    is full because the snoozed screen is on the glass. */
 void test_other_buttons_while_snoozed_keep_their_meaning(void) {
@@ -15383,6 +15453,8 @@ int main(void) {
     RUN_TEST(test_snooze_uses_post_ring_time);
     RUN_TEST(test_snooze_leaves_a_pending_override_alone);
     RUN_TEST(test_d_wake_while_snoozed_dismisses);
+    RUN_TEST(test_a_snooze_under_bedtime_holds_bedtime_off_until_it_is_handled);
+    RUN_TEST(test_a_dropped_snoozed_instance_lifts_the_bedtime_hold);
     RUN_TEST(test_other_buttons_while_snoozed_keep_their_meaning);
     RUN_TEST(test_dismiss_clears_consumed_override_on_the_ring_path);
     RUN_TEST(test_dismiss_clears_consumed_override_on_the_d_wake_path);
@@ -15566,6 +15638,7 @@ int main(void) {
     RUN_TEST(test_the_break_screen_lights_the_led_before_the_flush_not_after);
     RUN_TEST(test_the_break_screen_paints_the_state_this_tick_returned);
     RUN_TEST(test_row21_a_break_that_would_cross_bed_time_goes_to_bed_instead);
+    RUN_TEST(test_row21_an_alarm_hold_keeps_the_break_planner_from_engaging_bed_time);
     RUN_TEST(test_row21_the_bed_time_engage_is_always_audible);
     RUN_TEST(test_row21_the_bed_time_engage_gets_the_gates_own_clock);
     RUN_TEST(test_row21_on_an_unset_clock_the_break_starts_and_bed_time_waits);

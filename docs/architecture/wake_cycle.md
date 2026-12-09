@@ -68,8 +68,10 @@ setup route ─▶ day rollover ─▶ alarm step ─▶ lock gates ─▶ break
   gates and the normal render, with `wake_flow_maybe_start_break()` declining and
   a coincident expiry folded into the ring. Charge Me! and Config Error mark a
   due instance handled instead of ringing it; an unset clock leaves no instance
-  at all. The button handler has one alarm act: D while snoozed dismisses and is
-  consumed. Both handlers owe a full refresh to the first paint over the alarm
+  at all. While an instance is snoozed the same compute holds Bed Time off
+  (`lock_gate_bedtime_hold_for_alarm()`), so no gate or break planner re-engages
+  it over the snooze; handling the instance lifts the hold. The button handler has
+  one alarm act: D while snoozed dismisses and is consumed. Both handlers owe a full refresh to the first paint over the alarm
   screen (`s_alarm_on_glass`, RTC).
 - **Lock gates.** Three of the four locks run here, after the rollover
   because they need the day settled; the charge lock already ran in

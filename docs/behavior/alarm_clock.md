@@ -87,14 +87,16 @@ The alarm wins over the rest of the device's business:
   alarm no longer shares that wake.
 - **A due Screen Break is not started** on the wake the alarm rang; it starts on
   the next wake.
-- **Bed Time** does not stop the alarm. The lock stands down for the ring. After
-  Dismiss the same wake checks Bed Time again, and a device that is still inside
+- **Bed Time** does not stop the alarm. The lock stands down for the ring and
+  stays down while the alarm is snoozed, so the timer screen and D (dismiss) are
+  available between rings. Once the alarm is handled (dismissed, missed or
+  dropped) the same wake checks Bed Time again, and a device that is still inside
   its bed-time window goes back to the Bed Time screen. Dismissing an alarm at
   23:30 with bed time at 22:00 therefore ends on Bed Time.
 
 | Lock | Alarm |
 |------|-------|
-| Bed Time | Rings, then Bed Time returns if it still applies |
+| Bed Time | Rings, then Bed Time returns once the alarm is handled, if it still applies |
 | Charge Me! | Does not ring, and the alarm is skipped |
 | Config Error, No Clock | Does not ring, and the alarm is skipped |
 

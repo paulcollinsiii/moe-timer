@@ -24,7 +24,8 @@ setting and a flat battery has no way out, neither a button nor a sync, until
 the battery is charged.
 
 **The alarm clock.** An alarm rings through Bed Time (the lock stands down for
-the ring, and comes back after Dismiss if it still applies) and is silent under
+the ring, stays down while the alarm is snoozed so D can dismiss it, and comes
+back once the alarm is handled if it still applies) and is silent under
 Charge Me!, Config Error and No Clock. An alarm those locks silence is skipped,
 not rung late ([Alarm clock](alarm_clock.md#what-else-is-going-on)).
 
@@ -70,7 +71,9 @@ time has been turned off or moved later than the current time.
 An [alarm](alarm_clock.md) set for the morning rings through Bed Time: the
 device wakes at the alarm's minute instead of at its 2-hour check, the lock
 stands down for the ring, and a device still inside its bed-time window goes
-back to the Bed Time screen after Dismiss.
+back to the Bed Time screen once the alarm is handled. While the alarm is
+snoozed Bed Time stays off (the timer screen and its buttons are back, so D can
+dismiss), until the alarm is dismissed, missed or dropped.
 
 A break that would still be running at bed time is not started. The device goes
 straight to Bed Time with the alarm ([Screen breaks](screen_breaks.md)). A

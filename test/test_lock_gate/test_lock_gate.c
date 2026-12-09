@@ -544,6 +544,7 @@ void setUp(void) {
     s_config_released = false;
     s_clock_locked = false;
     s_clock_released = false;
+    s_bedtime_alarm_hold = false;
     s_settle_window_owed = false;
     memcpy(gate_day, GATE_TODAY_ISO, sizeof gate_day); /* a real day unless a case says otherwise */
     gate_restore_ok = false;
@@ -2219,6 +2220,45 @@ void test_release_for_alarm_leaves_the_charge_and_config_locks(void) {
     TEST_ASSERT_TRUE(s_config_locked);
 }
 
+/* THE HOLD: while an alarm instance is unhandled (snoozed), Bed Time is off.
+   Without it the next minute tick re-engages the lock (a repaint, a window and a
+   buttonless sleep) and the snoozed alarm cannot be dismissed with D. */
+void test_the_alarm_hold_keeps_bedtime_from_engaging(void) {
+    gate_set_bedtime(GATE_BEDTIME_2200);
+    gate_set_now(gate_at(23, 0));
+    lock_gate_bedtime_hold_for_alarm(true);
+
+    TEST_ASSERT_TRUE(lock_gate_bedtime_held());
+    TEST_ASSERT_FALSE(gate_run(gate_body_check_bedtime));
+
+    TEST_ASSERT_FALSE(s_bedtime_locked);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, gate_log_n, "no paint, no window, no sleep");
+    TEST_ASSERT_EQUAL_INT(WAKE_SLEEP_NORMAL, lock_gate_sleep_mode());
+}
+
+/* ...and the sleep-time question agrees, so the no-SSID routes do not yield to a
+   lock the gate will not raise. */
+void test_the_alarm_hold_makes_bedtime_not_in_force(void) {
+    gate_set_bedtime(GATE_BEDTIME_2200);
+    TEST_ASSERT_TRUE(lock_gate_bedtime_in_force(gate_at(23, 0)));
+    lock_gate_bedtime_hold_for_alarm(true);
+    TEST_ASSERT_FALSE(lock_gate_bedtime_in_force(gate_at(23, 0)));
+}
+
+/* Handled: the hold is lifted and the gate engages as usual. */
+void test_bedtime_engages_again_once_the_alarm_hold_is_lifted(void) {
+    gate_set_bedtime(GATE_BEDTIME_2200);
+    gate_set_now(gate_at(23, 0));
+    lock_gate_bedtime_hold_for_alarm(true);
+    TEST_ASSERT_FALSE(gate_run(gate_body_check_bedtime));
+    lock_gate_bedtime_hold_for_alarm(false);
+
+    TEST_ASSERT_TRUE(gate_run(gate_body_check_bedtime));
+
+    TEST_ASSERT_TRUE(s_bedtime_locked);
+    TEST_ASSERT_FALSE(lock_gate_bedtime_held());
+}
+
 /* It asks and does nothing else: no paint, no pause, no flag, no sleep. */
 void test_bedtime_in_force_has_no_effects(void) {
     gate_set_bedtime(GATE_BEDTIME_2200);
@@ -2475,6 +2515,9 @@ int main(void) {
     RUN_TEST(test_bedtime_in_force_has_no_effects);
     RUN_TEST(test_release_for_alarm_clears_the_bedtime_flag_and_nothing_else);
     RUN_TEST(test_release_for_alarm_leaves_the_charge_and_config_locks);
+    RUN_TEST(test_the_alarm_hold_keeps_bedtime_from_engaging);
+    RUN_TEST(test_the_alarm_hold_makes_bedtime_not_in_force);
+    RUN_TEST(test_bedtime_engages_again_once_the_alarm_hold_is_lifted);
     RUN_TEST(test_bug14_the_charge_lock_outranks_the_no_clock_sleep);
     return UNITY_END();
 }

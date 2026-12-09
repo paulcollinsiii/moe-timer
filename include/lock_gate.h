@@ -87,6 +87,16 @@ bool lock_gate_bedtime_in_force(time_t now);
    is still bed time. The charge and config-error locks are not touched. */
 void lock_gate_bedtime_release_for_alarm(void);
 
+/* Hold Bed Time off while an alarm instance is unhandled (snoozed), so the next
+   tick does not engage it over a snooze that D must be able to dismiss: neither
+   lock_gate_check_bedtime() nor the break planner (lock_gate_bedtime_held())
+   raises the lock and lock_gate_bedtime_in_force() answers false. Lifted when the
+   instance is dismissed, missed or dropped, after which Bed Time resumes as
+   usual if it is still inside its window. Wake-scoped: the wake flow sets it at
+   the top of every wake from the alarm's RTC state. */
+void lock_gate_bedtime_hold_for_alarm(bool hold);
+bool lock_gate_bedtime_held(void);
+
 /* A release leaves the panel showing Charge Me!, Bed Time, Config Error
    or No Clock, which a partial refresh cannot clear, so the wake that observes
    the release owes the panel a full one. Only PARTIAL is promoted: FULL is already
