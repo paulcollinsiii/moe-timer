@@ -59,6 +59,9 @@ extern "C" {
    the field" rather than "no budget". */
 #define OTA_MAX_FAILS_DEFAULT 3
 
+/* An alarm due within this many seconds keeps OTA off (ota_gate_in_t::alarm_busy). */
+#define OTA_ALARM_GUARD_SEC 900
+
 /* Longest reason text, including the "http_<status>" form.
 
    This is a REQUIREMENT ON CONSUMERS, not a description of an existing
@@ -126,6 +129,10 @@ typedef enum {
        process has been replaced. ota_flow.c detects it on the boot that
        comes back. */
     OTA_REASON_ROLLED_BACK,
+    /* An alarm is snoozed or due within 15 minutes. The commit reboots, a reboot
+       zeroes RTC, and the snooze would be lost. Not an outcome: retried at the
+       next window. */
+    OTA_REASON_ALARM,
     OTA_REASON_COUNT,
 } ota_reason_t;
 
@@ -162,6 +169,7 @@ typedef struct {
     bool url_set;           /* the configured endpoint is non-empty */
     bool time_valid;        /* NTP has set the clock this session */
     bool charge_locked;     /* lock_gate_charge_locked() */
+    bool alarm_busy;        /* an alarm is snoozed or due within OTA_ALARM_GUARD_SEC */
     int batt_pct;           /* state of charge, or < 0 if unknown */
     int min_batt_pct;       /* CONFIG_MAGTAG_OTA_MIN_BATT_PCT */
     uint32_t free_heap;     /* esp_get_free_heap_size() at the download point */

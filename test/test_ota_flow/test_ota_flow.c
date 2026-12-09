@@ -840,6 +840,30 @@ static void test_the_stat_read_of_a_virgin_device_is_empty(void) {
     TEST_ASSERT_EQUAL_UINT32(0, stat.dl_ms);
 }
 
+/* ---- an alarm that a reboot would lose ----------------------------------- */
+
+/* The wake flow tells the module what the alarm is doing; a deferral writes
+   nothing, so an earlier failure still reaches Home Assistant. */
+static void test_alarm_busy_skips_the_check_and_leaves_ota_result_alone(void) {
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_ota_result("timeout"));
+    ota_flow_set_alarm_busy(true);
+    ota_flow_arm(OTA_TRIGGER_ROLLOVER, 90, false);
+    ota_flow_check(true);
+    TEST_ASSERT_EQUAL_STRING("", g_log);
+    TEST_ASSERT_EQUAL_STRING("timeout", stored_result());
+}
+
+/* The check ran while no alarm was near; the alarm came into range before the
+   download (the second window is minutes later): the download gate refuses. */
+static void test_alarm_busy_at_the_download_skips_without_painting(void) {
+    check_at_rollover();
+    ota_flow_set_alarm_busy(true);
+    g_log[0] = '\0';
+    ota_flow_apply(90, false);
+    TEST_ASSERT_EQUAL_STRING("", g_log);
+    TEST_ASSERT_EQUAL_STRING("", stored_result());
+}
+
 /* ---- the second gate ---------------------------------------------------- */
 
 /* The two windows are minutes and a full-panel repaint apart, so the
@@ -1931,6 +1955,8 @@ int main(void) {
     RUN_TEST(test_a_successful_update_clears_the_result_but_not_the_retry_counter);
     RUN_TEST(test_the_download_duration_is_recorded);
 
+    RUN_TEST(test_alarm_busy_skips_the_check_and_leaves_ota_result_alone);
+    RUN_TEST(test_alarm_busy_at_the_download_skips_without_painting);
     RUN_TEST(test_low_heap_at_the_download_skips_without_painting);
     RUN_TEST(test_a_charge_lock_engaging_between_the_windows_cancels_the_download);
 

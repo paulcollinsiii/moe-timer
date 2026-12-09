@@ -40,6 +40,7 @@ static const char *const REASON_STR[OTA_REASON_COUNT] = {
     [OTA_REASON_TIMEOUT] = "timeout",
     [OTA_REASON_BAD_IMAGE] = "bad_image",
     [OTA_REASON_ROLLED_BACK] = "rolled_back",
+    [OTA_REASON_ALARM] = "alarm",
 };
 
 /* ALLOWLISTED in scripts/check-log-args.py, which means this is called
@@ -89,6 +90,7 @@ bool ota_policy_reason_is_persistable(ota_reason_t reason) {
         case OTA_REASON_NO_URL:     /* OTA switched off; a setting, not an outcome */
         case OTA_REASON_NO_TIME:    /* the plan's "(not set - no check ran)" row */
         case OTA_REASON_LOCKED:     /* charge lock, reported on its own channel */
+        case OTA_REASON_ALARM:      /* a deferral: retried at the next window */
         case OTA_REASON_UP_TO_DATE: /* ran, and there was nothing to do */
         case OTA_REASON_PINNED:     /* deliberately frozen, not a fault */
         case OTA_REASON_COUNT:
@@ -168,6 +170,9 @@ ota_reason_t ota_policy_check_gate(const ota_gate_in_t *in) {
        specific statement, and it implies the floor anyway. */
     if (in->charge_locked)
         return OTA_REASON_LOCKED;
+    /* An alarm is snoozed or near: the commit reboots and RTC is zeroed. */
+    if (in->alarm_busy)
+        return OTA_REASON_ALARM;
     if (in->batt_pct >= 0 && in->batt_pct < in->min_batt_pct)
         return OTA_REASON_LOW_BATT;
     return OTA_REASON_NONE;

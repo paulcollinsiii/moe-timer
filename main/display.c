@@ -433,6 +433,10 @@ void display_alarm(const display_alarm_t *a) {
     paint(DISPLAY_PAINT_TAKEOVER);
 }
 
+uint8_t display_alarm_art(void) {
+    return sprite_pick(&s_sprite_pick, SPRITE_LOCK_ALARM, SPRITE_ALARM_VARIANT_COUNT, esp_random);
+}
+
 void display_config_error(day_type_t day_type, uint16_t chore_free_min, uint16_t alloc_min) {
     if (!s_initialized)
         display_init();

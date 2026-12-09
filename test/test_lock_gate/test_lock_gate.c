@@ -2194,6 +2194,31 @@ void test_bedtime_in_force_needs_an_active_window_and_a_real_clock(void) {
     TEST_ASSERT_FALSE(lock_gate_bedtime_in_force(gate_at(23, 0)));
 }
 
+/* The alarm rings through Bed Time: it stands the lock down for the ring and
+   only that. No repaint (the alarm screen replaces Bed Time), no
+   release-repaint debt (the wake's own paint after the ring is a full one for
+   the alarm's reasons), no sleep; the gate that follows in the same wake
+   re-engages the lock when it is still bed time. */
+void test_release_for_alarm_clears_the_bedtime_flag_and_nothing_else(void) {
+    s_bedtime_locked = true;
+    TEST_ASSERT_EQUAL_INT(WAKE_SLEEP_BEDTIME, lock_gate_sleep_mode());
+    lock_gate_bedtime_release_for_alarm();
+    TEST_ASSERT_FALSE(s_bedtime_locked);
+    TEST_ASSERT_FALSE(s_bedtime_released);
+    TEST_ASSERT_EQUAL_INT(WAKE_SLEEP_NORMAL, lock_gate_sleep_mode());
+    TEST_ASSERT_EQUAL_INT(0, gate_log_n); /* no paint, no window, no sleep */
+}
+
+/* The other locks are not the alarm's to release: the charge lock silences
+   the alarm by construction and the config-error lock stays. */
+void test_release_for_alarm_leaves_the_charge_and_config_locks(void) {
+    s_charge_locked = true;
+    s_config_locked = true;
+    lock_gate_bedtime_release_for_alarm();
+    TEST_ASSERT_TRUE(s_charge_locked);
+    TEST_ASSERT_TRUE(s_config_locked);
+}
+
 /* It asks and does nothing else: no paint, no pause, no flag, no sleep. */
 void test_bedtime_in_force_has_no_effects(void) {
     gate_set_bedtime(GATE_BEDTIME_2200);
@@ -2448,6 +2473,8 @@ int main(void) {
     RUN_TEST(test_the_no_clock_engage_wake_opens_no_window_of_its_own);
     RUN_TEST(test_bedtime_in_force_needs_an_active_window_and_a_real_clock);
     RUN_TEST(test_bedtime_in_force_has_no_effects);
+    RUN_TEST(test_release_for_alarm_clears_the_bedtime_flag_and_nothing_else);
+    RUN_TEST(test_release_for_alarm_leaves_the_charge_and_config_locks);
     RUN_TEST(test_bug14_the_charge_lock_outranks_the_no_clock_sleep);
     return UNITY_END();
 }

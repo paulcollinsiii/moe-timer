@@ -81,6 +81,12 @@ bool lock_gate_repaint_standing_lock(void);
    it answers false. */
 bool lock_gate_bedtime_in_force(time_t now);
 
+/* The alarm rings through Bed Time: stand the bed-time lock down for the ring.
+   Clears the RTC flag and nothing else (no repaint, no sleep, no release
+   debt). The same wake's lock_gate_check_bedtime() re-engages the lock when it
+   is still bed time. The charge and config-error locks are not touched. */
+void lock_gate_bedtime_release_for_alarm(void);
+
 /* A release leaves the panel showing Charge Me!, Bed Time, Config Error
    or No Clock, which a partial refresh cannot clear, so the wake that observes
    the release owes the panel a full one. Only PARTIAL is promoted: FULL is already

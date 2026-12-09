@@ -38,6 +38,7 @@ typedef enum {
     SPRITE_LOCK_TIMESUP,
     SPRITE_LOCK_CHARGE,
     SPRITE_LOCK_BEDTIME,
+    SPRITE_LOCK_ALARM, /* one alarm instance: first ring to dismissal or miss, snoozes in between */
     SPRITE_LOCK_COUNT_ /* one past the last: anything at or above is "none" */
 } sprite_lock_t;
 

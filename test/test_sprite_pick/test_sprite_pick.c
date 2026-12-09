@@ -54,6 +54,22 @@ void test_every_repaint_in_one_episode_returns_the_same_variant_without_drawing_
     TEST_ASSERT_EQUAL_INT(1, s_calls);
 }
 
+/* The alarm's episode runs from the first ring of an instance to its dismissal
+   or miss: a snoozed re-ring shows the same art, the next instance draws
+   afresh, and it does not disturb the lock screens' own episodes. */
+void test_the_alarm_episode_holds_across_rings_and_redraws_after_it_ends(void) {
+    sprite_pick_t st = {0};
+    s_next = 5;
+    TEST_ASSERT_EQUAL_UINT8(2, sprite_pick(&st, SPRITE_LOCK_ALARM, 3, stub_rand)); /* 5 % 3 */
+    s_next = 4;
+    TEST_ASSERT_EQUAL_UINT8(2, sprite_pick(&st, SPRITE_LOCK_ALARM, 3, stub_rand)); /* the snoozed re-ring */
+    TEST_ASSERT_EQUAL_INT(1, s_calls);
+    TEST_ASSERT_EQUAL_UINT8(1, sprite_pick(&st, SPRITE_LOCK_BEDTIME, 3, stub_rand)); /* its own slot: 4 % 3 */
+    sprite_pick_end(&st, SPRITE_LOCK_ALARM);
+    s_next = 4;
+    TEST_ASSERT_EQUAL_UINT8(1, sprite_pick(&st, SPRITE_LOCK_ALARM, 3, stub_rand)); /* the next instance */
+}
+
 void test_a_variant_zero_pick_is_an_open_episode_too(void) {
     sprite_pick_t st = {0};
     s_next = 4; /* 4 % 4 == 0 */
@@ -299,6 +315,7 @@ int main(void) {
     RUN_TEST(test_a_count_over_255_is_clamped_so_the_variant_fits_a_byte);
     RUN_TEST(test_the_highest_variant_survives_the_byte_encoding);
     RUN_TEST(test_a_missing_random_source_with_several_variants_gives_zero);
+    RUN_TEST(test_the_alarm_episode_holds_across_rings_and_redraws_after_it_ends);
     RUN_TEST(test_a_null_state_gives_zero_and_does_not_crash);
     RUN_TEST(test_the_draw_is_roughly_uniform_over_many_episodes);
     RUN_TEST(test_sprite_variant_returns_the_table_entry_in_range);

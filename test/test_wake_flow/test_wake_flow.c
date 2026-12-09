@@ -170,6 +170,11 @@ typedef enum {
     /* the session's end-screen op, and the standing lock's repaint */
     EV_END_SCREEN,
     EV_LOCK_REPAINT,
+    /* the alarm clock: Bed Time stood down for it, the alarm / snoozed screen,
+       and the ring itself */
+    EV_ALARM_RELEASE,
+    EV_ALARM_SCREEN,
+    EV_ALARM_RING,
 } flow_event_t;
 
 /* Room for a whole watch: the final-minute loop spins at 250 ms for up to
@@ -996,7 +1001,25 @@ void display_timesup(void) {
 static int flow_art_ends[SPRITE_LOCK_COUNT_];
 static int flow_art_end_log_pos[SPRITE_LOCK_COUNT_];
 
+/* The alarm's art episode runs through the REAL sprite_pick over a queued
+   random source (what display.c does with esp_random), with a pool of four
+   variants so a redraw is visible as a different number. */
+#define FLOW_ALARM_ART_VARIANTS 4
+static sprite_pick_t flow_pick;
+static uint32_t flow_rand_next;
+static int flow_rand_calls;
+
+static uint32_t flow_rand(void) {
+    flow_rand_calls++;
+    return flow_rand_next;
+}
+
+uint8_t display_alarm_art(void) {
+    return sprite_pick(&flow_pick, SPRITE_LOCK_ALARM, FLOW_ALARM_ART_VARIANTS, flow_rand);
+}
+
 void display_lock_art_end(sprite_lock_t lock) {
+    sprite_pick_end(&flow_pick, lock);
     if ((unsigned)lock >= SPRITE_LOCK_COUNT_)
         return;
     if (flow_art_ends[lock]++ == 0)
@@ -1569,6 +1592,7 @@ display_state_t app_state_display(const app_state_in_t *in, int32_t remaining, t
     st.chore_count = flow_chore_count;
     st.chore_outstanding = flow_chore_outstanding;
     st.chore_released = flow_chore_released;
+    st.next_alarm_wall = in->next_alarm_wall; /* app_state's own test pins the pass-through */
     return st;
 }
 
@@ -1615,12 +1639,15 @@ static void flow_display_cost(void) {
     }
 }
 
+static uint32_t flow_painted_next_alarm; /* the marker the last timer-screen paint carried */
+
 void display_full_refresh(const display_state_t *st) {
     flow_log_push(EV_FULL_REFRESH);
     flow_full_remaining = st->remaining_sec;
     flow_full_wall = st->wall_time;
     flow_full_break_remaining = st->break_remaining_sec;
     flow_painted_mode = st->app_mode;
+    flow_painted_next_alarm = st->next_alarm_wall;
     flow_display_cost();
 }
 
@@ -1632,6 +1659,7 @@ void display_update(const display_state_t *st) {
     flow_log_push(EV_PARTIAL);
     flow_partial_break_remaining = st->break_remaining_sec;
     flow_painted_mode = st->app_mode;
+    flow_painted_next_alarm = st->next_alarm_wall;
     if (flow_partial_n < (int)(sizeof flow_partial_seen / sizeof flow_partial_seen[0])) {
         flow_partial_at[flow_partial_n] = st->wall_time;
         flow_partial_seen[flow_partial_n++] = st->remaining_sec;
@@ -1786,6 +1814,19 @@ void ota_flow_arm(ota_trigger_t trigger, int batt_pct, bool charge_locked) {
 
 bool ota_flow_pending(void) {
     return flow_ota_pending;
+}
+
+/* The alarm fact the wake flow feeds the gates. NOT in flow_log (the OTA
+   cases pin exact sequences around EV_OTA_ARM); the log position at each call
+   is kept instead, so "before the arm" is an assertion on a position. */
+static int flow_ota_busy_calls;
+static bool flow_ota_busy_last;
+static int flow_ota_busy_log_pos;
+
+void ota_flow_set_alarm_busy(bool busy) {
+    if (flow_ota_busy_calls++ == 0)
+        flow_ota_busy_log_pos = flow_log_n;
+    flow_ota_busy_last = busy;
 }
 
 /* false = the spawn itself failed: no semaphore, or xTaskCreate refused
@@ -2072,7 +2113,12 @@ uint8_t timer_wifi_join_failures(void) {
    the shipping decision, not a restatement. Indexed wd, we, hol, sum. */
 static uint16_t flow_al_on[4];
 static uint16_t flow_al_time[4] = {700, 700, 700, 700};
+static uint16_t flow_al_tone[4] = {NVS_DEFAULT_ALARM_TONE, NVS_DEFAULT_ALARM_TONE, NVS_DEFAULT_ALARM_TONE,
+                                   NVS_DEFAULT_ALARM_TONE};
+static uint16_t flow_al_next; /* the override HHMM; flow_al_next_at is its resolved epoch */
 static uint32_t flow_al_next_at;
+static int flow_al_next_clears;  /* nvs_config_set_alarm_next(0) calls: the consumed / stale clear */
+static int flow_al_next_at_sets; /* the tombstone must never be written by the wake flow */
 
 #define FLOW_AL_DAY(d, i)                                    \
     esp_err_t nvs_config_get_alarm_##d##_on(uint16_t *o) {   \
@@ -2084,11 +2130,7 @@ static uint32_t flow_al_next_at;
         return ESP_OK;                                       \
     }                                                        \
     esp_err_t nvs_config_get_alarm_##d##_tone(uint16_t *o) { \
-        *o = NVS_DEFAULT_ALARM_TONE;                         \
-        return ESP_OK;                                       \
-    }                                                        \
-    esp_err_t nvs_config_get_alarm_##d##_art(uint16_t *o) {  \
-        *o = 0;                                              \
+        *o = flow_al_tone[i];                                \
         return ESP_OK;                                       \
     }
 FLOW_AL_DAY(wd, 0)
@@ -2112,15 +2154,59 @@ esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
     *w = flow_al_next_at;
     return ESP_OK;
 }
-/* alarm_sched_set_override_now() links these; the wake flow never writes the
-   override in this suite. */
+esp_err_t nvs_config_get_alarm_next(uint16_t *o) {
+    *o = flow_al_next;
+    return ESP_OK;
+}
+/* The wake flow clears ONLY the HHMM (set_alarm_next(0)): the epoch stays as
+   the past tombstone that keeps its date's scheduled alarm suppressed. The
+   epoch's setter is linked (alarm_sched_set_override_now) but a wake never
+   calls it. */
 esp_err_t nvs_config_set_alarm_next(uint16_t v) {
-    (void)v;
+    if (v == 0)
+        flow_al_next_clears++;
+    flow_al_next = v;
     return ESP_OK;
 }
 esp_err_t nvs_config_set_alarm_next_at(uint32_t w) {
+    flow_al_next_at_sets++;
     flow_al_next_at = w;
     return ESP_OK;
+}
+
+/* ---- the ring and its screens -------------------------------------------
+
+   alert_run_alarm: what it was handed, how long it "rings" (the mock clock
+   moves, as the real ring's hal_delay_ms does), and the press that ends it. */
+static int flow_ring_tone;
+static uint32_t flow_ring_cap_ms;
+static int flow_rings;
+static int32_t flow_ring_sec; /* the clock advance across one ring */
+static alarm_ring_result_t flow_ring_result;
+static uint32_t flow_ring_wall; /* s_alarm.alarm_wall as the ring began: the CAPTURED instance */
+static uint8_t flow_ring_art;   /* s_alarm.art as the ring began */
+static uint8_t flow_ring_phase; /* s_alarm.phase as the ring began */
+
+static alarm_ring_result_t flow_alarm_ring_hook(int tone, uint32_t cap_ms);
+
+alarm_ring_result_t alert_run_alarm(int tone, uint32_t cap_ms) {
+    return flow_alarm_ring_hook(tone, cap_ms);
+}
+
+/* display_alarm: every paint, with the art and the snoozed flag it was given. */
+#define FLOW_ALARM_SHOTS_MAX 8
+static display_alarm_t flow_alarm_shot[FLOW_ALARM_SHOTS_MAX];
+static int flow_alarm_shots;
+
+void display_alarm(const display_alarm_t *a) {
+    flow_log_push(EV_ALARM_SCREEN);
+    if (flow_alarm_shots < FLOW_ALARM_SHOTS_MAX)
+        flow_alarm_shot[flow_alarm_shots] = *a;
+    flow_alarm_shots++;
+}
+
+void lock_gate_bedtime_release_for_alarm(void) {
+    flow_log_push(EV_ALARM_RELEASE);
 }
 
 /* Every date is a weekday here: the alarm tests do not exercise day types. */
@@ -2132,6 +2218,7 @@ day_type_t schedule_get_day_type(time_t t) {
 // clang-format off
 #include "../../main/alarm_ring.c"
 #include "../../main/alarm_sched.c"
+#include "../../main/sprite_pick.c"
 #include "../../main/wake_flow.c"
 // clang-format on
 
@@ -2142,6 +2229,21 @@ day_type_t schedule_get_day_type(time_t t) {
     finish_action_and_render_painting((btn), (before), (now), (selection_changed), true)
 #define finish_or_break(btn, before, now, selection_changed) \
     finish_or_break_painting((btn), (before), (now), (selection_changed), true)
+
+/* The ring stub's body, here because it reads the RTC state the module under
+   test owns: what the ring was handed, and the instance it was handed it for. */
+static alarm_ring_result_t flow_alarm_ring_hook(int tone, uint32_t cap_ms) {
+    flow_log_push(EV_ALARM_RING);
+    flow_rings++;
+    flow_ring_tone = tone;
+    flow_ring_cap_ms = cap_ms;
+    flow_ring_wall = s_alarm.alarm_wall;
+    flow_ring_art = s_alarm.art;
+    flow_ring_phase = s_alarm.phase;
+    if (flow_ring_sec != 0)
+        mock_time_set(hal_time_now() + flow_ring_sec); /* the ring takes time, as on device */
+    return flow_ring_result;
+}
 
 /* ---- harness ------------------------------------------------------------ */
 
@@ -2413,6 +2515,31 @@ void setUp(void) {
     for (int i = 0; i < 4; i++)
         flow_al_time[i] = 700;
     flow_al_next_at = 0;
+    flow_al_next = 0;
+    flow_al_next_clears = 0;
+    flow_al_next_at_sets = 0;
+    for (int i = 0; i < 4; i++)
+        flow_al_tone[i] = NVS_DEFAULT_ALARM_TONE;
+    s_alarm_on_glass = false;
+    s_alarm_rang = false;
+    memset(&s_alarm_cfg, 0, sizeof s_alarm_cfg);
+    s_alarm_next = 0;
+    flow_rings = 0;
+    flow_ring_tone = -1;
+    flow_ring_cap_ms = 0;
+    flow_ring_sec = 0;
+    flow_ring_result = ALARM_RES_DISMISS;
+    flow_ring_wall = 0;
+    flow_ring_art = 0;
+    flow_ring_phase = 0;
+    flow_alarm_shots = 0;
+    memset(&flow_pick, 0, sizeof flow_pick);
+    flow_rand_next = 0;
+    flow_rand_calls = 0;
+    flow_painted_next_alarm = 0;
+    flow_ota_busy_calls = 0;
+    flow_ota_busy_last = false;
+    flow_ota_busy_log_pos = -1;
 
     button_latch_reset();
     flow_edge_us = 1000000;
@@ -14619,8 +14746,588 @@ void test_a_wake_computes_the_alarm_cache_at_its_top(void) {
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(16, 0), s_alarm_wake_wall);
 }
 
+/* ---- the alarm clock in the wake flow -----------------------------------
+
+   The ring decisions are alarm_ring's and alarm_sched's (real code, compiled
+   in above); what is pinned here is the ORDER the wake flow runs them in and
+   what it does around them: the lock it stands down, the timer it pauses, the
+   break it holds off, the clock it re-reads, the override it clears, the cache
+   it refreshes and the glass it leaves behind. */
+
+static void flow_alarm_weekday(int hhmm) {
+    flow_al_on[0] = 1;
+    flow_al_time[0] = (uint16_t)hhmm;
+}
+
+/* A timer wake at `at`, as a deep-sleep tick: through wake_flow_handle_wake so
+   the top-of-wake compute runs, as it does on device. */
+static flow_wake_result_t flow_alarm_wake_at(time_t at) {
+    flow_tick_clock(at);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    return flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_TIMER));
+}
+
+/* The RTC state a snooze leaves behind. */
+static void flow_alarm_snoozed(time_t alarm_wall, time_t ring_at) {
+    alarm_ring_guard(&s_alarm);
+    s_alarm.phase = ALARM_PH_SNOOZED;
+    s_alarm.alarm_wall = (uint32_t)alarm_wall;
+    s_alarm.ring_at = (uint32_t)ring_at;
+    s_alarm.tone = (uint8_t)NVS_DEFAULT_ALARM_TONE;
+}
+
+void test_alarm_rings_on_tick_at_alarm_minute(void) {
+    flow_alarm_weekday(645);
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_INT(NVS_DEFAULT_ALARM_TONE, flow_ring_tone);
+    TEST_ASSERT_EQUAL_UINT32(NVS_DEFAULT_ALARM_RING_MIN * 60000u, flow_ring_cap_ms);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_alarm_shots, "the alarm screen is painted once, before the ring");
+    TEST_ASSERT_FALSE(flow_alarm_shot[0].snoozed);
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_SCREEN) < flow_log_at(EV_ALARM_RING));
+    /* dismissed: the instance is handled and never fires again */
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, s_alarm.phase);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.last_handled_wall);
+    /* the wake carries on into the normal tick, and the cache plans for tomorrow */
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_RING) < flow_log_at(EV_TIMER_TICK));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 86400u, s_alarm_wake_wall);
+}
+
+/* The ring paints the day type of ITS date and the clock. */
+void test_alarm_screen_carries_day_type_and_time(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(DAY_WEEKDAY, flow_alarm_shot[0].day_type);
+    TEST_ASSERT_EQUAL_INT64((int64_t)flow_at(6, 45), (int64_t)flow_alarm_shot[0].now);
+}
+
+/* Not before its minute, and not at all when the alarm is off. */
+void test_alarm_does_not_ring_early_or_when_off(void) {
+    flow_alarm_weekday(645);
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 44)));
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    memset(flow_al_on, 0, sizeof flow_al_on);
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+}
+
+/* The ring ran: the timer screen that follows replaces the alarm screen, so it
+   is a FULL refresh, and it carries the next alarm's marker. */
+void test_alarm_dismissed_repaints_the_timer_screen_full_with_the_marker(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_PARTIAL), "a partial over the alarm screen ghosts");
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_RING) < flow_log_at(EV_FULL_REFRESH));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 86400u, flow_painted_next_alarm);
+    TEST_ASSERT_FALSE_MESSAGE(s_alarm_on_glass, "the paint that replaced it took the flag");
+}
+
+/* The marker is the wake's one compute: no alarm, no marker. */
+void test_marker_is_empty_without_an_alarm(void) {
+    flow_alarm_wake_at(flow_at(15, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, flow_painted_next_alarm);
+}
+
+/* While snoozed the marker is the earliest ring: the snooze end. */
+void test_marker_while_snoozed_is_the_earliest_ring(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    flow_alarm_wake_at(flow_at(6, 50));
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 54), flow_painted_next_alarm);
+}
+
+void test_alarm_rings_through_bedtime_and_releases_lock(void) {
+    flow_alarm_weekday(645);
+    flow_sleep_mode_answer = WAKE_SLEEP_BEDTIME; /* the device went to sleep under the lock */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_ALARM_RELEASE));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_ALARM_RELEASE) < flow_log_at(EV_ALARM_SCREEN),
+                             "the lock stands down first");
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_RING) < flow_log_at(EV_CHECK_BEDTIME));
+}
+
+/* Review Focus 2: bed 22:00, alarm 23:30. It rings; after Dismiss the gate
+   that follows still finds it bed time and re-engages the lock. */
+void test_alarm_before_midnight_under_bedtime_relocks_after_dismiss(void) {
+    flow_alarm_weekday(2330);
+    flow_bedtime_locks = true; /* the gate: still inside the bed-time window */
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_BEDTIME, flow_alarm_wake_at(flow_at(23, 30)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_RING) < flow_log_at(EV_CHECK_BEDTIME));
+    TEST_ASSERT_TRUE(flow_bed_engaged);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(23, 30), s_alarm.last_handled_wall);
+}
+
+/* Review Focus 1: an alarm at 00:10 on the wake that rolls the day over. */
+void test_alarm_after_rollover_same_wake(void) {
+    flow_alarm_weekday(10);
+    flow_new_day = true;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(0, 10)));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_TIMER_RESET) < flow_log_at(EV_ALARM_RING),
+                             "rollover first, then the alarm");
+}
+
+void test_alarm_pauses_running_timer(void) {
+    flow_alarm_weekday(645);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(6, 45) + 3600;
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_PAUSE));
+    TEST_ASSERT_TRUE(flow_log_at(EV_PAUSE) < flow_log_at(EV_ALARM_SCREEN));
+    TEST_ASSERT_EQUAL_INT64((int64_t)flow_at(6, 45), (int64_t)flow_pause_arg);
+}
+
+void test_alarm_does_not_pause_a_timer_that_is_not_running(void) {
+    flow_alarm_weekday(645);
+    flow_state = TIMER_IDLE;
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PAUSE));
+}
+
+/* The break the balance owes does not start on the wake the alarm rang... */
+void test_alarm_suppresses_break_start_this_wake(void) {
+    flow_alarm_weekday(645);
+    flow_break_due_ret = true;
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_START_BREAK));
+}
+
+/* ...and does on an ordinary wake (the control: the same fixture, alarm off). */
+void test_break_still_starts_on_a_wake_without_an_alarm(void) {
+    flow_break_due_ret = true;
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_START_BREAK));
+}
+
+/* A timer whose expiry is at or before the alarm instant (the case that shares
+   the alarm's wake) folds into the ring: no second sound, no TIME'S UP
+   takeover, and the timer screen still shows the expired state.
+
+   WHY "AT OR BEFORE": a RUNNING timer that expires up to ~70 s AFTER the alarm
+   makes the expiry-watch wake land first (the planner wakes ahead of an expiry
+   for the final-minute watch), so the alarm no longer shares its wake. The
+   ring does not pause a timer already past its expiry wall, so the tick finds
+   the expiry and the fold is the guard in wake_flow_fire_expiry_alert. */
+void test_alarm_folds_coincident_expiry(void) {
+    flow_alarm_weekday(645);
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(6, 45);
+    flow_state_after_tick = TIMER_EXPIRED;
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PAUSE));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_ALERT_EXPIRY), "two alarms for one moment");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TIMESUP));
+    TEST_ASSERT_EQUAL_INT(TIMER_EXPIRED, flow_state);
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_count(EV_FULL_REFRESH) >= 1, "the timer screen shows the expired state");
+}
+
+void test_snooze_paints_snoozed_and_sleeps(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+
+    TEST_ASSERT_EQUAL_INT(2, flow_alarm_shots);
+    TEST_ASSERT_FALSE(flow_alarm_shot[0].snoozed);
+    TEST_ASSERT_TRUE(flow_alarm_shot[1].snoozed);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + NVS_DEFAULT_ALARM_SNOOZE_MIN * 60u, flow_alarm_shot[1].ring_at);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, s_alarm.phase);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_TIMER_TICK), "a snooze sleeps; no timer screen over it");
+    TEST_ASSERT_EQUAL_INT(WAKE_SLEEP_NORMAL, flow_slept_mode);
+    /* the sleep that follows plans around the snooze end */
+    TEST_ASSERT_EQUAL_UINT32(s_alarm.ring_at, s_alarm_wake_wall);
+    TEST_ASSERT_TRUE(s_alarm_on_glass);
+}
+
+/* The minute tick that follows a snooze repaints over the snoozed screen: that
+   paint is FULL once, then the ordinary cadence resumes. */
+void test_tick_after_a_snooze_repaints_full_once(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_alarm_wake_at(flow_at(6, 45));
+    flow_log_n = 0;
+
+    flow_alarm_wake_at(flow_at(6, 46));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_FULL_REFRESH));
+    flow_log_n = 0;
+
+    flow_alarm_wake_at(flow_at(6, 47));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_PARTIAL), "back to the render policy");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_FULL_REFRESH));
+}
+
+void test_snooze_uses_post_ring_time(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_ring_sec = 120; /* the ring ran two minutes */
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 47) + NVS_DEFAULT_ALARM_SNOOZE_MIN * 60u, s_alarm.ring_at);
+}
+
+/* A pending override outlives a snooze: only a handled instance consumes it. */
+void test_snooze_leaves_a_pending_override_alone(void) {
+    flow_al_next = 645;
+    flow_al_next_at = (uint32_t)flow_at(6, 45);
+    flow_ring_result = ALARM_RES_SNOOZE;
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_UINT16(645, flow_al_next);
+}
+
+void test_d_wake_while_snoozed_dismisses(void) {
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    flow_tick_clock(flow_at(6, 50));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1)));
+
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, s_alarm.phase);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.last_handled_wall);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_OTA_ARM), "D was the dismissal, not the sync button");
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_ALARM]);
+    /* the timer screen replaces the snoozed screen: full, with no marker for a handled alarm */
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_TRUE(flow_log_count(EV_FULL_REFRESH) >= 1);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm_wake_wall);
+}
+
+/* B, A and C keep their timer-screen meaning while snoozed, and their repaint
+   is full because the snoozed screen is on the glass. */
+void test_other_buttons_while_snoozed_keep_their_meaning(void) {
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm_on_glass = true; /* the snoozed screen is what the last wake left */
+    flow_tick_clock(flow_at(6, 50));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_B;
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1)));
+
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(ALARM_PH_SNOOZED, s_alarm.phase, "B does not touch the snooze");
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_TRUE(flow_log_count(EV_FULL_REFRESH) >= 1);
+}
+
+/* The consumed-override clear, on its three paths. Only the HHMM goes; the epoch
+   stays as the tombstone, and the wake flow never writes it. */
+void test_dismiss_clears_consumed_override_on_the_ring_path(void) {
+    flow_al_next = 645;
+    flow_al_next_at = (uint32_t)flow_at(6, 45);
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_UINT16(0, flow_al_next);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), flow_al_next_at);
+    TEST_ASSERT_EQUAL_INT(0, flow_al_next_at_sets);
+}
+
+void test_dismiss_clears_consumed_override_on_the_d_wake_path(void) {
+    flow_al_next = 645;
+    flow_al_next_at = (uint32_t)flow_at(6, 45);
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    flow_tick_clock(flow_at(6, 50));
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = BTN_D;
+
+    flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1));
+
+    TEST_ASSERT_EQUAL_UINT16(0, flow_al_next);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), flow_al_next_at);
+    TEST_ASSERT_EQUAL_INT(0, flow_al_next_at_sets);
+}
+
+void test_dismiss_clears_consumed_override_on_the_silent_miss_path(void) {
+    flow_al_next = 645;
+    flow_al_next_at = (uint32_t)flow_at(6, 45);
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+
+    flow_alarm_wake_at(flow_at(6, 54) + ALARM_FIRE_GRACE_SEC); /* too late: dropped silently */
+
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT16(0, flow_al_next);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), flow_al_next_at);
+}
+
+/* A DIFFERENT instance's dismissal leaves a pending override alone. */
+void test_dismissing_another_instance_keeps_the_override(void) {
+    flow_alarm_weekday(645);
+    flow_al_next = 1500; /* tomorrow afternoon: its own date, so today's 06:45 still rings */
+    flow_al_next_at = (uint32_t)flow_at(15, 0) + 86400u;
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_UINT16(1500, flow_al_next);
+}
+
+/* An override at 06:30 on a day scheduled for 06:45, consumed: its tombstone
+   keeps the 06:45 from ringing after it. */
+void test_override_tombstone_suppresses_scheduled_alarm(void) {
+    flow_alarm_weekday(645);
+    flow_al_next = 0;
+    flow_al_next_at = (uint32_t)flow_at(6, 30);
+
+    flow_alarm_wake_at(flow_at(6, 45));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 86400u, s_alarm_wake_wall);
+}
+
+/* Charge Me! held the device past an override: the stale HHMM must not show as
+   pending in HA for ever. The epoch tombstone stays. */
+void test_stale_override_hhmm_cleared_after_grace(void) {
+    flow_al_next = 630;
+    flow_al_next_at = (uint32_t)flow_at(6, 30);
+
+    flow_alarm_wake_at(flow_at(6, 30) + ALARM_FIRE_GRACE_SEC);
+
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT16(0, flow_al_next);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 30), flow_al_next_at);
+}
+
+/* ...and an override still ahead is left pending. */
+void test_override_still_ahead_is_not_cleared(void) {
+    flow_al_next = 730;
+    flow_al_next_at = (uint32_t)flow_at(7, 30);
+
+    flow_alarm_wake_at(flow_at(6, 36));
+
+    TEST_ASSERT_EQUAL_UINT16(730, flow_al_next);
+    TEST_ASSERT_EQUAL_INT(0, flow_al_next_clears);
+}
+
+/* A power cut between alarm_sched_set_override_now()'s two writes: an HHMM with
+   no epoch can never ring and would show as pending in HA for ever. */
+void test_stale_override_half_written_cleared(void) {
+    flow_al_next = 630;
+    flow_al_next_at = 0;
+
+    flow_alarm_wake_at(flow_at(15, 0));
+
+    TEST_ASSERT_EQUAL_UINT16(0, flow_al_next);
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+}
+
+/* A snooze, then a different next alarm / tone: the re-ring plays the CAPTURED
+   tone and shows the art drawn once at the first ring. */
+void test_ring_uses_captured_tone_and_art(void) {
+    flow_alarm_weekday(645);
+    flow_al_tone[0] = TONE_CHIME;
+    flow_rand_next = 7; /* 7 % 4: variant 3 */
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(TONE_CHIME, flow_ring_tone);
+    TEST_ASSERT_EQUAL_UINT8(3, flow_alarm_shot[0].art);
+    TEST_ASSERT_EQUAL_UINT8(3, s_alarm.art);
+
+    flow_al_tone[0] = TONE_DING; /* what next_alarm (tomorrow) would use now */
+    flow_rand_next = 1;          /* a redraw would give 1 */
+    flow_rings = 0;
+    flow_alarm_shots = 0;
+    flow_ring_result = ALARM_RES_DISMISS;
+    flow_log_n = 0;
+    flow_alarm_wake_at(s_alarm.ring_at);
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_INT(TONE_CHIME, flow_ring_tone);
+    TEST_ASSERT_EQUAL_UINT8(3, flow_ring_art);
+    TEST_ASSERT_EQUAL_UINT8(3, flow_alarm_shot[0].art);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_rand_calls, "the art is drawn once per instance");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_art_ends[SPRITE_LOCK_ALARM], "dismissal ends the episode");
+}
+
+/* A Charge Me! lock that held the device past the snooze end plus the grace:
+   silent, and nothing waits on it. */
+void test_snoozed_alarm_lock_held_past_grace_is_silent(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 59)));
+
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, s_alarm.phase);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.last_handled_wall);
+    TEST_ASSERT_EQUAL_INT(1, flow_art_ends[SPRITE_LOCK_ALARM]);
+}
+
+/* A snoozed instance never shadows a later one that is itself due. */
+void test_snoozed_superseded_rings_next_instance(void) {
+    flow_al_next = 710;
+    flow_al_next_at = (uint32_t)flow_at(7, 10);
+    flow_alarm_snoozed(flow_at(7, 0), flow_at(8, 0));
+    flow_rand_next = 2;
+
+    flow_alarm_wake_at(flow_at(7, 11));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)flow_at(7, 10), flow_ring_wall, "the ring is for the new instance");
+    TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, flow_ring_phase);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, flow_art_ends[SPRITE_LOCK_ALARM],
+                                  "the dropped episode, then the new one at its dismissal");
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(0, flow_al_next, "the new instance was the override: consumed");
+}
+
+/* THE GATES THAT DECLINE A DUE INSTANCE. The Charge Me! and Config Error locks
+   silence the alarm; an instance they decline is marked handled, so the planner
+   does not aim at a past instant and nap SLEEP_PLAN_MIN_SEC for the whole grace. */
+static void flow_assert_declined_instance_leaves_no_minimum_sleeps(time_t now) {
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.last_handled_wall);
+    TEST_ASSERT_TRUE_MESSAGE(s_alarm_wake_wall > (uint32_t)now + 900u, "the cache still names the declined instance");
+    sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_NORMAL, now);
+    TEST_ASSERT_TRUE_MESSAGE(out.seconds > SLEEP_PLAN_MIN_SEC, "a run of minimum sleeps through the grace");
+}
+
+void test_a_due_instance_the_config_lock_silences_is_marked_handled(void) {
+    flow_alarm_weekday(645);
+    flow_sleep_mode_answer = WAKE_SLEEP_CONFIG_ERR;
+    flow_alarm_wake_at(flow_at(6, 45));
+    flow_assert_declined_instance_leaves_no_minimum_sleeps(flow_at(6, 45));
+}
+
+void test_a_due_instance_the_charge_lock_silences_is_marked_handled(void) {
+    flow_alarm_weekday(645);
+    flow_sleep_mode_answer = WAKE_SLEEP_CHARGE_LOCK;
+    flow_alarm_wake_at(flow_at(6, 45));
+    flow_assert_declined_instance_leaves_no_minimum_sleeps(flow_at(6, 45));
+}
+
+/* An unset clock: the "next alarm" would be an instant in 1970 that never
+   ends. No ring, and no cache that would nap the minimum. */
+void test_an_implausible_clock_neither_rings_nor_leaves_a_due_cache(void) {
+    flow_alarm_weekday(700);
+    const time_t early = 25260; /* 1970-01-01 07:01 UTC: inside the grace of a 07:00 alarm */
+    mock_time_set(early);
+    wake_flow_alarm_refresh_wake(early);
+    time_t now = early;
+
+    wake_flow_alarm_step(&now);
+
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm_wake_wall);
+    sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_NORMAL, early);
+    TEST_ASSERT_TRUE(out.seconds > SLEEP_PLAN_MIN_SEC);
+}
+
+/* The OTA gates are told whether an alarm is snoozed or within 15 minutes. */
+void test_alarm_busy_truth_table(void) {
+    const time_t now = flow_at(8, 0);
+    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
+    s_alarm_wake_wall = (uint32_t)now + 900;
+    TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
+    s_alarm_wake_wall = (uint32_t)now + 901;
+    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
+    s_alarm_wake_wall = (uint32_t)now - 1; /* already past: handled or declined */
+    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
+    s_alarm_wake_wall = 0;
+    flow_alarm_snoozed(flow_at(7, 50), flow_at(9, 0));
+    TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
+}
+
+/* Fed before the check's arm, from the cache this wake computed at its top. */
+void test_the_rollover_arm_is_told_about_a_near_alarm(void) {
+    flow_alarm_weekday(900);
+    flow_new_day = true;
+
+    flow_alarm_wake_at(flow_at(8, 50));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_arms);
+    TEST_ASSERT_TRUE(flow_ota_busy_last);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(flow_log_at(EV_OTA_ARM), flow_ota_busy_log_pos, "told immediately before the arm");
+}
+
+void test_the_rollover_arm_is_told_no_alarm_when_none_is_near(void) {
+    flow_alarm_weekday(900);
+    flow_new_day = true;
+
+    flow_alarm_wake_at(flow_at(7, 0));
+
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_arms);
+    TEST_ASSERT_FALSE(flow_ota_busy_last);
+}
+
+/* ...and again before the download, because the alarm can move between the two
+   windows of a wake. */
+void test_the_download_is_told_about_the_alarm_before_it_runs(void) {
+    flow_ota_pending = true;
+    flow_alarm_snoozed(flow_at(7, 50), flow_at(9, 0));
+    mock_time_set(flow_at(8, 0));
+
+    maybe_apply_update();
+
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_applies);
+    TEST_ASSERT_EQUAL_INT(1, flow_ota_busy_calls);
+    TEST_ASSERT_TRUE(flow_ota_busy_last);
+    TEST_ASSERT_EQUAL_INT(flow_log_at(EV_OTA_APPLY), flow_ota_busy_log_pos);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_alarm_rings_on_tick_at_alarm_minute);
+    RUN_TEST(test_alarm_screen_carries_day_type_and_time);
+    RUN_TEST(test_alarm_does_not_ring_early_or_when_off);
+    RUN_TEST(test_alarm_dismissed_repaints_the_timer_screen_full_with_the_marker);
+    RUN_TEST(test_marker_is_empty_without_an_alarm);
+    RUN_TEST(test_marker_while_snoozed_is_the_earliest_ring);
+    RUN_TEST(test_alarm_rings_through_bedtime_and_releases_lock);
+    RUN_TEST(test_alarm_before_midnight_under_bedtime_relocks_after_dismiss);
+    RUN_TEST(test_alarm_after_rollover_same_wake);
+    RUN_TEST(test_alarm_pauses_running_timer);
+    RUN_TEST(test_alarm_does_not_pause_a_timer_that_is_not_running);
+    RUN_TEST(test_alarm_suppresses_break_start_this_wake);
+    RUN_TEST(test_break_still_starts_on_a_wake_without_an_alarm);
+    RUN_TEST(test_alarm_folds_coincident_expiry);
+    RUN_TEST(test_snooze_paints_snoozed_and_sleeps);
+    RUN_TEST(test_tick_after_a_snooze_repaints_full_once);
+    RUN_TEST(test_snooze_uses_post_ring_time);
+    RUN_TEST(test_snooze_leaves_a_pending_override_alone);
+    RUN_TEST(test_d_wake_while_snoozed_dismisses);
+    RUN_TEST(test_other_buttons_while_snoozed_keep_their_meaning);
+    RUN_TEST(test_dismiss_clears_consumed_override_on_the_ring_path);
+    RUN_TEST(test_dismiss_clears_consumed_override_on_the_d_wake_path);
+    RUN_TEST(test_dismiss_clears_consumed_override_on_the_silent_miss_path);
+    RUN_TEST(test_dismissing_another_instance_keeps_the_override);
+    RUN_TEST(test_override_tombstone_suppresses_scheduled_alarm);
+    RUN_TEST(test_stale_override_hhmm_cleared_after_grace);
+    RUN_TEST(test_override_still_ahead_is_not_cleared);
+    RUN_TEST(test_stale_override_half_written_cleared);
+    RUN_TEST(test_ring_uses_captured_tone_and_art);
+    RUN_TEST(test_snoozed_alarm_lock_held_past_grace_is_silent);
+    RUN_TEST(test_snoozed_superseded_rings_next_instance);
+    RUN_TEST(test_a_due_instance_the_config_lock_silences_is_marked_handled);
+    RUN_TEST(test_a_due_instance_the_charge_lock_silences_is_marked_handled);
+    RUN_TEST(test_an_implausible_clock_neither_rings_nor_leaves_a_due_cache);
+    RUN_TEST(test_alarm_busy_truth_table);
+    RUN_TEST(test_the_rollover_arm_is_told_about_a_near_alarm);
+    RUN_TEST(test_the_rollover_arm_is_told_no_alarm_when_none_is_near);
+    RUN_TEST(test_the_download_is_told_about_the_alarm_before_it_runs);
     RUN_TEST(test_sleep_readings_carry_the_timer_getters);
     RUN_TEST(test_sleep_outcome_serves_the_cache_not_nvs);
     RUN_TEST(test_sleep_outcome_bedtime_with_an_already_due_alarm_sleeps_the_minimum);

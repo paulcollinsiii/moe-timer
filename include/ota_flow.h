@@ -202,6 +202,13 @@ void ota_flow_init(const ota_flow_ops_t *ops, const ota_flow_cfg_t *cfg);
    after a check has replaced it, which is the hazard with teeth. */
 void ota_flow_arm(ota_trigger_t trigger, int batt_pct, bool charge_locked);
 
+/* Main task: whether an alarm is snoozed or due within OTA_ALARM_GUARD_SEC
+   (wake_flow's cached alarm wake, RTC only). Read by both gates, so call it
+   before ota_flow_arm() and again before ota_flow_apply(): the alarm can move
+   between the windows. Cleared by ota_flow_init(). A commit reboots, a reboot
+   zeroes RTC, and a snooze would be lost. */
+void ota_flow_set_alarm_busy(bool busy);
+
 /* Network task, inside the window: gate, GET the manifest, decide, and
    buffer an update for the main task. Placed after the snapshot
    rendezvous (the panel is idle by then, which is the brownout

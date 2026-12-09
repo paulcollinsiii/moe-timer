@@ -56,6 +56,7 @@ static ota_flow_cfg_t s_cfg;
 static bool s_armed;
 static int s_batt_pct;
 static bool s_charge_locked;
+static bool s_alarm_busy; /* ota_flow_set_alarm_busy(): read by both gates */
 
 /* Buffered by the check, consumed by the apply — the same buffer-then-
    apply split net_apply.c uses for grants and bonuses, and for the same
@@ -290,6 +291,7 @@ static void fill_gate(ota_gate_in_t *g, bool url_set, bool time_valid, int batt_
         .url_set = url_set,
         .time_valid = time_valid,
         .charge_locked = charge_locked,
+        .alarm_busy = s_alarm_busy,
         .batt_pct = batt_pct,
         .min_batt_pct = s_cfg.min_batt_pct,
         .free_heap = s_ops.free_heap(),
@@ -303,6 +305,7 @@ void ota_flow_init(const ota_flow_ops_t *ops, const ota_flow_cfg_t *cfg) {
     s_ops = *ops;
     s_cfg = *cfg;
     s_armed = false;
+    s_alarm_busy = false;
     s_pending = false;
     s_target[0] = '\0';
     s_image_url[0] = '\0';
@@ -330,6 +333,10 @@ void ota_flow_init(const ota_flow_ops_t *ops, const ota_flow_cfg_t *cfg) {
        revert for the rest of the boot; read that before moving this
        call. */
     note_rollback_if_reverted();
+}
+
+void ota_flow_set_alarm_busy(bool busy) {
+    s_alarm_busy = busy;
 }
 
 void ota_flow_arm(ota_trigger_t trigger, int batt_pct, bool charge_locked) {

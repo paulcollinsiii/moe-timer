@@ -351,6 +351,15 @@ void test_display_fw_version_passes_through(void) {
     TEST_ASSERT_EQUAL_STRING("9.9.9-rc4", app_state_display(&other, 0, T0).fw_version);
 }
 
+/* The marker's value is the wake flow's one per-wake alarm compute, injected;
+   app_state only carries it. 0 = no marker. */
+void test_next_alarm_wall_reaches_display_state(void) {
+    TEST_ASSERT_EQUAL_UINT32(0, app_state_display(&IN_HEALTHY, 0, T0).next_alarm_wall);
+    app_state_in_t in = IN_HEALTHY;
+    in.next_alarm_wall = 1785300000u;
+    TEST_ASSERT_EQUAL_UINT32(1785300000u, app_state_display(&in, 0, T0).next_alarm_wall);
+}
+
 void test_display_break_duration_from_nvs(void) {
     hal_nvs_write_u16("break_dur", 20);
     display_state_t st = app_state_display(&IN_HEALTHY, 0, T0);
@@ -1056,6 +1065,7 @@ int main(void) {
     RUN_TEST(test_display_extra_timer_uses_def_duration_and_name);
     RUN_TEST(test_display_charge_warn_tracks_battery_band);
     RUN_TEST(test_display_fw_version_passes_through);
+    RUN_TEST(test_next_alarm_wall_reaches_display_state);
     RUN_TEST(test_display_break_duration_from_nvs);
     RUN_TEST(test_display_swap_blocked_while_running);
     RUN_TEST(test_display_reload_follows_the_timer_gate);

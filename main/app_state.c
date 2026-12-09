@@ -154,6 +154,7 @@ display_state_t app_state_display(const app_state_in_t *in, int32_t remaining, t
            read, so it arrives injected — app_state stays host-testable
            and display_screens stays ESP-free. */
         .fw_version = in->fw_version,
+        .next_alarm_wall = in->next_alarm_wall, /* injected: NVS is not read here */
     };
 
     /* ---- the chore checklist block ------------------------------------

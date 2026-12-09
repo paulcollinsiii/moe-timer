@@ -234,6 +234,11 @@ void display_no_clock(void);                             /* no-clock lock (BUG-1
 void display_charge_me(void);                            /* battery lock layout, full refresh */
 void display_bedtime(void);                              /* bed-time lock layout, full refresh */
 void display_alarm(const display_alarm_t *a);            /* alarm ringing / snoozed, full refresh */
+/* The alarm art variant of the open SPRITE_LOCK_ALARM episode, drawing one at
+   random when none is open: the wake flow stores it as the instance's captured
+   art, and ends the episode (display_lock_art_end) when the instance is
+   dismissed or missed. */
+uint8_t display_alarm_art(void);
 /* A lock's art episode is over (sprite_pick.h): the next paint of that lock
    draws its variant afresh. Called by the owner of the edge that ends the
    lock -- the charge release and the two bed-time releases (lock_gate.c),

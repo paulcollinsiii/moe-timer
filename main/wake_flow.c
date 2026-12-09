@@ -28,6 +28,7 @@
 #include "nvs_config.h"
 #include "nvs_defaults.h"
 #include "ota_flow.h"
+#include "ota_policy.h" /* OTA_ALARM_GUARD_SEC */
 #include "ota_task.h"
 #include "setup_screens.h" /* setup_screens_render_release_hint() */
 #include "setup_session.h"
@@ -320,6 +321,56 @@ static const char *wake_flow_status_hint(void) {
     return setup_trigger_status_hint(failures, wake_flow_has_wifi_ssid(), SETUP_TRIGGER_BOOT_WAKES_BUILD);
 }
 
+/* ---- the alarm clock's state and its one per-wake compute ---------------
+
+   s_alarm is the ring state: its own struct, not rtc_state_t, so the day
+   rollover's memset cannot reach a snoozed alarm. s_alarm_wake_wall is the next
+   wall time the device must be awake for (0 = none): the sleep readings are
+   gathered AFTER hal_nvs_close() and the settings live in NVS, so it is computed
+   where NVS is still open and served to the planner as a plain value. RTC, so
+   the sleep funnel, which also runs from the failsafe's esp_timer context, only
+   ever reads it.
+
+   s_alarm_cfg / s_alarm_next / s_alarm_day are the same compute's other
+   outputs, for the ring decision (wake_flow_alarm_step). Plain statics: one
+   wake is one boot, and the next wake computes again. */
+static RTC_DATA_ATTR alarm_rtc_t s_alarm;
+static RTC_DATA_ATTR uint32_t s_alarm_wake_wall;
+static alarm_cfg_t s_alarm_cfg;
+static uint32_t s_alarm_next;
+static alarm_day_cfg_t s_alarm_day;
+
+/* Compute it. NVS must be open. The ring decision, the wake cache and the
+   timer screen's marker all read what this stores; none of them computes
+   again. A clock that was never set has no alarm (its "next" would be an
+   instant in 1970), so it leaves no instance and an empty cache rather than a
+   due instance nothing can ring: a gate that declines a due instance must
+   never leave the wake planner aiming at it. */
+static void wake_flow_alarm_refresh_wake(time_t now) {
+    alarm_ring_guard(&s_alarm);
+    alarm_cfg_load(&s_alarm_cfg);
+    s_alarm_next = 0;
+    if (time_util_clock_plausible(now)) {
+        s_alarm_next =
+            alarm_sched_next(&s_alarm_cfg, alarm_ring_sched_from(&s_alarm, now), schedule_get_day_type, &s_alarm_day);
+    }
+    s_alarm_wake_wall = alarm_ring_wake_wall(&s_alarm, s_alarm_next);
+}
+
+/* The OTA gates' alarm fact: an alarm is snoozed, or due within
+   OTA_ALARM_GUARD_SEC. Reads the cache only (RTC). */
+static bool wake_flow_alarm_busy(time_t now) {
+    if (s_alarm.phase == ALARM_PH_SNOOZED)
+        return true;
+    return s_alarm_wake_wall > (uint32_t)now && s_alarm_wake_wall - (uint32_t)now <= OTA_ALARM_GUARD_SEC;
+}
+
+/* Fed before every ota_flow_arm() and ota_task_run_apply(): the alarm can move
+   between the two windows of a wake. */
+static void wake_flow_note_alarm_for_ota(void) {
+    ota_flow_set_alarm_busy(wake_flow_alarm_busy(hal_time_now()));
+}
+
 /* ---- the two renders this module used to reach through main.c ----------
 
    Both were seams declared in wake_flow.h and implemented in main.c, on
@@ -381,6 +432,9 @@ static display_state_t make_display_state(int32_t remaining, time_t now) {
     app_state_in_t in = {
         .batt_mv = mv,
         .fw_version = esp_app_get_description()->version,
+        /* The wake's one alarm compute, never a second one. While snoozed it
+           is alarm_ring_wake_wall's: the earliest upcoming ring. */
+        .next_alarm_wall = s_alarm_wake_wall,
     };
     display_state_t st = app_state_display(&in, remaining, now);
     /* The "WiFi failing" advice rides every paint of the main header, set
@@ -2125,6 +2179,25 @@ bool wake_flow_dispatch_button_action(button_id_t btn, time_t *now, timer_state_
    boot. */
 static bool s_lock_screen_on_glass;
 
+/* THE ALARM SCREEN (ringing or snoozed) IS ON THE GLASS, or was when the panel
+   last changed: the next paint of the timer layout owes a FULL refresh, because
+   a partial cannot clear a full-screen layout. RTC, unlike the flag above,
+   because a snoozed screen outlives its wake: the minute tick that follows a
+   snooze repaints over it. Set where display_alarm() paints, taken (read and
+   cleared) by the paint that replaces it: wake_flow_alarm_glass_take(). */
+static RTC_DATA_ATTR bool s_alarm_on_glass;
+
+static bool wake_flow_alarm_glass_take(void) {
+    const bool on_glass = s_alarm_on_glass;
+    s_alarm_on_glass = false;
+    return on_glass;
+}
+
+/* This wake rang the alarm (ring or snooze already ended in a dismissal or a
+   miss): the wake's break start is suppressed and a timer that expires in the
+   same wake folds into the ring. A plain static: one wake is one boot. */
+static bool s_alarm_rang;
+
 /* A press made now belongs to a lock rather than to the timers or the
    checklist: a lock is up (its own window, with the flag set) or a
    released lock's screen has not yet left the glass. */
@@ -2386,6 +2459,10 @@ static void paint_break_started(time_t now) {
    swallowed here, no TIME'S UP is owed now or at the break's end, and HA is
    owed the event, marked here for whichever consumer the caller has. */
 bool wake_flow_maybe_start_break(time_t now) {
+    /* The alarm rang this wake: a break is not started over it (the balance stays
+       owed and the next wake starts it). */
+    if (s_alarm_rang)
+        return false;
     uint16_t interval_min = NVS_DEFAULT_BREAK_INTERVAL_MIN, duration_min = NVS_DEFAULT_BREAK_DURATION_MIN;
     nvs_config_get_break_interval_min(&interval_min);
     nvs_config_get_break_duration_min(&duration_min);
@@ -2460,8 +2537,13 @@ void wake_flow_fire_expiry_alert(void) {
        enter_deep_sleep: an EN reset or power cut mid-alert would otherwise
        restore the stale RUNNING snapshot and replay the final minute. */
     timer_persist_save();
-    display_timesup();
-    alert_run(ALERT_EXPIRY);
+    /* An expiry in the wake the alarm clock rang folds into that ring: no second
+       sound and no takeover screen; the repaint below still shows the timer
+       expired and the publish is still owed. */
+    if (!s_alarm_rang) {
+        display_timesup();
+        alert_run(ALERT_EXPIRY);
+    }
     /* THE ALARM OWNED EVERY PIXEL AND CLEARED ALL FOUR ON ITS WAY OUT
        (neopixel.h: the pulse end darkens the strip and drops the power
        gate), so whatever the checklist had painted is gone — and unlike
@@ -2627,6 +2709,7 @@ void wake_flow_handle_day_rollover(time_t *now) {
        Battery and charge-lock are sampled on this (the main) task
        because the network task must not touch the ADC or the lock gate.
        They gate the check only; the download re-samples its own. */
+    wake_flow_note_alarm_for_ota(); /* a snoozed or near alarm keeps OTA off: a reboot loses it */
     ota_flow_arm(OTA_TRIGGER_ROLLOVER, ota_batt_pct(), lock_gate_charge_locked());
     /* Read before the window can step the clock: a window that runs on an
        unset clock posts a no_clock snapshot, which refuses the clear
@@ -2959,8 +3042,11 @@ static display_screen_t render_action_result_as(button_id_t btn, timer_state_t b
                                      display_screen_for(after, st.app_mode, st.chore_count);
     const bool lock_screen_on_glass = s_lock_screen_on_glass;
     s_lock_screen_on_glass = false; /* one-shot: this is the paint that clears it */
+    /* The alarm screen (ringing or snoozed) is a full-screen layout too: the
+       press that repaints over it owes a full refresh, whichever button it was. */
+    const bool alarm_on_glass = wake_flow_alarm_glass_take();
     bool force_full = ((btn == BTN_D) && !wake_flow_chore_acked_this_wake()) || wake_flow_mode_toggled_this_wake() ||
-                      screen_kind_changed || lock_screen_on_glass;
+                      screen_kind_changed || lock_screen_on_glass || alarm_on_glass;
     const bool break_end_promotes = wake_flow_break_ended_this_wake() && !break_end_on_glass;
     wake_render_t bwr = wake_policy_render(before, after, true, break_end_promotes, selection_changed);
     display_screen_t on_glass_kind = display_screen_for(after, st.app_mode, st.chore_count);
@@ -3228,6 +3314,7 @@ static void maybe_apply_update(void) {
        must not be asked for a sustained radio burst followed by a flash
        write. Sampled on THIS task, because the ADC and the lock gate are
        main-task concerns while the download is not. */
+    wake_flow_note_alarm_for_ota(); /* the alarm can have moved since the check's window */
     if (!ota_task_run_apply(ota_batt_pct(), lock_gate_charge_locked())) {
         /* The spawn itself failed — a 16 KB stack is the largest single
            allocation this firmware makes, so a fragmented heap really can
@@ -3257,25 +3344,8 @@ static void maybe_apply_update(void) {
 static RTC_DATA_ATTR uint8_t s_held_mask_at_sleep;
 static RTC_DATA_ATTR int64_t s_sleep_entry_time;
 
-/* The alarm's RTC state and the next wall time the device must be awake for
-   (0 = none). Its own struct, not rtc_state_t: the day rollover's memset
-   must not reach a snoozed alarm. The cache exists because the sleep
-   readings are gathered AFTER hal_nvs_close() and the settings live in NVS:
-   it is computed where NVS is still open (the top of every wake, and again
-   when the network window applies a config change) and served to the
-   planner as a plain value. RTC, so the sleep funnel, which also runs from
-   the failsafe's esp_timer context, only ever reads it. */
-static RTC_DATA_ATTR alarm_rtc_t s_alarm;
-static RTC_DATA_ATTR uint32_t s_alarm_wake_wall;
-
-/* Recompute the cache from the settings and the ring state. NVS must be open. */
-static void wake_flow_alarm_refresh_wake(time_t now) {
-    alarm_cfg_t cfg;
-    alarm_ring_guard(&s_alarm);
-    alarm_cfg_load(&cfg);
-    uint32_t next = alarm_sched_next(&cfg, alarm_ring_sched_from(&s_alarm, now), schedule_get_day_type, NULL);
-    s_alarm_wake_wall = alarm_ring_wake_wall(&s_alarm, next);
-}
+/* (The alarm's state and its one per-wake compute are declared near the top of
+   this file, above make_display_state.) */
 
 /* Why enter_deep_sleep() calls this rather than wake_flow doing it itself
    is on the declaration in wake_flow.h: the read must happen while the
@@ -3515,6 +3585,122 @@ static void wake_flow_handle_boot_wake(void) {
     enter_deep_sleep(lock_gate_sleep_mode());
 }
 
+/* The override is one-shot and leaves a TOMBSTONE: only the HHMM (al_next) is
+   cleared, never the epoch (al_next_at), which stays as a past instant so
+   alarm_sched_next() keeps suppressing that date's scheduled alarm. Only the
+   HA / document set of 0 clears both. */
+static void wake_flow_alarm_consume_override(void) {
+    nvs_config_set_alarm_next(0);
+}
+
+/* Clears an override HHMM that can never ring or already did, so HA does not
+   show it as pending for ever: `consumed` (the instance just dropped silently
+   was the override), an override that passed unrung (a Charge Me! lock held the
+   device past its grace), or one with no epoch (a power cut between the two
+   writes of alarm_sched_set_override_now(), which writes the epoch first).
+   One NVS read of the HHMM, so a wake with nothing pending writes nothing. */
+static void wake_flow_alarm_tidy_override(time_t now, bool consumed) {
+    uint16_t hhmm = 0;
+    nvs_config_get_alarm_next(&hhmm);
+    if (hhmm == 0)
+        return;
+    const uint32_t wall = s_alarm_cfg.override_wall;
+    const bool stale = wall != 0 && (uint32_t)now >= wall + ALARM_FIRE_GRACE_SEC;
+    const bool half_written = wall == 0;
+    if (consumed || stale || half_written)
+        wake_flow_alarm_consume_override();
+}
+
+/* The day type the alarm screen names: the instance's own date's. */
+static display_alarm_t wake_flow_alarm_screen(time_t now, bool snoozed) {
+    return (display_alarm_t){
+        .now = now,
+        .day_type = schedule_get_day_type((time_t)s_alarm.alarm_wall),
+        .art = s_alarm.art,
+        .snoozed = snoozed,
+        .ring_at = s_alarm.ring_at,
+    };
+}
+
+/* A handled instance's end: its art episode is over, a consumed override is
+   cleared (never after a snooze: the instance is still in flight), and the wake
+   cache plans around what is next. */
+static void wake_flow_alarm_handled(time_t now) {
+    display_lock_art_end(SPRITE_LOCK_ALARM);
+    if (alarm_ring_consumed_override(&s_alarm, &s_alarm_cfg))
+        wake_flow_alarm_consume_override();
+    wake_flow_alarm_refresh_wake(now);
+}
+
+void wake_flow_alarm_step(time_t *now) {
+    /* A clock that was never set has no alarm: the compute left no instance
+       (wake_flow_alarm_refresh_wake) and "now" means nothing to the grace. */
+    if (!time_util_clock_plausible(*now))
+        return;
+    uint32_t missed = 0;
+    const bool due = alarm_ring_due(&s_alarm, *now, s_alarm_next, &s_alarm_day, &missed);
+    /* The instance this call silently dropped (a snooze held past its grace by a
+       lock, or superseded by a later due one): its art episode is over, and an
+       override it carried is consumed. */
+    if (missed != 0)
+        display_lock_art_end(SPRITE_LOCK_ALARM);
+    wake_flow_alarm_tidy_override(*now, missed != 0 && missed == s_alarm_cfg.override_wall);
+    if (!due) {
+        if (missed != 0)
+            wake_flow_alarm_refresh_wake(*now); /* the state changed under the wake's compute */
+        return;
+    }
+    /* Charge Me! and Config Error silence the alarm. A due instance they decline
+       is marked handled (a dismissal nobody heard), so the wake cache does not
+       keep aiming at a past instant and nap SLEEP_PLAN_MIN_SEC through the grace.
+       Bed Time does not: the alarm rings through it. */
+    const wake_sleep_mode_t mode = lock_gate_sleep_mode();
+    if (mode != WAKE_SLEEP_NORMAL && mode != WAKE_SLEEP_BEDTIME) {
+        (void)alarm_ring_after(&s_alarm, &s_alarm_cfg, *now, ALARM_RES_DISMISS);
+        wake_flow_alarm_handled(*now);
+        return;
+    }
+    lock_gate_bedtime_release_for_alarm(); /* the same wake's bed-time gate re-engages it if it still applies */
+    /* A running timer stops for the alarm. One already at or past its expiry
+       wall is left for the tick to expire, so the expiry folds into this ring
+       (wake_flow_fire_expiry_alert) instead of reading as a pause at 0. */
+    if (timer_get_state() == TIMER_RUNNING && timer_expiry_wall() > (int64_t)*now)
+        timer_pause(*now);
+    s_alarm_rang = true; /* no break start this wake; a coincident expiry folds in */
+    /* The art is drawn once per instance (the episode lasts until it is handled)
+       and captured, so a snoozed re-ring shows the same picture. */
+    s_alarm.art = display_alarm_art();
+    const display_alarm_t ringing = wake_flow_alarm_screen(*now, false);
+    display_alarm(&ringing);
+    s_alarm_on_glass = true;
+    /* The CAPTURED tone, not the one next_alarm would use: after a snooze that
+       may be a different instance. */
+    const alarm_ring_result_t result = alert_run_alarm(s_alarm.tone, (uint32_t)s_alarm_cfg.ring_min * 60000u);
+    /* A FRESH clock: the ring took time, and measuring the snooze from before it
+       would shorten a 9-minute snooze by the length of the ring. */
+    *now = hal_time_now();
+    if (alarm_ring_after(&s_alarm, &s_alarm_cfg, *now, result) == ALARM_OUT_SNOOZED) {
+        wake_flow_alarm_refresh_wake(*now); /* the sleep below plans around the snooze end */
+        const display_alarm_t snoozed = wake_flow_alarm_screen(*now, true);
+        display_alarm(&snoozed);
+        enter_deep_sleep(lock_gate_sleep_mode()); /* does not return */
+        return;
+    }
+    wake_flow_alarm_handled(*now);
+}
+
+/* Button wake: a D press while an alarm is SNOOZED dismisses it, and is nothing
+   else (not the sync button). Returns the press the wake carries on with. Every
+   other button keeps its timer-screen meaning. */
+static button_id_t wake_flow_alarm_d_dismisses(button_id_t btn) {
+    if (btn != BTN_D || s_alarm.phase != ALARM_PH_SNOOZED)
+        return btn;
+    alarm_ring_dismiss_snoozed(&s_alarm);
+    s_alarm_on_glass = true; /* the snoozed screen is still on the glass */
+    wake_flow_alarm_handled(hal_time_now());
+    return BTN_NONE;
+}
+
 void wake_flow_handle_timer_tick(void) {
     time_t now = hal_time_now();
     /* No SSID: a cold boot is setup's and a crash waits for a press, both
@@ -3522,6 +3708,10 @@ void wake_flow_handle_timer_tick(void) {
        The reset reason is read for itself, like the gates below. */
     wake_flow_route_no_ssid(now, wake_flow_reset_class(esp_reset_reason()), false);
     wake_flow_handle_day_rollover(&now);
+    /* After the rollover (an alarm at 00:10 on a rollover wake still rings) and
+       before the bed-time gate, which may not return and which an alarm rings
+       through. A snooze does not return from here. */
+    wake_flow_alarm_step(&now);
     /* May not return; before the sync block so a locked re-wake runs
        exactly one net window (the rare release-by-edit fall-through
        repaints — lock_gate_promote_render below — and may add this wake's
@@ -3622,6 +3812,10 @@ void wake_flow_handle_timer_tick(void) {
 
     wake_render_t wr = wake_policy_render(before, timer_get_state(), false, wake_flow_break_ended_this_wake(), false);
     wr = lock_gate_promote_render(wr); /* a lock released this wake owes the panel a full one */
+    /* So does an alarm screen still on the glass: a partial cannot clear it. */
+    if (wake_flow_alarm_glass_take() && wr == WAKE_RENDER_PARTIAL) {
+        wr = WAKE_RENDER_FULL;
+    }
     switch (wr) {
         case WAKE_RENDER_EXPIRY_ALERT:
             wake_flow_expire_or_break();
@@ -3827,6 +4021,8 @@ void wake_flow_handle_button_wake(void) {
 
     time_t now = hal_time_now();
     wake_flow_handle_day_rollover(&now);
+    /* A snoozed alarm answers D here (the press is consumed; see the helper). */
+    btn = wake_flow_alarm_d_dismisses(btn);
     /* IDLE overnight: the threshold crossing may first be observed on a
        button press (one that lands before that minute's tick wake; idle
        wakes are a minute apart, idle syncs are hourly by default). The press is
@@ -3970,6 +4166,7 @@ void wake_flow_handle_button_wake(void) {
                start/resume path, where the user is waiting on the panel
                and a manifest GET would sit between the press and the
                render. */
+            wake_flow_note_alarm_for_ota();
             ota_flow_arm(OTA_TRIGGER_SYNC, ota_batt_pct(), lock_gate_charge_locked());
             /* NTP-gated paint, same as BTN B: sync now, MQTT after paint */
             if (net_apply_open()) {

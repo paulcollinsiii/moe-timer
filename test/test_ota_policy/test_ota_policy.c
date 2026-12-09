@@ -602,6 +602,25 @@ void test_gate_skips_when_charge_locked(void) {
     TEST_ASSERT_EQUAL(OTA_REASON_LOCKED, ota_policy_check_gate(&g));
 }
 
+/* A reboot zeroes RTC, so an OTA commit while an alarm is snoozed or about to
+   ring would lose it. Both gates refuse; the charge lock is the more specific
+   statement and keeps its own reason; the refusal is not an outcome a human
+   acts on, so it is not persisted over ota_result. */
+void test_gate_refuses_while_alarm_busy(void) {
+    ota_gate_in_t g = clear_gate();
+    g.alarm_busy = true;
+    TEST_ASSERT_EQUAL(OTA_REASON_ALARM, ota_policy_check_gate(&g));
+    TEST_ASSERT_EQUAL(OTA_REASON_ALARM, ota_policy_download_gate(&g));
+    TEST_ASSERT_EQUAL_STRING("alarm", ota_policy_reason_str(OTA_REASON_ALARM));
+    TEST_ASSERT_FALSE(ota_policy_reason_is_persistable(OTA_REASON_ALARM));
+    g.charge_locked = true;
+    TEST_ASSERT_EQUAL(OTA_REASON_LOCKED, ota_policy_check_gate(&g));
+    g = clear_gate();
+    g.url_set = false;
+    g.alarm_busy = true;
+    TEST_ASSERT_EQUAL(OTA_REASON_NO_URL, ota_policy_check_gate(&g));
+}
+
 void test_gate_skips_below_the_battery_floor(void) {
     ota_gate_in_t g = clear_gate();
     g.batt_pct = 29;
@@ -957,6 +976,7 @@ int main(void) {
     RUN_TEST(test_gate_skips_with_an_empty_endpoint);
     RUN_TEST(test_gate_skips_without_ntp);
     RUN_TEST(test_gate_skips_when_charge_locked);
+    RUN_TEST(test_gate_refuses_while_alarm_busy);
     RUN_TEST(test_gate_skips_below_the_battery_floor);
     RUN_TEST(test_gate_ignores_an_unknown_battery_reading);
     RUN_TEST(test_download_gate_skips_on_low_heap);

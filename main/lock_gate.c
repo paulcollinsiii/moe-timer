@@ -375,6 +375,15 @@ static bool check_clock(time_t *now) {
 
 /* ---- bed time ----------------------------------------------------------- */
 
+/* The alarm rings through Bed Time. Only the flag goes: no repaint (the alarm
+   screen replaces Bed Time), no s_bedtime_released (the wake's own paint after
+   the ring is full for the alarm's reasons, wake_flow.c). The tick handler's
+   lock_gate_check_bedtime() runs next in the same wake and engages the lock
+   again when it is still bed time. */
+void lock_gate_bedtime_release_for_alarm(void) {
+    s_bedtime_locked = false;
+}
+
 void lock_gate_bedtime_engage(time_t now, bool alert) {
     s_bedtime_locked = true;
     /* Read once, into a local, BEFORE the log rather than inside its
