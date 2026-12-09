@@ -315,8 +315,88 @@ void test_dismiss_clears_consumed_override(void) {
     TEST_ASSERT_TRUE(alarm_ring_consumed_override(&st, &cfg));
 }
 
+/* ---- the pre-alarm wake and window ---------------------------------------- */
+
+void test_sleep_wakes_at_prealarm_lead(void) {
+    /* An alarm an hour off with a 10 minute lead: the wake the sleep plans for
+       is the lead, not the alarm. */
+    TEST_ASSERT_EQUAL_UINT32(T0 - 600, alarm_ring_plan_wall(&st, T0, 10, T0 - 3600));
+}
+
+void test_lead_zero_no_prewake(void) {
+    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 0, T0 - 3600));
+    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 0, T0 - 300));
+}
+
+void test_plan_wall_inside_the_lead_or_done_is_the_alarm(void) {
+    /* already inside the lead: the next wake is the alarm itself (or a tick) */
+    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 300));
+    /* the window ran for this instance: no second one */
+    st.prealarm_wall = T0;
+    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 3600));
+    /* a different instance is unaffected */
+    TEST_ASSERT_EQUAL_UINT32(T0 + 86400 - 600, alarm_ring_plan_wall(&st, T0 + 86400, 10, T0 + 3600));
+}
+
+void test_plan_wall_passes_none_and_snooze_through(void) {
+    TEST_ASSERT_EQUAL_UINT32(0, alarm_ring_plan_wall(&st, 0, 10, T0 - 3600));
+    /* a snooze end is a ring, not an alarm to warn about */
+    st.phase = ALARM_PH_SNOOZED;
+    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 3600));
+}
+
+void test_prewake_due_only_inside_the_lead_and_before_the_deadline(void) {
+    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0 - 601));
+    TEST_ASSERT_TRUE(alarm_prewake_due(&st, T0, 10, T0 - 600));
+    TEST_ASSERT_TRUE(alarm_prewake_due(&st, T0, 10, T0 - 30));
+    /* too late for a window worth opening: the alarm rings on time instead */
+    TEST_ASSERT_FALSE(
+        alarm_prewake_due(&st, T0, 10, T0 - ALARM_PREWAKE_DEADLINE_SEC - ALARM_PREWAKE_MIN_WINDOW_SEC + 1));
+    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0));
+    TEST_ASSERT_FALSE(alarm_prewake_due(&st, 0, 10, T0 - 300));
+}
+
+void test_prewake_not_due_when_done_or_snoozed(void) {
+    st.prealarm_wall = T0;
+    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0 - 300));
+    st.prealarm_wall = 0;
+    st.phase = ALARM_PH_SNOOZED;
+    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0 - 300));
+}
+
+/* The window is abandoned a few seconds before the alarm, so the ring starts
+   on time (Review Focus 2). */
+void test_prealarm_window_deadline_before_alarm(void) {
+    TEST_ASSERT_EQUAL_UINT32(T0 - ALARM_PREWAKE_DEADLINE_SEC, alarm_prewake_deadline(T0));
+    TEST_ASSERT_TRUE(ALARM_PREWAKE_DEADLINE_SEC > 0);
+    TEST_ASSERT_TRUE(ALARM_PREWAKE_MIN_WINDOW_SEC > 0);
+}
+
+/* A ring may spend a short window on `ringing` only if that window can finish
+   inside the alarm minute; a late wake gets none (the event is queued). */
+void test_ringing_window_fits_only_inside_the_alarm_minute(void) {
+    TEST_ASSERT_TRUE(alarm_ringing_window_fits(T0, T0 + 1));
+    TEST_ASSERT_TRUE(alarm_ringing_window_fits(T0, T0 + 60 - ALARM_RINGING_WINDOW_SEC));
+    TEST_ASSERT_FALSE(alarm_ringing_window_fits(T0, T0 + 60 - ALARM_RINGING_WINDOW_SEC + 1));
+    TEST_ASSERT_FALSE(alarm_ringing_window_fits(T0, T0 + 200)); /* a late wake in the grace */
+}
+
+void test_ringing_event_queued_when_no_time(void) {
+    TEST_ASSERT_FALSE(alarm_ringing_window_fits(T0, T0 + 50));
+    TEST_ASSERT_EQUAL_UINT32(T0 + 59, alarm_ringing_deadline(T0));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_sleep_wakes_at_prealarm_lead);
+    RUN_TEST(test_lead_zero_no_prewake);
+    RUN_TEST(test_plan_wall_inside_the_lead_or_done_is_the_alarm);
+    RUN_TEST(test_plan_wall_passes_none_and_snooze_through);
+    RUN_TEST(test_prewake_due_only_inside_the_lead_and_before_the_deadline);
+    RUN_TEST(test_prewake_not_due_when_done_or_snoozed);
+    RUN_TEST(test_prealarm_window_deadline_before_alarm);
+    RUN_TEST(test_ringing_window_fits_only_inside_the_alarm_minute);
+    RUN_TEST(test_ringing_event_queued_when_no_time);
     RUN_TEST(test_due_at_alarm_minute);
     RUN_TEST(test_not_due_before_alarm);
     RUN_TEST(test_due_inside_grace);

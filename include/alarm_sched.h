@@ -35,6 +35,7 @@ typedef struct {
        brightness peak, clamped to 100. */
     uint32_t led_rgb;
     uint8_t led_pct;
+    uint16_t lead_min;      /* pre-alarm wake + window, minutes ahead; 0 = none (alarm_ring_plan_wall) */
     uint32_t override_wall; /* 0 = none */
 } alarm_cfg_t;
 

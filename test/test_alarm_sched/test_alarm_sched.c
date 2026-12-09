@@ -315,6 +315,18 @@ void test_load_clamps_corrupt_ramp(void) {
     TEST_ASSERT_EQUAL_UINT16(100, c.day[DAY_SUMMER].vol_max);
 }
 
+void test_load_lead_minutes_default_and_clamp(void) {
+    alarm_cfg_t c;
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(10, c.lead_min);
+    hal_nvs_write_u16(NVS_KEY_ALARM_LEAD, 0);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(0, c.lead_min); /* 0 is a real setting: no pre-alarm window */
+    nvs_config_set_alarm_lead_min(60000);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_LEAD_HI, c.lead_min);
+}
+
 void test_load_led_settings(void) {
     alarm_cfg_t c;
     alarm_cfg_load(&c);
@@ -403,6 +415,7 @@ int main(void) {
     RUN_TEST(test_set_override_refused_on_an_implausible_clock);
     RUN_TEST(test_load_clamps_corrupt_values);
     RUN_TEST(test_load_clamps_corrupt_ramp);
+    RUN_TEST(test_load_lead_minutes_default_and_clamp);
     RUN_TEST(test_load_led_settings);
     RUN_TEST(test_midnight_alarm_in_horizon);
     RUN_TEST(test_load_defaults_and_values);

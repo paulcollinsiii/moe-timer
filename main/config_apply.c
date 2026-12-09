@@ -157,11 +157,11 @@ static void apply_bool(const cJSON *root, const char *field, esp_err_t (*setter)
 
 /* ---- the "alarm" object ----------------------------------------------------
    "alarm":{"wd":{"on":true,"t":645,"tone":"Marimba arpeggio","vs":10,"vm":150,"rmp":60},
-            "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"led":"#FF7800","ledp":40,"next":0}
+            "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"led":"#FF7800","ledp":40,"lead":10,"next":0}
    Every key is optional and absent means unchanged. A bad value is named by
    its dotted path in the ack ("alarm.wd.t"), via a scratch accumulator: the
    shared apply_* helpers name a failure by the key they looked up, which here
-   is the bare "t", not the path. These are the document side of the thirty
+   is the bare "t", not the path. These are the document side of the thirty-one
    alarm entities in ha_config.c (the durability rule). There is no art key:
    the ringing screen's art is a random pick, not a setting.
 
@@ -317,6 +317,7 @@ static void apply_alarm(const cJSON *root, err_acc_t *e) {
         {"ring", CFG_BOUND_ALARM_RING_LO, CFG_BOUND_ALARM_RING_HI, nvs_config_set_alarm_ring_min},
         {"rr", 0, CFG_BOUND_ALARM_RERINGS_HI, nvs_config_set_alarm_rerings},
         {"ledp", 0, CFG_BOUND_ALARM_LED_PCT_HI, nvs_config_set_alarm_led_pct},
+        {"lead", 0, CFG_BOUND_ALARM_LEAD_HI, nvs_config_set_alarm_lead_min},
     };
     for (size_t i = 0; i < sizeof(singles) / sizeof(singles[0]); i++) {
         err_acc_t s = {.errors = {0}, .count = 0, .truncated = false};

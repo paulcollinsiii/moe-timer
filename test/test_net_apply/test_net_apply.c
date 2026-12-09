@@ -42,8 +42,10 @@ void net_window_post_snapshot(const stats_snapshot_t *snap) {
     mock_nw_post_calls++;
 }
 
+static int mock_nw_join_timeout_ms = -1; /* what the last join was allowed */
+
 bool net_window_join(int timeout_ms, void (*poll_cb)(void)) {
-    (void)timeout_ms;
+    mock_nw_join_timeout_ms = timeout_ms;
     if (poll_cb != NULL) {
         poll_cb();
         mock_nw_join_polls++;
@@ -171,6 +173,8 @@ void setUp(void) {
     mock_nw_clock_step = 0;
     mock_nw_spawn_calls = mock_nw_post_calls = mock_nw_join_polls = 0;
     mock_nw_wait_calls = 0;
+    mock_nw_join_timeout_ms = -1;
+    net_apply_set_deadline(0);
 
     mock_ha_bonus_pending = false;
     mock_ha_grant_pending = false;
@@ -764,8 +768,49 @@ void test_pending_shift_cleared_by_next_open(void) {
     TEST_ASSERT_EQUAL_INT64(expiry_before, timer_expiry_wall());
 }
 
+/* ---- the wake's deadline (the pre-alarm window) --------------------------
+   A window the alarm is waiting behind is bounded: its join is given only the
+   time left to the deadline, so a slow WiFi cannot hold the ring. */
+
+void test_join_without_a_deadline_gets_the_full_timeout(void) {
+    net_apply_try_window();
+    TEST_ASSERT_EQUAL_INT(NET_JOIN_TIMEOUT_MS, mock_nw_join_timeout_ms);
+}
+
+void test_join_is_bounded_by_the_deadline(void) {
+    net_apply_set_deadline((uint32_t)T0 + 30);
+    mock_time_set(T0 + 10);
+    net_apply_try_window();
+    TEST_ASSERT_EQUAL_INT(20000, mock_nw_join_timeout_ms);
+}
+
+void test_a_far_deadline_never_extends_the_join(void) {
+    net_apply_set_deadline((uint32_t)T0 + 3600);
+    net_apply_try_window();
+    TEST_ASSERT_EQUAL_INT(NET_JOIN_TIMEOUT_MS, mock_nw_join_timeout_ms);
+}
+
+void test_a_passed_deadline_gives_the_join_no_time(void) {
+    net_apply_set_deadline((uint32_t)T0 + 30);
+    mock_time_set(T0 + 31);
+    net_apply_try_window();
+    TEST_ASSERT_EQUAL_INT(0, mock_nw_join_timeout_ms);
+}
+
+void test_deadline_zero_clears_it(void) {
+    net_apply_set_deadline((uint32_t)T0 + 5);
+    net_apply_set_deadline(0);
+    net_apply_try_window();
+    TEST_ASSERT_EQUAL_INT(NET_JOIN_TIMEOUT_MS, mock_nw_join_timeout_ms);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_join_without_a_deadline_gets_the_full_timeout);
+    RUN_TEST(test_join_is_bounded_by_the_deadline);
+    RUN_TEST(test_a_far_deadline_never_extends_the_join);
+    RUN_TEST(test_a_passed_deadline_gives_the_join_no_time);
+    RUN_TEST(test_deadline_zero_clears_it);
     RUN_TEST(test_finish_without_window_is_idle_and_consumes_nothing);
     RUN_TEST(test_finish_on_wedged_join_is_idle_and_applies_nothing);
     RUN_TEST(test_open_spawn_failure_is_fail_open);

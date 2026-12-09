@@ -119,6 +119,17 @@ The alarm wins over the rest of the device's business:
 A device whose clock has never been set never rings an alarm. An alarm that a
 lock silences is marked handled, so the device does not keep waking for it.
 
+### The pre-alarm wake
+
+With a lead set (`alarm_lead_min`, default 10, 0 = off) the device wakes that many
+minutes before an idle alarm, queues a `pre_alarm` event, and opens one network
+window to publish it and sync the clock. The window is abandoned five seconds
+before the alarm so the ring starts on time; with under 20 s left no window is
+opened. It runs once per alarm instance, and not when a lock will silence the
+alarm. Just before the first note a short window (at most 45 s, and only if it
+ends inside the alarm minute) publishes `ringing`; a late wake skips it and the
+event waits in the queue for the next window.
+
 ## The timer screen
 
 The timer screen shows the next alarm in the battery row: a small bell and the

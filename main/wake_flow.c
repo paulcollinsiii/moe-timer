@@ -336,6 +336,11 @@ static const char *wake_flow_status_hint(void) {
    wake is one boot, and the next wake computes again. */
 static RTC_DATA_ATTR alarm_rtc_t s_alarm;
 static RTC_DATA_ATTR uint32_t s_alarm_wake_wall;
+/* The wake the SLEEP plans for: s_alarm_wake_wall, or the pre-alarm lead ahead
+   of it (alarm_ring_plan_wall). Its own word because the OTA gate and the
+   timer screen's marker must keep the alarm's instant, and the lead (a
+   setting) is NVS, closed by the time the sleep is planned. */
+static RTC_DATA_ATTR uint32_t s_alarm_plan_wall;
 static alarm_cfg_t s_alarm_cfg;
 static uint32_t s_alarm_next;
 static alarm_day_cfg_t s_alarm_day;
@@ -355,6 +360,7 @@ static void wake_flow_alarm_refresh_wake(time_t now) {
             alarm_sched_next(&s_alarm_cfg, alarm_ring_sched_from(&s_alarm, now), schedule_get_day_type, &s_alarm_day);
     }
     s_alarm_wake_wall = alarm_ring_wake_wall(&s_alarm, s_alarm_next);
+    s_alarm_plan_wall = alarm_ring_plan_wall(&s_alarm, s_alarm_wake_wall, s_alarm_cfg.lead_min, now);
     /* Bed Time stays off while an instance is unhandled: the snooze released it
        for the ring, and the next tick must not raise it over a snooze D has to
        dismiss. Every state change of the instance (a snooze, a dismissal, a drop)
@@ -3402,7 +3408,7 @@ static sleep_plan_timer_in_t wake_flow_sleep_readings(time_t now) {
         .break_active = timer_break_active(),
         .break_remaining_sec = timer_break_remaining(now),
         .extra_running = timer_any_extra_running(),
-        .alarm_wake_wall = s_alarm_wake_wall, /* the cache: NVS is closed by now */
+        .alarm_wake_wall = s_alarm_plan_wall, /* the cache: NVS is closed by now */
     };
 }
 
@@ -3717,6 +3723,17 @@ static void wake_flow_alarm_step(time_t *now) {
     const display_alarm_t ringing = wake_flow_alarm_screen(*now, false);
     display_alarm(&ringing);
     s_alarm_on_glass = true;
+    /* `ringing` goes out BEFORE the first note, in a short window the alarm
+       minute bounds (the radio must not overlap the sound); a wake too late for
+       that leaves it queued. A re-ring from a snooze is judged against its
+       alarm's own minute, long gone, so it takes none. */
+    wake_flow_alarm_event(ALARM_EVT_RINGING, *now);
+    if (alarm_ringing_window_fits(s_alarm.alarm_wall, *now)) {
+        net_apply_set_deadline(alarm_ringing_deadline(s_alarm.alarm_wall));
+        (void)net_apply_try_window();
+        net_apply_set_deadline(0);
+        *now = hal_time_now();
+    }
     /* The CAPTURED tone, not the one next_alarm would use: after a snooze that
        may be a different instance. */
     const alarm_look_t look = {
@@ -3726,7 +3743,6 @@ static void wake_flow_alarm_step(time_t *now) {
         .led_rgb = s_alarm_cfg.led_rgb,
         .led_pct = s_alarm_cfg.led_pct,
     };
-    wake_flow_alarm_event(ALARM_EVT_RINGING, *now);
     const alarm_ring_result_t result = alert_run_alarm(s_alarm.tone, (uint32_t)s_alarm_cfg.ring_min * 60000u, &look);
     /* A FRESH clock: the ring took time, and measuring the snooze from before it
        would shorten a 9-minute snooze by the length of the ring. */
@@ -3755,6 +3771,26 @@ static void wake_flow_alarm_step(time_t *now) {
     wake_flow_alarm_handled(*now);
 }
 
+/* The pre-alarm wake of a timer tick, after the ring decision (a due alarm has
+   rung or returned already). Queues `pre_alarm` and bounds this wake's windows
+   at alarm_prewake_deadline(); the window itself is the wake's usual one (the
+   bed-time gate's, or the sync block's for a fresh queued event), so there is
+   one window, not two, and it also syncs the clock. The instance is marked
+   whether or not the window succeeds: a second attempt belongs to the alarm's
+   own wake. Only for an alarm that will ring: the Charge Me! and Config Error
+   locks silence it, and a warning about a silent alarm would be a lie. */
+static void wake_flow_alarm_prewake_step(time_t now) {
+    if (!time_util_clock_plausible(now) || !alarm_prewake_due(&s_alarm, s_alarm_next, s_alarm_cfg.lead_min, now))
+        return;
+    const wake_sleep_mode_t mode = lock_gate_sleep_mode();
+    if (mode != WAKE_SLEEP_NORMAL && mode != WAKE_SLEEP_BEDTIME)
+        return;
+    s_alarm.prealarm_wall = s_alarm_next;
+    alarm_event_push(&s_alarm.evt, ALARM_EVT_PRE_ALARM, (uint32_t)now, s_alarm_next);
+    net_apply_set_deadline(alarm_prewake_deadline(s_alarm_next));
+    wake_flow_alarm_refresh_wake(now); /* the sleep below now aims at the alarm itself */
+}
+
 /* Button wake: a D press while an alarm is SNOOZED dismisses it, and is nothing
    else (not the sync button). Returns the press the wake carries on with. Every
    other button keeps its timer-screen meaning. */
@@ -3780,6 +3816,7 @@ void wake_flow_handle_timer_tick(void) {
        before the bed-time gate, which may not return and which an alarm rings
        through. A snooze does not return from here. */
     wake_flow_alarm_step(&now);
+    wake_flow_alarm_prewake_step(now);
     /* May not return; before the sync block so a locked re-wake runs
        exactly one net window (the rare release-by-edit fall-through
        repaints — lock_gate_promote_render below — and may add this wake's

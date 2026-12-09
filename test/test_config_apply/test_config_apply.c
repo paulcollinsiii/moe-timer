@@ -1387,6 +1387,24 @@ void test_alarm_doc_led_applies_and_refuses_bad(void) {
     TEST_ASSERT_EQUAL_UINT16(75, v);
 }
 
+/* The pre-alarm lead: "lead" is 0-60 minutes, 0 meaning no pre-alarm window
+   (so 0 is a valid value that must be written, not read as "absent"). */
+void test_alarm_doc_lead_applies_and_refuses_bad(void) {
+    char ack[CONFIG_ACK_MIN];
+    uint16_t v;
+    apply("{\"ver\":\"ld1\",\"alarm\":{\"lead\":25}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
+    nvs_config_get_alarm_lead_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(25, v);
+    apply("{\"ver\":\"ld2\",\"alarm\":{\"lead\":0}}", ack, sizeof(ack));
+    nvs_config_get_alarm_lead_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    apply("{\"ver\":\"ld3\",\"alarm\":{\"lead\":61}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.lead\""), ack);
+    nvs_config_get_alarm_lead_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v); /* unchanged */
+}
+
 /* The override needs a plausible clock to resolve; without one the document
    names alarm.next and writes nothing. */
 void test_alarm_doc_next_refused_on_an_implausible_clock(void) {
@@ -1579,8 +1597,9 @@ static size_t build_worst_case_document(void) {
                  alarm_days[i], tone, TONES_VOLUME_MAX, TONES_VOLUME_MAX, CFG_BOUND_ALARM_RAMP_HI);
         wc_cat(kv);
     }
-    snprintf(kv, sizeof(kv), "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"led\":\"#FFFFFF\",\"ledp\":100,\"next\":2359},",
-             CFG_BOUND_ALARM_SNOOZE_HI, CFG_BOUND_ALARM_RING_HI, CFG_BOUND_ALARM_RERINGS_HI);
+    snprintf(kv, sizeof(kv),
+             "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"led\":\"#FFFFFF\",\"ledp\":100,\"lead\":%d,\"next\":2359},",
+             CFG_BOUND_ALARM_SNOOZE_HI, CFG_BOUND_ALARM_RING_HI, CFG_BOUND_ALARM_RERINGS_HI, CFG_BOUND_ALARM_LEAD_HI);
     wc_cat(kv);
     wc_cat("\"holidays\":[");
     for (int i = 0; i < HOLIDAY_BLOB_CAP / 11; i++)
@@ -1752,6 +1771,7 @@ int main(void) {
     RUN_TEST(test_alarm_doc_bad_day_object_applies_nothing_of_that_day);
     RUN_TEST(test_alarm_doc_ramp_applies_per_day);
     RUN_TEST(test_alarm_doc_led_applies_and_refuses_bad);
+    RUN_TEST(test_alarm_doc_lead_applies_and_refuses_bad);
     RUN_TEST(test_alarm_doc_bad_ramp_field_refuses_the_day);
     RUN_TEST(test_alarm_doc_next_refused_on_an_implausible_clock);
     RUN_TEST(test_alarm_doc_names_wrong_types_and_shapes);

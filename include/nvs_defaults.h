@@ -152,6 +152,7 @@
    battery (docs/behavior/alarm_clock.md). */
 #define NVS_DEFAULT_ALARM_LED_COLOR "#FF7800"
 #define NVS_DEFAULT_ALARM_LED_PCT 40
+#define NVS_DEFAULT_ALARM_LEAD_MIN 10
 #define NVS_DEFAULT_ALARM_NEXT 0
 
 /* Dublin City Schools (Grizzell MS) 2026-27 school year.

@@ -43,6 +43,23 @@ void net_apply_init(const net_apply_ops_t *ops) {
     s_ops = *ops;
 }
 
+/* The wake's deadline (net_apply.h). */
+static uint32_t s_deadline_wall;
+
+void net_apply_set_deadline(uint32_t wall) {
+    s_deadline_wall = wall;
+}
+
+/* What the join may take: the full timeout, or the time left to the deadline. */
+static int join_budget_ms(void) {
+    if (s_deadline_wall == 0)
+        return NET_JOIN_TIMEOUT_MS;
+    const int64_t left_s = (int64_t)s_deadline_wall - (int64_t)hal_time_now();
+    if (left_s <= 0)
+        return 0;
+    return left_s * 1000 < NET_JOIN_TIMEOUT_MS ? (int)(left_s * 1000) : NET_JOIN_TIMEOUT_MS;
+}
+
 bool net_apply_open(void) {
     for (int i = 1; i < TIMER_SLOT_COUNT; i++) {
         const timer_def_t *def = timer_slot_def(i); /* NULL = disabled */
@@ -122,7 +139,7 @@ static net_finish_t reconcile_defs(void) {
 net_finish_t net_apply_finish(void) {
     if (!net_window_active())
         return NET_FINISH_IDLE; /* no window this wake: nothing arrived */
-    if (!net_window_join(NET_JOIN_TIMEOUT_MS, s_ops.join_poll)) {
+    if (!net_window_join(join_budget_ms(), s_ops.join_poll)) {
         timer_note_wifi_join_result(false);
         return NET_FINISH_IDLE; /* wedged: no results to apply */
     }

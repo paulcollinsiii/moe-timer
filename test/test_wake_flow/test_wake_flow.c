@@ -1297,9 +1297,20 @@ int mqtt_ha_take_alarm_events_sent(void) {
    which is what the reconcile does on device when a config edit lands
    mid-window — the watch must then abandon a countdown that no longer
    exists. -1 (the default) leaves the state alone. */
+/* The wake's window deadline (0 = none) and what it was when the last window
+   opened: the pre-alarm and ringing windows set it, nothing else does. */
+static uint32_t flow_deadline;
+static uint32_t flow_deadline_in_window;
+
+void net_apply_set_deadline(uint32_t wall) {
+    flow_deadline = wall;
+}
+
 esp_err_t net_apply_try_window(void) {
     flow_log_push(EV_TRY_WINDOW);
-    flow_window_active = false; /* open, sync and join all happen inside it */
+    if (flow_deadline != 0)
+        flow_deadline_in_window = flow_deadline; /* the last bounded window */
+    flow_window_active = false;                  /* open, sync and join all happen inside it */
     if (flow_clock_after_window != 0) {
         mock_time_set(flow_clock_after_window);
     }
@@ -2188,6 +2199,14 @@ esp_err_t nvs_config_get_alarm_led_pct(uint16_t *o) {
     *o = NVS_DEFAULT_ALARM_LED_PCT;
     return ESP_OK;
 }
+/* The pre-alarm lead. 0 by default (setUp), NOT the firmware's 10: the older
+   alarm cases pin the wake at the alarm instant itself, and only the pre-alarm
+   cases ask for a lead. */
+static uint16_t flow_al_lead;
+esp_err_t nvs_config_get_alarm_lead_min(uint16_t *o) {
+    *o = flow_al_lead;
+    return ESP_OK;
+}
 esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
     *w = flow_al_next_at;
     return ESP_OK;
@@ -2569,6 +2588,7 @@ void setUp(void) {
     s_wake_start_ms = hal_time_now_ms(); /* headroom: this wake has only just begun */
     memset(&s_alarm, 0, sizeof s_alarm); /* RTC state: a cold boot's zeros */
     s_alarm_wake_wall = 0;
+    s_alarm_plan_wall = 0;
     flow_cfg_invalidate_calls = 0;
     memset(flow_al_on, 0, sizeof flow_al_on);
     for (int i = 0; i < 4; i++)
@@ -2747,6 +2767,8 @@ void setUp(void) {
     flow_stats_collects = 0;
     flow_stats_posts = 0;
     flow_events_sent = 0;
+    flow_al_lead = 0;
+    flow_deadline = flow_deadline_in_window = 0;
     memset(&flow_posted_snap, 0, sizeof flow_posted_snap);
     flow_light_pct = 0;
     flow_charge_locked = false;
@@ -14742,6 +14764,7 @@ void test_sleep_outcome_serves_the_cache_not_nvs(void) {
     flow_al_on[0] = 1;
     flow_al_time[0] = 630;
     s_alarm_wake_wall = (uint32_t)now + 1234; /* deliberately NOT what NVS would compute */
+    s_alarm_plan_wall = s_alarm_wake_wall;
 
     sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_BEDTIME, now);
 
@@ -14754,6 +14777,7 @@ void test_sleep_outcome_serves_the_cache_not_nvs(void) {
 void test_sleep_outcome_bedtime_with_an_already_due_alarm_sleeps_the_minimum(void) {
     time_t now = flow_at(6, 0);
     s_alarm_wake_wall = (uint32_t)now - 30;
+    s_alarm_plan_wall = s_alarm_wake_wall;
 
     sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_BEDTIME, now);
 
@@ -15186,14 +15210,16 @@ void test_a_ring_queues_ringing_before_the_first_note(void) {
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, flow_events_queued_at_ring, "ringing is queued before alert_run_alarm");
 }
 
-void test_a_snooze_queues_snoozed_and_opens_no_window(void) {
+void test_a_snooze_queues_snoozed_and_opens_no_window_after_the_sound(void) {
     flow_alarm_weekday(645);
     flow_ring_result = ALARM_RES_SNOOZE;
     flow_ring_sec = 20;
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
     flow_expect_events(2, (alarm_evt_kind_t[]){ALARM_EVT_RINGING, ALARM_EVT_SNOOZED});
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 20u, s_alarm.evt.ev[1].at); /* the post-ring clock */
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_TRY_WINDOW), "the radio waits for the sound to stop");
+    /* the one window of the wake is the ringing one, BEFORE the first note */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_log_count(EV_TRY_WINDOW), "the radio waits for the sound to stop");
+    TEST_ASSERT_TRUE(flow_log_at(EV_TRY_WINDOW) < flow_log_at(EV_ALARM_RING));
 }
 
 void test_a_dismissal_queues_dismissed_and_the_same_wake_flushes_it(void) {
@@ -15201,8 +15227,10 @@ void test_a_dismissal_queues_dismissed_and_the_same_wake_flushes_it(void) {
     flow_ring_result = ALARM_RES_DISMISS;
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
     flow_expect_events(2, (alarm_evt_kind_t[]){ALARM_EVT_RINGING, ALARM_EVT_DISMISSED});
-    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW));
-    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_ALARM_RING) < flow_log_at(EV_TRY_WINDOW), "after the sound stops");
+    /* the ringing window before the note, and the flush after the sound */
+    TEST_ASSERT_EQUAL_INT(2, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_TRUE(flow_log_at_nth(EV_TRY_WINDOW, 1) < flow_log_at(EV_ALARM_RING));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_ALARM_RING) < flow_log_at_nth(EV_TRY_WINDOW, 2), "after the sound stops");
 }
 
 void test_a_missed_alarm_queues_missed(void) {
@@ -15220,6 +15248,135 @@ void test_a_d_press_while_snoozed_queues_dismissed(void) {
     TEST_ASSERT_EQUAL_INT(BTN_NONE, wake_flow_alarm_d_dismisses(BTN_D));
     flow_expect_events(1, (alarm_evt_kind_t[]){ALARM_EVT_DISMISSED});
     TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.evt.ev[0].alarm);
+}
+
+/* ---- the ringing window and the pre-alarm window ------------------------- */
+
+/* On time: a short window publishes `ringing` before the first note, bounded
+   to the alarm's minute, and the bound does not outlive it. */
+void test_the_ringing_window_precedes_the_first_note_and_is_bounded(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_DISMISS;
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_SCREEN) < flow_log_at_nth(EV_TRY_WINDOW, 1));
+    TEST_ASSERT_TRUE(flow_log_at_nth(EV_TRY_WINDOW, 1) < flow_log_at(EV_ALARM_RING));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 59u, flow_deadline_in_window);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, flow_deadline, "the bound is lifted once the window is over");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, flow_events_queued_at_ring, "ringing is in the queue the window publishes");
+}
+
+/* Too late for a window to end inside the alarm minute: the ring starts at
+   once and `ringing` stays queued for the next window. */
+void test_ringing_event_queued_when_no_time(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_alarm_wake_at(flow_at(6, 45) + 50);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_RINGING, s_alarm.evt.ev[0].kind);
+}
+
+/* A re-ring from a snooze is judged against its alarm's own minute, long gone:
+   no window (the first ring's `ringing` already went out). */
+void test_a_snoozed_rering_takes_no_ringing_window(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_alarm_wake_at(flow_at(6, 54));
+    TEST_ASSERT_EQUAL_INT(1, flow_rings);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+}
+
+/* The pre-alarm wake: the event is queued, the same wake's sync block opens a
+   window for it, every window of the wake is abandoned five seconds before the
+   alarm, and the instance is marked so no later wake repeats it. */
+void test_prealarm_wake_queues_the_event_and_opens_a_bounded_window(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 35)));
+    TEST_ASSERT_EQUAL_INT(0, flow_rings);
+    flow_expect_events(1, (alarm_evt_kind_t[]){ALARM_EVT_PRE_ALARM});
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.evt.ev[0].alarm);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 35), s_alarm.evt.ev[0].at);
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) - ALARM_PREWAKE_DEADLINE_SEC, flow_deadline_in_window);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.prealarm_wall);
+    /* and the sleep that ends the wake now aims at the alarm itself */
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm_plan_wall);
+}
+
+void test_prealarm_runs_once_per_instance(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    flow_alarm_wake_at(flow_at(6, 35));
+    s_alarm.evt.n = 0; /* the window published it (the join hook is the real consumer) */
+    flow_log_n = 0;
+    flow_alarm_wake_at(flow_at(6, 36));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_EQUAL_UINT8(0, s_alarm.evt.n);
+}
+
+/* Slow wake (or a lead begun while the device was off): with under the minimum
+   left there is no window worth opening, and the alarm rings on time. */
+void test_prealarm_skipped_with_too_little_time(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    flow_alarm_wake_at(flow_at(6, 45) - 10);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_EQUAL_UINT8(0, s_alarm.evt.n);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.prealarm_wall);
+}
+
+/* A lock that will silence the alarm gets no warning about it. */
+void test_prealarm_skipped_when_the_alarm_will_not_ring(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    flow_sleep_mode_answer = WAKE_SLEEP_CONFIG_ERR;
+    flow_alarm_wake_at(flow_at(6, 35));
+    TEST_ASSERT_EQUAL_UINT8(0, s_alarm.evt.n);
+}
+
+void test_lead_zero_opens_no_prealarm_window(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 0;
+    flow_alarm_wake_at(flow_at(6, 40));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_EQUAL_UINT8(0, s_alarm.evt.n);
+}
+
+/* The sleep plans for the lead, not the alarm. */
+void test_sleep_wakes_at_prealarm_lead_in_the_flow(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    time_t now = flow_at(6, 0);
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm_wake_wall);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 35), s_alarm_plan_wall);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 35), wake_flow_sleep_readings(now).alarm_wake_wall);
+}
+
+/* Under Bed Time a sleep is the 2 h chunk, cut to the next wake: now the lead. */
+void test_bedtime_sleep_capped_at_prealarm(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    time_t now = flow_at(5, 45); /* an hour before the alarm */
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_BEDTIME, now);
+    TEST_ASSERT_EQUAL_UINT32(50 * 60u, out.seconds); /* to 6:35, not 6:45 and not the 2 h chunk */
+}
+
+/* The OTA gate and the marker keep the alarm's own instant: the lead must not
+   widen "due within 15 minutes" into 25. */
+void test_the_ota_gate_still_aims_at_the_alarm_not_the_lead(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    time_t now = flow_at(6, 25); /* 20 min before: outside the 15 min guard */
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm_wake_wall);
+    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
 }
 
 /* A wake that rings nothing, with nothing queued, opens no window for events. */
@@ -15694,7 +15851,18 @@ int main(void) {
     RUN_TEST(test_d_wake_while_snoozed_dismisses);
     RUN_TEST(test_the_d_dismissal_does_not_set_the_glass_flag_itself);
     RUN_TEST(test_a_ring_queues_ringing_before_the_first_note);
-    RUN_TEST(test_a_snooze_queues_snoozed_and_opens_no_window);
+    RUN_TEST(test_a_snooze_queues_snoozed_and_opens_no_window_after_the_sound);
+    RUN_TEST(test_the_ringing_window_precedes_the_first_note_and_is_bounded);
+    RUN_TEST(test_ringing_event_queued_when_no_time);
+    RUN_TEST(test_a_snoozed_rering_takes_no_ringing_window);
+    RUN_TEST(test_prealarm_wake_queues_the_event_and_opens_a_bounded_window);
+    RUN_TEST(test_prealarm_runs_once_per_instance);
+    RUN_TEST(test_prealarm_skipped_with_too_little_time);
+    RUN_TEST(test_prealarm_skipped_when_the_alarm_will_not_ring);
+    RUN_TEST(test_lead_zero_opens_no_prealarm_window);
+    RUN_TEST(test_sleep_wakes_at_prealarm_lead_in_the_flow);
+    RUN_TEST(test_bedtime_sleep_capped_at_prealarm);
+    RUN_TEST(test_the_ota_gate_still_aims_at_the_alarm_not_the_lead);
     RUN_TEST(test_a_dismissal_queues_dismissed_and_the_same_wake_flushes_it);
     RUN_TEST(test_a_missed_alarm_queues_missed);
     RUN_TEST(test_a_d_press_while_snoozed_queues_dismissed);

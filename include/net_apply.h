@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifndef NATIVE
 #include "esp_err.h"
@@ -42,6 +43,14 @@ bool net_apply_open(void);
    if the sync lands during the MQTT tail, the finish below must still
    apply the measured clock step to the expiry (timer_shift_expiry). */
 void net_apply_note_start_unsynced(void);
+
+/* Bound every window of THIS wake: net_apply_finish() gives the join only the
+   time left until `wall` (epoch seconds), never more than NET_JOIN_TIMEOUT_MS,
+   and none at all once it has passed. 0 = no deadline (the default). Plain
+   RAM, so it dies with the wake; the pre-alarm window sets it so a slow join
+   cannot hold the alarm (a window abandoned this way is not stopped: the join
+   gives up on it, the awake failsafe is the backstop). */
+void net_apply_set_deadline(uint32_t wall);
 
 /* Close out a window: join, apply the buffered network→timer effects,
    reconcile redefined timers, run a pending locate alarm. Safe to call

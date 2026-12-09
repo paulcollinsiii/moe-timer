@@ -22,8 +22,18 @@
 
 /* 2: the art variant left the struct (the display's art episode keeps it).
    3: the day's volume ramp is captured beside the tone.
-   4: the HA event queue (alarm_event.h). */
-#define ALARM_RTC_VERSION 4
+   4: the HA event queue (alarm_event.h).
+   5: the last instance whose pre-alarm window ran. */
+#define ALARM_RTC_VERSION 5
+
+/* The pre-alarm window is abandoned this many seconds before the alarm, so the
+   ring starts on time, and is not opened at all with less than the minimum
+   left (slow WiFi would only eat the alarm's own wake). */
+#define ALARM_PREWAKE_DEADLINE_SEC 5
+#define ALARM_PREWAKE_MIN_WINDOW_SEC 20
+/* The short window before the first note is allowed this long (join + sync +
+   publish at the typical worst) and must finish inside the alarm minute. */
+#define ALARM_RINGING_WINDOW_SEC 45
 
 typedef enum { ALARM_PH_IDLE = 0, ALARM_PH_SNOOZED } alarm_phase_t;
 
@@ -34,6 +44,7 @@ typedef struct {
     uint32_t alarm_wall;                 /* the instance being handled */
     uint32_t ring_at;                    /* SNOOZED: when to ring again */
     uint32_t last_handled_wall;          /* dismissed/missed instance: never re-fires */
+    uint32_t prealarm_wall;              /* the instance whose pre-alarm window ran (or was tried): not again */
     alarm_evt_queue_t evt;               /* events not yet published to HA (a window flushes them) */
 } alarm_rtc_t;
 
@@ -81,6 +92,30 @@ void alarm_ring_dismiss_snoozed(alarm_rtc_t *st);
    end, or an earlier next_alarm that is a different instance; else next_alarm
    unless that instance is already handled; 0 = none. */
 uint32_t alarm_ring_wake_wall(const alarm_rtc_t *st, uint32_t next_alarm);
+
+/* The wall time the SLEEP plans its wake for: wake_wall (alarm_ring_wake_wall)
+   or, for an idle alarm with a lead (lead_min > 0) whose pre-alarm window has
+   not run, the lead (wake_wall - lead_min minutes), when that is still ahead.
+   A snooze end, no alarm (0), a lead of 0, an instance already warned about
+   and a lead already begun all return wake_wall. Not the OTA gate's or the
+   marker's figure: those stay the alarm's own instant. */
+uint32_t alarm_ring_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_t lead_min, time_t now);
+
+/* Should THIS wake open the pre-alarm window for next_alarm? Idle, a lead, the
+   instance not yet warned about, now inside the lead, and still at least
+   ALARM_PREWAKE_MIN_WINDOW_SEC before alarm_prewake_deadline(). */
+bool alarm_prewake_due(const alarm_rtc_t *st, uint32_t next_alarm, uint16_t lead_min, time_t now);
+
+/* Where every window of that wake is abandoned: the alarm minus
+   ALARM_PREWAKE_DEADLINE_SEC. */
+uint32_t alarm_prewake_deadline(uint32_t alarm_wall);
+
+/* May the ring spend a window on `ringing` first? Only when ALARM_RINGING_
+   WINDOW_SEC more seconds still end inside the alarm's minute; a late wake gets
+   none and the event simply stays queued. alarm_ringing_deadline() is where
+   that window is abandoned (the last second of the minute). */
+bool alarm_ringing_window_fits(uint32_t alarm_wall, time_t now);
+uint32_t alarm_ringing_deadline(uint32_t alarm_wall);
 
 /* True when the override was the instance just handled (dismissed, missed or
    D-dismissed while snoozed) and must now be cleared (NVS al_next, see the

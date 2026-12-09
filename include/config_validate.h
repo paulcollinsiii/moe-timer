@@ -241,6 +241,8 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 /* The ring's LEDs: "#RRGGBB" plus its terminator, and the peak brightness percent. */
 #define CFG_BOUND_ALARM_LED_COLOR_MAX 8
 #define CFG_BOUND_ALARM_LED_PCT_HI 100
+/* Pre-alarm lead in minutes; 0 = no pre-alarm wake or window. */
+#define CFG_BOUND_ALARM_LEAD_HI 60
 #define CFG_BOUND_NAME_MAX 32
 #define CFG_BOUND_TZ_MAX 48
 /* OTA manifest endpoint buffer (127 usable chars). Sized for a real

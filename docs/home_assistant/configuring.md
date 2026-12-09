@@ -61,6 +61,7 @@ value until the device applies the new one.
 | … alarm ramp time | `alarm_wd_ramp`, `alarm_we_ramp`, `alarm_hol_ramp`, `alarm_sum_ramp` | 0–600 s | How long the volume takes to climb from start to max. Default 60. **0 means no ramp** (max from the first note). A ramp longer than the ring time never reaches max. |
 | Alarm LED color | `alarm_led_color` | `#RRGGBB`, either case | The ring's NeoPixel color, shared by every day type. Default `#FF7800` (amber). Anything else is refused, and so is a blank. |
 | Alarm LED brightness | `alarm_led_pct` | 0–100 % | The peak brightness of the ring's NeoPixels. They climb with the volume ramp to this, then breathe between 30 % and 100 % of it over 4 s. Default 40: a guess pending a brownout measurement at full volume on a low battery, so lower it if the device resets while ringing. |
+| Alarm pre-alarm lead | `alarm_lead_min` | 0–60 min | How long before the alarm the device wakes to tell HA (`pre_alarm` event) and sync the clock. 0 turns the pre-alarm wake off. Default 10. Too little time left at that wake (a slow WiFi join) and it is skipped, so the alarm rings on time. |
 | Alarm snooze | `alarm_snooze_min` | 1–60 min | Default 9. |
 | Alarm ring time | `alarm_ring_min` | 1–30 min | How long one ring lasts before it counts as unattended. Default 2. |
 | Alarm re-rings | `alarm_rerings` | 0–10 | How many unattended rings in a row are repeated before the alarm counts as missed. Default 3. A manual snooze resets the count. |
@@ -235,7 +236,7 @@ optional and an absent one leaves the stored value alone:
 "alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio",
                  "vs": 10, "vm": 150, "rmp": 60},
           "we": {…}, "hol": {…}, "sum": {…},
-          "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 40, "next": 0}
+          "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 40, "lead": 10, "next": 0}
 ```
 
 - **`wd`, `we`, `hol`, `sum`** are the four day types. In each, `on` is a JSON
