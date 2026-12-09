@@ -107,6 +107,16 @@ bool alarm_card_store(const char *json, uint32_t now) {
     alarm_card_t c;
     if (!alarm_card_parse(json, now, &c))
         return false;
+    /* The same card again (HA's retained one, delivered by every window) is not a
+       new card: it keeps its old `received`, so yesterday's stays stale, and costs
+       no flash write. Both blobs are written whole (memset), so the compare is
+       over every field but `received`. */
+    alarm_card_t old;
+    if (alarm_card_load(&old)) {
+        old.received = c.received;
+        if (memcmp(&old, &c, sizeof c) == 0)
+            return true;
+    }
     return nvs_config_set_alarm_card(&c, sizeof c) == ESP_OK;
 }
 

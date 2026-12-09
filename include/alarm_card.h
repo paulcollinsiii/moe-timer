@@ -9,10 +9,11 @@
  * weather condition draws no icon.
  *
  * A card is FRESH when it was received since today's pre-alarm window opened
- * (alarm_card_fresh). That detects a window that never reached the broker,
- * not a card HA failed to republish: the broker re-delivers the retained card
- * to every window, so the receive time is the window's, and HA has to
- * publish a new card each morning (docs/home_assistant/configuring.md). */
+ * (alarm_card_fresh). The broker re-delivers the retained card to every
+ * window, so alarm_card_store() stamps `received` only when the content CHANGED
+ * (every field but `received`): an unchanged card keeps its old stamp, stays
+ * stale, and costs no flash write. HA has to publish a card that differs each
+ * morning (docs/home_assistant/configuring.md). */
 #ifndef ALARM_CARD_H
 #define ALARM_CARD_H
 

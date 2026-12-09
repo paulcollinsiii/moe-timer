@@ -18,14 +18,14 @@
 # ahead: that covers the default 10 minute lead and moves with every alarm,
 # override and day type. Raise the offset if you raise the lead.
 #
-# A CARD THAT IS NOT REPUBLISHED IS SHOWN AGAIN. The broker keeps the last card
-# for ever and the device cannot tell yesterday's from today's: it only knows it
-# received a card since the window opened. So this automation publishes every
-# time, and the template puts the date on the card, which is also how you tell
-# at a glance that today's card is the one on the screen. If you would rather
-# the device fall back to its built-in card (day type, screen time, chores) on a
-# day nothing was published, clear the retained card after each alarm: publish
-# an empty payload with retain on the `dismissed` event.
+# THE CARD HAS TO CHANGE TO COUNT AS FRESH. The broker re-delivers the retained
+# card in every window, and the device counts a card as received only when its
+# content differs from the one it already holds. So a card HA did not change
+# today is stale and the device shows its built-in card (day type, screen time,
+# chores) instead. This automation publishes every time, and the template puts
+# the date on the card, which makes each day's card different and is also how you
+# tell at a glance that today's card is the one on the screen. Keep a date or
+# something else that changes daily in any card of your own.
 #
 # Edit the entities below: the device node (magtag_1a0a5c, from its entity ids
 # and magtag-1a0a5c on the topic), the weather entity, and the lines you want.

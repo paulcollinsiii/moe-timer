@@ -165,6 +165,36 @@ void test_card_store_refuses_a_bad_card_and_keeps_the_old_one(void) {
     TEST_ASSERT_EQUAL_UINT32(10, c.received);
 }
 
+/* A card is fresh when its CONTENT changed: the same card arriving again (the
+   retained one, delivered at every window) keeps its old `received` and costs no
+   flash write, so yesterday's card stays stale until HA publishes a new one. */
+void test_card_store_of_identical_content_keeps_received_and_skips_the_write(void) {
+    const char *json = "{\"title\":\"Hi\",\"lines\":[\"x\"],\"icon\":\"fog\",\"temp\":\"3C\"}";
+    TEST_ASSERT_TRUE(alarm_card_store(json, 100));
+    TEST_ASSERT_EQUAL_INT(1, mock_nvs_write_count(NVS_KEY_ALARM_CARD));
+
+    TEST_ASSERT_TRUE(alarm_card_store(json, 90000)); /* a day later, the same retained card */
+    alarm_card_t c;
+    TEST_ASSERT_TRUE(alarm_card_load(&c));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(100, c.received, "an unchanged card was re-stamped as fresh");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_nvs_write_count(NVS_KEY_ALARM_CARD), "an unchanged card was rewritten");
+}
+
+void test_card_store_of_changed_content_stamps_and_writes(void) {
+    TEST_ASSERT_TRUE(alarm_card_store("{\"title\":\"Hi\",\"lines\":[\"x\"]}", 100));
+    TEST_ASSERT_TRUE(alarm_card_store("{\"title\":\"Hi\",\"lines\":[\"y\"]}", 200)); /* one line differs */
+    alarm_card_t c;
+    TEST_ASSERT_TRUE(alarm_card_load(&c));
+    TEST_ASSERT_EQUAL_STRING("y", c.lines[0]);
+    TEST_ASSERT_EQUAL_UINT32(200, c.received);
+    TEST_ASSERT_EQUAL_INT(2, mock_nvs_write_count(NVS_KEY_ALARM_CARD));
+
+    TEST_ASSERT_TRUE(alarm_card_store("{\"title\":\"Hi\",\"lines\":[\"y\"],\"icon\":\"fog\"}", 300)); /* icon only */
+    TEST_ASSERT_TRUE(alarm_card_load(&c));
+    TEST_ASSERT_EQUAL_UINT32(300, c.received);
+    TEST_ASSERT_EQUAL_INT(3, mock_nvs_write_count(NVS_KEY_ALARM_CARD));
+}
+
 void test_card_load_rejects_a_blob_of_another_size_or_shape(void) {
     char junk[16] = "short";
     hal_nvs_write_blob(NVS_KEY_ALARM_CARD, junk, sizeof junk);
@@ -204,6 +234,8 @@ int main(void) {
     RUN_TEST(test_card_fallback_text);
     RUN_TEST(test_card_store_then_load_round_trips);
     RUN_TEST(test_card_store_refuses_a_bad_card_and_keeps_the_old_one);
+    RUN_TEST(test_card_store_of_identical_content_keeps_received_and_skips_the_write);
+    RUN_TEST(test_card_store_of_changed_content_stamps_and_writes);
     RUN_TEST(test_card_load_rejects_a_blob_of_another_size_or_shape);
     RUN_TEST(test_the_blob_layout_is_pinned);
     return UNITY_END();

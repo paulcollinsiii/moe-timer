@@ -105,11 +105,12 @@ The card is the retained message on `magtag/<id>/card` when the device received
 it since the instance's pre-alarm window opened (alarm minus `alarm_lead_min`),
 otherwise a built-in one: "Good morning", the day type, screen time minutes
 and, when any are outstanding, the chore count. The broker re-delivers the
-retained card in every window, so "received" only means the window reached the
-broker: Home Assistant must republish the card daily (the example automation
-`tools/ha/magtag_publish_card.yaml` does). Dismissing a snoozed alarm with D
-opens no window, so it shows whatever was stored last, if fresh. Its card is the
-last paint of the wake, after the usual repaint (two refreshes in that rare path).
+retained card in every window, and the device counts a card as received only
+when its content differs from the one it holds, so the card must change to be
+fresh: the example automation `tools/ha/magtag_publish_card.yaml` dates it. An
+unchanged card is stale and the built-in one is shown. Dismissing a snoozed
+alarm with D opens no window, so it shows whatever was stored last, if fresh.
+Its card replaces the timer repaint of that wake (one refresh).
 
 ## What else is going on
 
