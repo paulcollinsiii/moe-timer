@@ -43,11 +43,52 @@ static const tone_note_t NOTES_GRANVALS[] = {
     {330, 300}, {494, 150}, {440, 150}, {277, 300}, {330, 300}, {440, 600},
 };
 
+/* ---- wake-up melodies (13.2 s, 14.0 s, 12.9 s) ----------------------------
+   Each loops under the alarm clock's ring. The tables are original or
+   public-domain material, written out by hand. */
+
+/* Rising broken chords C, Am, F, G (six notes each: root, third, fifth,
+   octave, fifth, third; 400 ms a note, a 200 ms breath after each chord),
+   then C and a long high C. Original. */
+static const tone_note_t NOTES_WAKE_ARPEGGIO[] = {
+    {523, 400}, {659, 400}, {784, 400}, {1047, 400},  {784, 400}, {659, 400}, {0, 200}, /* C  */
+    {440, 400}, {523, 400}, {659, 400}, {880, 400},   {659, 400}, {523, 400}, {0, 200}, /* Am */
+    {349, 400}, {440, 400}, {523, 400}, {698, 400},   {523, 400}, {440, 400}, {0, 200}, /* F  */
+    {392, 400}, {494, 400}, {587, 400}, {784, 400},   {587, 400}, {494, 400}, {0, 200}, /* G  */
+    {523, 400}, {659, 400}, {784, 400}, {1047, 1600},                                   /* C, held */
+};
+
+/* A bugle call in the manner of the traditional Reveille (public domain),
+   simplified to the bugle's own notes G4 C5 E5 G5: a rising call, a
+   falling answer, the triplet gallop, then a long G5. */
+static const tone_note_t NOTES_WAKE_REVEILLE[] = {
+    {392, 250}, {523, 250}, {659, 250}, {784, 750}, {0, 250},   {659, 250}, {523, 250}, {392, 750},
+    {0, 250},   {523, 170}, {523, 170}, {523, 170}, {659, 500}, {523, 170}, {523, 170}, {523, 170},
+    {784, 800}, {0, 300},   {392, 250}, {523, 250}, {659, 250}, {784, 750}, {0, 250},   {659, 250},
+    {523, 250}, {392, 750}, {0, 250},   {523, 170}, {523, 170}, {523, 170}, {659, 500}, {523, 170},
+    {523, 170}, {523, 170}, {784, 800}, {0, 300},   {392, 250}, {523, 250}, {659, 250}, {784, 1500},
+};
+
+/* Grieg, "Morning Mood" (Peer Gynt, Suite No. 1, 1875; public domain): the
+   opening flute theme, simplified. The six-note figure B G# E D# E G# is
+   stated twice, then again a step up (C# A F# E# F# A), then higher still
+   (E C# A G# A C#), and the call ends on a long E5. */
+static const tone_note_t NOTES_WAKE_CLASSIC[] = {
+    {494, 250}, {415, 250}, {330, 250}, {311, 250}, {330, 250}, {415, 500}, {494, 250}, {415, 250},
+    {330, 250}, {311, 250}, {330, 250}, {415, 500}, {0, 300},   {554, 250}, {440, 250}, {370, 250},
+    {349, 250}, {370, 250}, {440, 500}, {554, 250}, {440, 250}, {370, 250}, {349, 250}, {370, 250},
+    {440, 500}, {0, 300},   {659, 250}, {554, 250}, {440, 250}, {415, 250}, {440, 250}, {554, 500},
+    {659, 250}, {554, 250}, {440, 250}, {415, 250}, {440, 250}, {554, 500}, {0, 300},   {659, 1500},
+};
+
 #define N(tbl) (sizeof(tbl) / sizeof((tbl)[0]))
 
 const char *const tones_names[TONE_COUNT] = {
-    [TONE_CLASSIC] = "Classic beep",     [TONE_DING] = "Ding-ding",     [TONE_CHIME] = "Gentle chime",
-    [TONE_MARIMBA] = "Marimba arpeggio", [TONE_GRANVALS] = "Gran Vals", [TONE_CUSTOM] = "Custom WAV",
+    [TONE_CLASSIC] = "Classic beep",        [TONE_DING] = "Ding-ding",
+    [TONE_CHIME] = "Gentle chime",          [TONE_MARIMBA] = "Marimba arpeggio",
+    [TONE_GRANVALS] = "Gran Vals",          [TONE_CUSTOM] = "Custom WAV",
+    [TONE_WAKE_ARPEGGIO] = "Wake arpeggio", [TONE_WAKE_REVEILLE] = "Wake reveille",
+    [TONE_WAKE_CLASSIC] = "Wake classic",
 };
 
 static const tone_def_t TONES[TONE_COUNT] = {
@@ -57,6 +98,9 @@ static const tone_def_t TONES[TONE_COUNT] = {
     [TONE_MARIMBA] = {NOTES_MARIMBA, N(NOTES_MARIMBA), 4, 120},
     [TONE_GRANVALS] = {NOTES_GRANVALS, N(NOTES_GRANVALS), 6, 80},
     [TONE_CUSTOM] = {NULL, 0, 0, 0},
+    [TONE_WAKE_ARPEGGIO] = {NOTES_WAKE_ARPEGGIO, N(NOTES_WAKE_ARPEGGIO), 6, 300},
+    [TONE_WAKE_REVEILLE] = {NOTES_WAKE_REVEILLE, N(NOTES_WAKE_REVEILLE), 6, 80},
+    [TONE_WAKE_CLASSIC] = {NOTES_WAKE_CLASSIC, N(NOTES_WAKE_CLASSIC), 20, 200},
 };
 
 const tone_def_t *tones_get(int id) {

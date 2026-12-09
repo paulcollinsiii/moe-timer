@@ -416,8 +416,11 @@ typedef struct {
 
    v28: + the twelve alarm ramp controls (alarm_<wd|we|hol|sum>_<vol_start|
         vol_max|ramp>), ha_config REGISTRY rows 54 -> 66 on the cfg_alarm
-        topic, so ENTITIES does not move. Until a device republishes at v28,
-        HA does not know the controls exist. */
+        topic, so ENTITIES does not move. Also v28: the three wake-up
+        melodies extend the option list of every tone select (tone_expiry,
+        tone_break, tone_bed and the four alarm tones), a changed discovery
+        payload. Until a device republishes at v28, HA does not know the
+        controls exist and offers the old tone list. */
 #define STATS_JSON_DISC_SCHEMA_VER 28
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).

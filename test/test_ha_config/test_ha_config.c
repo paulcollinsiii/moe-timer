@@ -829,11 +829,12 @@ void test_discovery_select_lists_options(void) {
     const cfg_field_t *f = field_by_key("tone_bed");
     TEST_ASSERT_NOT_NULL(f);
     TEST_ASSERT_EQUAL_STRING("select", f->component);
-    char buf[700];
+    char buf[700]; /* the payload is 506 B with the nine options */
     ha_config_discovery(buf, sizeof(buf), "magtag-a1b2c3", "K", "fw", f);
     TEST_ASSERT_NOT_NULL(strstr(buf,
                                 "\"options\":[\"Classic beep\",\"Ding-ding\",\"Gentle chime\","
-                                "\"Marimba arpeggio\",\"Gran Vals\",\"Custom WAV\"]"));
+                                "\"Marimba arpeggio\",\"Gran Vals\",\"Custom WAV\","
+                                "\"Wake arpeggio\",\"Wake reveille\",\"Wake classic\"]"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"optimistic\":true"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"cmd_t\":\"magtag/magtag-a1b2c3/set/tone_bed\""));
 }

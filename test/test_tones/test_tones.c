@@ -65,6 +65,46 @@ void test_synth_tones_have_notes_custom_does_not(void) {
     TEST_ASSERT_NULL(tones_get(TONE_COUNT));
 }
 
+/* The three wake-up melodies are appended AFTER TONE_CUSTOM: every stored
+   index (and so every deployed select value) keeps its meaning. */
+void test_new_tones_appended_after_custom(void) {
+    TEST_ASSERT_EQUAL_INT(0, TONE_CLASSIC);
+    TEST_ASSERT_EQUAL_INT(4, TONE_GRANVALS);
+    TEST_ASSERT_EQUAL_INT(5, TONE_CUSTOM);
+    TEST_ASSERT_EQUAL_INT(6, TONE_WAKE_ARPEGGIO);
+    TEST_ASSERT_EQUAL_INT(7, TONE_WAKE_REVEILLE);
+    TEST_ASSERT_EQUAL_INT(8, TONE_WAKE_CLASSIC);
+    TEST_ASSERT_EQUAL_INT(9, TONE_COUNT);
+    static const char *const old_names[] = {"Classic beep",     "Ding-ding", "Gentle chime",
+                                            "Marimba arpeggio", "Gran Vals", "Custom WAV"};
+    for (int i = 0; i <= TONE_CUSTOM; i++) {
+        TEST_ASSERT_EQUAL_STRING(old_names[i], tones_option_name(i));
+        TEST_ASSERT_EQUAL_INT(i, tones_clamp_id(i, TONE_CHIME)); /* an old stored index still validates */
+    }
+}
+
+/* Each wake melody is one loopable phrase of 10 to 20 s. */
+void test_wake_tones_duration_10_to_20s(void) {
+    for (int id = TONE_WAKE_ARPEGGIO; id <= TONE_WAKE_CLASSIC; id++) {
+        const tone_def_t *def = tones_get(id);
+        TEST_ASSERT_NOT_NULL(def);
+        TEST_ASSERT_NOT_NULL(def->notes);
+        uint32_t ms = 0;
+        for (int i = 0; i < def->n_notes; i++)
+            ms += def->notes[i].dur_ms;
+        TEST_ASSERT_TRUE_MESSAGE(ms >= 10000 && ms <= 20000, tones_option_name(id));
+    }
+}
+
+/* The HA select option names fit 16 characters. */
+void test_wake_tone_names_fit_16(void) {
+    for (int i = 0; i < TONE_COUNT; i++)
+        TEST_ASSERT_TRUE_MESSAGE(strlen(tones_option_name(i)) <= 16, tones_option_name(i));
+    TEST_ASSERT_EQUAL_STRING("Wake arpeggio", tones_option_name(TONE_WAKE_ARPEGGIO));
+    TEST_ASSERT_EQUAL_STRING("Wake reveille", tones_option_name(TONE_WAKE_REVEILLE));
+    TEST_ASSERT_EQUAL_STRING("Wake classic", tones_option_name(TONE_WAKE_CLASSIC));
+}
+
 void test_clamp_id(void) {
     TEST_ASSERT_EQUAL_INT(TONE_MARIMBA, tones_clamp_id(TONE_MARIMBA, TONE_CHIME));
     TEST_ASSERT_EQUAL_INT(TONE_CUSTOM, tones_clamp_id(TONE_CUSTOM, TONE_CHIME));
@@ -75,10 +115,12 @@ void test_clamp_id(void) {
 
 /* ---- renderer ---- */
 
-static uint8_t s_buf[RATE * 8]; /* 8 s cap, plenty for every tone */
+static uint8_t s_buf[RATE * 20]; /* 20 s cap: the longest wake melody */
 
 void test_render_sample_counts_match_note_tables(void) {
-    for (int id = 0; id < TONE_CUSTOM; id++) {
+    for (int id = 0; id < TONE_COUNT; id++) {
+        if (id == TONE_CUSTOM)
+            continue;
         size_t got = render_all(id, s_buf, sizeof(s_buf));
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(tone_expected_samples(id), (uint32_t)got, tones_option_name(id));
     }
@@ -107,7 +149,9 @@ void test_rests_emit_midpoint(void) {
 }
 
 void test_envelope_bounds_and_click_free_edges(void) {
-    for (int id = 0; id < TONE_CUSTOM; id++) {
+    for (int id = 0; id < TONE_COUNT; id++) {
+        if (id == TONE_CUSTOM)
+            continue;
         const tone_def_t *def = tones_get(id);
         size_t got = render_all(id, s_buf, sizeof(s_buf));
         /* Amplitude never leaves the sane band around the midpoint. */
@@ -270,7 +314,7 @@ void test_reward_option_list_is_off_first_and_unique(void) {
 
 void test_reward_does_not_widen_the_alert_tone_list(void) {
     /* Decision 2: the jingles are not offered to expiry/break/bed. */
-    TEST_ASSERT_EQUAL_INT(6, TONE_COUNT);
+    TEST_ASSERT_EQUAL_INT(9, TONE_COUNT);
     TEST_ASSERT_EQUAL_INT(TONE_COUNT, tones_option_count());
     for (int i = 0; i < TONE_COUNT; i++) {
         for (int j = 0; j < REWARD_COUNT; j++)
@@ -401,6 +445,9 @@ int main(void) {
     RUN_TEST(test_reward_volume_zero_is_silent);
     RUN_TEST(test_all_tones_have_unique_names);
     RUN_TEST(test_synth_tones_have_notes_custom_does_not);
+    RUN_TEST(test_new_tones_appended_after_custom);
+    RUN_TEST(test_wake_tones_duration_10_to_20s);
+    RUN_TEST(test_wake_tone_names_fit_16);
     RUN_TEST(test_clamp_id);
     RUN_TEST(test_render_sample_counts_match_note_tables);
     RUN_TEST(test_render_custom_is_empty);

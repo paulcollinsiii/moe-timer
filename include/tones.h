@@ -18,6 +18,12 @@ typedef enum {
     TONE_MARIMBA,     /* soft ascending C-E-G roll */
     TONE_GRANVALS,    /* Tarrega, Gran Vals opening phrase (public domain) */
     TONE_CUSTOM,      /* 16-bit mono WAV from the assets partition */
+    /* The wake-up melodies, appended AFTER TONE_CUSTOM so every stored index
+       keeps its meaning. Each is one phrase of 10-20 s, meant to loop under
+       the alarm clock's ring; they are offered on every tone select. */
+    TONE_WAKE_ARPEGGIO, /* rising broken chords, C Am F G C */
+    TONE_WAKE_REVEILLE, /* simplified bugle call, after the traditional Reveille (public domain) */
+    TONE_WAKE_CLASSIC,  /* Grieg, Morning Mood opening theme (public domain) */
     TONE_COUNT,
 } tone_id_t;
 

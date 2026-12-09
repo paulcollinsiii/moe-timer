@@ -11,7 +11,8 @@ The settings are in [Configuring](../home_assistant/configuring.md#the-controls)
 Each day type (holiday, weekend, summer, weekday, the same precedence as the
 [day's allowance](timers_and_schedule.md#how-much-time-today)) has its own alarm
 with an on switch, a time and a tone. Every alarm is **off** until a parent turns
-it on; the default time is 07:00 and the default tone is Marimba arpeggio. Times
+it on; the default time is 07:00 and the default tone is Marimba arpeggio (the three
+Wake melodies and the Custom WAV are choices too). Times
 are local clock times, so a time zone's daylight-saving change needs no special
 case. The one night that has no 02:30 rings at 03:30 instead; a repeated hour
 rings once.
