@@ -124,16 +124,12 @@ at the next window. The skip is not reported as an update result.
 
 ## What can go wrong
 
-- **A reseed re-applies a configuration document whose override was already used.**
-  A reseed means the device lost its settings and rebuilt them from the bulk
-  document, so a document that carries `next` arms the override again, once. A
-  retained document does the same at every `ver` change, so keep `next` out of
-  the document you leave published
-  ([Configuring](../home_assistant/configuring.md#the-bulk-config-document)).
-- **A bad alarm setting is reported only in `config_ack`.** A refused alarm field
-  in the bulk document is named in `config_ack` (`alarm.wd.t` and so on). It does
-  not appear on the device's Config Error screen, which is the chore-free
-  allowance lock ([Locks](locks.md#config-error)).
+- **A used override can arm again** when a configuration document that carries
+  `next` is re-applied (a reseed, a new `ver`):
+  [Configuring](../home_assistant/configuring.md#the-bulk-config-document).
+- **A bad alarm setting is reported only in `config_ack`**, not on the device
+  (the Config Error screen is the chore-free allowance lock, [Locks](locks.md#config-error)):
+  [Configuring](../home_assistant/configuring.md#the-bulk-config-document).
 - **A time zone change after an override was set** leaves the override at the old
   zone's time, and a document that carries both a new `tz` and `next` resolves
   `next` in the old zone, because the zone takes effect at the next wake.

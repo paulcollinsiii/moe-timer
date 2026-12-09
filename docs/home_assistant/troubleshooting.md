@@ -177,15 +177,13 @@ the device is locked.
   and that date's scheduled alarm stays suppressed.
 - **The override control snapped back to 0** after you set a time on a device
   whose clock has never been set; it is retried at the next window.
-- **The override came back by itself.** A reseed (the device lost its settings
-  and rebuilt them from the bulk document) re-applies a document that carries
-  `next`, so an override that was already used arms once more. So does a retained
-  document at every `ver` change. Keep `next` out of the document you leave
-  published ([Configuring](configuring.md#the-bulk-config-document)).
+- **The override came back by itself.** The document you left published carries
+  `next`, and a reseed or a new `ver` applied it again
+  ([Configuring](configuring.md#the-bulk-config-document) says why and what to
+  do).
 - **A bad alarm field in the bulk document** is named in `config_ack`
-  (`alarm.wd.t`, `alarm.snz` and so on). The device's Config Error screen does not
-  show it: that screen is only for a chore-free pair
-  ([above](#the-device-shows-config-error)).
+  (`alarm.wd.t`, `alarm.snz` and so on) and nowhere on the device
+  ([Configuring](configuring.md#the-bulk-config-document)).
 - **An update held off.** The device refuses a firmware update while an alarm is
   snoozed, due within 15 minutes, or only just handled
   ([Alarm clock](../behavior/alarm_clock.md#updates)). It is not an error, and it

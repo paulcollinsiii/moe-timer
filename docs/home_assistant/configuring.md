@@ -251,8 +251,10 @@ optional and an absent one leaves the stored value alone:
   for a chore-free pair that exceeds its allocation.
 
 **Keep `next` out of a document you leave retained.** A retained document is
-applied again at every `ver` change, so one that carries `next` re-arms the
-override each time, including after the device already used it. The
+applied again at every `ver` change, and again once after a
+[reseed](#give-each-setting-one-home) (the device lost its settings and rebuilt
+them from the document), so one that carries `next` re-arms the override each
+time, including after the device already used it. The
 config-publishing automation does not send `alarm` at all: every alarm setting
 has a control, and `next` is expressible in the document only so that the
 controls and the document describe the same settings. An override is stored
