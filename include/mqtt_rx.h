@@ -83,7 +83,6 @@ typedef struct {
     const char *card_topic; /* "magtag/<id>/card" */
     volatile bool card_done;
     volatile bool card_too_long;
-    volatile int card_too_long_len;
     /* Editable-config sets (single-chunk key/value pairs). */
     mqtt_set_kv_t *sets;
     int sets_cap;

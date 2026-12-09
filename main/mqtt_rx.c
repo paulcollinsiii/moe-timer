@@ -123,9 +123,7 @@ mqtt_rx_result_t mqtt_rx_on_data(mqtt_rx_t *rx, const char *topic, int topic_len
     }
     if (topic_is(topic, topic_len, rx->card_topic)) {
         if (total_len >= rx->card_cap) {
-            /* Payload before flag, for the reason spelled out above. */
-            rx->card_too_long_len = total_len;
-            rx->card_too_long = true;
+            rx->card_too_long = true; /* the card has no ack: the flag is all anything reads */
             return MQTT_RX_CARD_TOO_LONG;
         }
         if (!chunk_within_payload(offset, data_len, total_len))

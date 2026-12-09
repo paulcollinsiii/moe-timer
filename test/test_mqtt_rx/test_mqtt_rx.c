@@ -165,7 +165,6 @@ void test_card_over_512_refused(void) {
                       feed(CARD_TOPIC, big, ALARM_CARD_JSON_MAX + 1, 0, ALARM_CARD_JSON_MAX + 1));
     TEST_ASSERT_FALSE(s_rx.card_done);
     TEST_ASSERT_TRUE(s_rx.card_too_long);
-    TEST_ASSERT_EQUAL_INT(ALARM_CARD_JSON_MAX + 1, s_rx.card_too_long_len);
 }
 
 void test_card_route_is_by_topic_content_and_inert_when_unset(void) {

@@ -83,7 +83,6 @@ static const uint8_t alarm_rle[] = {
     66, 6, 101, 6, 68, 6, 102, 3, 70, 3, 105, 1, 72, 1, 52,
 };
 // clang-format on
-// clang-format on
 
 const sprite_t SPRITE_ALARM = {180, 108, alarm_rle, 1247};
 
@@ -113,7 +112,6 @@ static const uint8_t bedtime_rle[] = {
     100, 8, 15, 8, 100, 8, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0,
     179,
 };
-// clang-format on
 // clang-format on
 
 const sprite_t SPRITE_BEDTIME = {131, 105, bedtime_rle, 305};
@@ -150,7 +148,6 @@ static const uint8_t break_rle[] = {
     2, 2, 4, 28, 26, 32, 2, 30, 30, 32, 2, 30, 36, 26, 2, 24,
     42, 26, 2, 24, 52, 16, 2, 14, 62, 16, 2, 14, 218,
 };
-// clang-format on
 // clang-format on
 
 const sprite_t SPRITE_BREAK = {94, 106, break_rle, 413};
@@ -211,7 +208,6 @@ static const uint8_t charge_rle[] = {
     104, 13, 21, 13, 107, 13, 21, 13, 107, 13, 21, 13, 107, 13, 21, 13,
     107, 13, 21, 13, 233,
 };
-// clang-format on
 // clang-format on
 
 const sprite_t SPRITE_CHARGE = {154, 124, charge_rle, 789};
@@ -285,7 +281,6 @@ static const uint8_t timesup_rle[] = {
     56, 5, 121, 5, 56, 6, 119, 6, 32,
 };
 // clang-format on
-// clang-format on
 
 const sprite_t SPRITE_TIMESUP = {187, 126, timesup_rle, 985};
 
@@ -303,7 +298,6 @@ static const uint8_t wx_rle[] = {
     23, 1, 22, 3, 46, 1, 35, 2, 46, 2, 46, 2, 46, 2, 46, 2,
     255, 0, 7,
 };
-// clang-format on
 // clang-format on
 
 const sprite_t SPRITE_WX = {48, 48, wx_rle, 115};
@@ -323,7 +317,6 @@ static const uint8_t wx_1_rle[] = {
     26, 3, 17, 3, 23, 4, 19, 28, 22, 25, 151,
 };
 // clang-format on
-// clang-format on
 
 static const sprite_t SPRITE_WX_VARIANT_1 = {48, 48, wx_1_rle, 171};
 
@@ -338,7 +331,6 @@ static const uint8_t wx_2_rle[] = {
     12, 3, 30, 2, 14, 3, 28, 3, 15, 4, 24, 4, 17, 29, 21, 26,
     255, 0, 42,
 };
-// clang-format on
 // clang-format on
 
 static const sprite_t SPRITE_WX_VARIANT_2 = {48, 48, wx_2_rle, 115};
@@ -358,7 +350,6 @@ static const uint8_t wx_3_rle[] = {
     8, 2, 8, 2, 206,
 };
 // clang-format on
-// clang-format on
 
 static const sprite_t SPRITE_WX_VARIANT_3 = {48, 48, wx_3_rle, 165};
 
@@ -375,7 +366,6 @@ static const uint8_t wx_4_rle[] = {
     17, 3, 24, 5, 15, 5, 24, 3, 17, 3, 26, 1, 9, 1, 9, 1,
     36, 3, 44, 5, 44, 3, 46, 1, 167,
 };
-// clang-format on
 // clang-format on
 
 static const sprite_t SPRITE_WX_VARIANT_4 = {48, 48, wx_4_rle, 153};
@@ -394,7 +384,6 @@ static const uint8_t wx_5_rle[] = {
     46, 1, 27,
 };
 // clang-format on
-// clang-format on
 
 static const sprite_t SPRITE_WX_VARIANT_5 = {48, 48, wx_5_rle, 147};
 
@@ -410,7 +399,6 @@ static const uint8_t wx_6_rle[] = {
     153, 35, 13, 35, 13, 35, 199,
 };
 // clang-format on
-// clang-format on
 
 static const sprite_t SPRITE_WX_VARIANT_6 = {48, 48, wx_6_rle, 119};
 
@@ -422,7 +410,6 @@ static const uint8_t wx_7_rle[] = {
     35, 6, 3, 4, 34, 13, 9, 29, 2, 7, 10, 28, 4, 5, 11, 27,
     255, 0, 255, 0, 81,
 };
-// clang-format on
 // clang-format on
 
 static const sprite_t SPRITE_WX_VARIANT_7 = {48, 48, wx_7_rle, 69};

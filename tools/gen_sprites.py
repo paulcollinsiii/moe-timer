@@ -273,7 +273,6 @@ def render(sprites, src="tools/sprites", c_src=None):
             for k in range(0, len(rle), BYTES_PER_LINE):
                 c.append("    " + ", ".join(str(b) for b in rle[k : k + BYTES_PER_LINE]) + ",\n")
             c.append("};\n")
-            c.append("// clang-format on\n")
             c.append("// clang-format on\n\n")
             if n == 0:
                 c.append("const sprite_t SPRITE_%s = {%d, %d, %s_rle, %d};\n" % (up, w, h, stem, len(rle)))

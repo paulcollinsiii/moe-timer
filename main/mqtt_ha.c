@@ -830,7 +830,12 @@ static int apply_incoming(esp_mqtt_client_handle_t client, const stats_snapshot_
        Unchanged, and worth saying plainly: a topic with NO retained message
        at all never settles, so a device whose broker holds neither document
        still pays the full RETAINED_RX_TIMEOUT_MS. That is the existing
-       behaviour and this loop is not where it gets fixed. */
+       behaviour and this loop is not where it gets fixed.
+
+       Waiting for the card therefore costs nothing new: the cmd topic normally
+       holds no retained message (the device clears a command once applied), so
+       it never settles and the 1500 ms timeout was already paid on a normal
+       window. The card settles inside that same wait, or at its end. */
     while (!((s_rx.config_done || s_rx.config_too_long) && (s_rx.cmd_done || s_rx.cmd_too_long) &&
              (s_rx.card_done || s_rx.card_too_long)) &&
            cfg_wait < RETAINED_RX_TIMEOUT_MS) {

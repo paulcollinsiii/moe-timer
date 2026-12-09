@@ -80,6 +80,10 @@ bool alarm_card_parse(const char *json, uint32_t now, alarm_card_t *out) {
     return out->title[0] != '\0' || out->n_lines != 0;
 }
 
+/* No slack for a clock step, on purpose. alarm_prewake_due() passes only at or
+   after the window's start, and the stamp is read inside the window, so a card
+   fails this only if an NTP step moved the clock back by more than the time since
+   the start. The cost is the built-in card for one morning: the harmless failure. */
 bool alarm_card_fresh(const alarm_card_t *c, uint32_t prealarm_window_start) {
     return c->received != 0 && c->received >= prealarm_window_start;
 }
