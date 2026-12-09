@@ -362,6 +362,14 @@ static void wake_flow_alarm_refresh_wake(time_t now) {
     lock_gate_bedtime_hold_for_alarm(s_alarm.phase == ALARM_PH_SNOOZED);
 }
 
+/* Queue an event about the instance being handled. Never publishes: the radio
+   must not overlap the sound, so a later window flushes the queue (the tick
+   wake's sync block opens one for a fresh queue; wake_flow_on_config_applied
+   drops what that window published). */
+static void wake_flow_alarm_event(alarm_evt_kind_t kind, time_t at) {
+    alarm_event_push(&s_alarm.evt, kind, (uint32_t)at, s_alarm.alarm_wall);
+}
+
 /* The OTA gates' alarm fact. An OTA commit reboots and a reboot zeroes RTC (the
    snooze, and last_handled_wall with it), so the gate is busy while any of these
    would be lost or rung twice:
@@ -2967,8 +2975,10 @@ static void stats_collect(stats_snapshot_t *out) {
         .charge_locked = lock_gate_charge_locked(),
         .fw_version = esp_app_get_description()->version,
         .reset_reason = wake_flow_reset_reason_str(esp_reset_reason()),
+        .next_alarm_wall = s_alarm_wake_wall, /* the marker's value: the wake's one alarm compute */
     };
     app_state_stats(&in, hal_time_now(), out);
+    out->alarm_evt = s_alarm.evt; /* a copy: the window publishes it, the join hook drops what it sent */
 }
 
 /* Collect and hand off the stats snapshot (no-op without a window). */
@@ -3377,6 +3387,9 @@ void wake_flow_note_sleep_entry(void) {
    window is what this wake sleeps to. NVS is still open here. */
 void wake_flow_on_config_applied(void) {
     config_cache_invalidate();
+    /* The window just joined: drop the alarm events it published (0 when it
+       never reached the broker, so they stay queued for the next one). */
+    alarm_event_consume(&s_alarm.evt, (unsigned)mqtt_ha_take_alarm_events_sent());
     wake_flow_alarm_refresh_wake((time_t)hal_time_now());
 }
 
@@ -3713,11 +3726,20 @@ static void wake_flow_alarm_step(time_t *now) {
         .led_rgb = s_alarm_cfg.led_rgb,
         .led_pct = s_alarm_cfg.led_pct,
     };
+    wake_flow_alarm_event(ALARM_EVT_RINGING, *now);
     const alarm_ring_result_t result = alert_run_alarm(s_alarm.tone, (uint32_t)s_alarm_cfg.ring_min * 60000u, &look);
     /* A FRESH clock: the ring took time, and measuring the snooze from before it
        would shorten a 9-minute snooze by the length of the ring. */
     *now = hal_time_now();
-    if (alarm_ring_after(&s_alarm, &s_alarm_cfg, *now, result) == ALARM_OUT_SNOOZED) {
+    const alarm_outcome_t outcome = alarm_ring_after(&s_alarm, &s_alarm_cfg, *now, result);
+    /* After the sound stopped: queued here, flushed by a window below (a
+       dismissal or a miss, the same wake) or by the next minute wake (a snooze,
+       which sleeps at once). */
+    wake_flow_alarm_event(outcome == ALARM_OUT_SNOOZED  ? ALARM_EVT_SNOOZED
+                          : outcome == ALARM_OUT_MISSED ? ALARM_EVT_MISSED
+                                                        : ALARM_EVT_DISMISSED,
+                          *now);
+    if (outcome == ALARM_OUT_SNOOZED) {
         wake_flow_alarm_refresh_wake(*now); /* the sleep below plans around the snooze end */
         /* The dismiss path leaves a timer that ran out for the tick to expire
            (folded into this ring), but the snooze sleeps now: expire it here,
@@ -3739,6 +3761,7 @@ static void wake_flow_alarm_step(time_t *now) {
 static button_id_t wake_flow_alarm_d_dismisses(button_id_t btn) {
     if (btn != BTN_D || s_alarm.phase != ALARM_PH_SNOOZED)
         return btn;
+    wake_flow_alarm_event(ALARM_EVT_DISMISSED, hal_time_now());
     alarm_ring_dismiss_snoozed(&s_alarm);
     /* s_alarm_on_glass stays as the snooze left it: set while the snoozed screen
        is on the glass, and clear after a reboot, whose panel repaints in full. */
@@ -3779,8 +3802,11 @@ void wake_flow_handle_timer_tick(void) {
     wake_flow_break_end();
 
     bool synced_this_wake = false;
+    /* A queued alarm event also asks for a window while it is fresh (a ring's
+       own outcome, or the one a snooze left for this minute wake). */
     if (wake_policy_sync_due(timer_get_state(), timer_needs_ntp_sync(now), now, timer_last_ntp_sync(),
-                             IDLE_SYNC_INTERVAL_SEC)) {
+                             IDLE_SYNC_INTERVAL_SEC) ||
+        alarm_event_flush_due(&s_alarm.evt, (uint32_t)now)) {
         net_apply_try_window();
         now = hal_time_now();
         synced_this_wake = true;

@@ -3,6 +3,7 @@
 #include <unity.h>
 
 /* Single-TU compilation */
+#include "../../main/alarm_event.c" /* the event names the builder and the event entity share */
 #include "../../main/stats_json.c"
 
 void setUp(void) {}
@@ -55,7 +56,7 @@ void test_stat_payload_exact(void) {
         "\"chores_left\":0,\"chores_done\":0,\"chore_ack\":[0,0,0],\"cfg_warn\":\"OK\","
         "\"ota_result\":\"\",\"ota_target\":\"\",\"ota_fails\":0,\"ota_dl_ms\":0,"
         "\"panics\":0,\"pphase\":\"\",\"pup_s\":0,\"pheap\":0,\"pstk_main\":0,\"pstk_net\":0,"
-        "\"heap\":0,\"heap_min\":0,\"stk_main\":0,\"stk_net\":0,\"nvs_free\":0}",
+        "\"heap\":0,\"heap_min\":0,\"stk_main\":0,\"stk_net\":0,\"nvs_free\":0,\"next_alarm\":0}",
         buf);
     TEST_ASSERT_EQUAL_INT((int)strlen(buf), n);
 }
@@ -300,10 +301,10 @@ void test_discovery_entity_table_is_populated(void) {
        panic_stack_main, panic_stack_net,
        heap_free, heap_min, stack_main, stack_net, nvs_free,
        chores_left, chores_done, config_warning, screen_used_day,
-       day_chores
+       day_chores, next_alarm, alarm (the event entity)
        + per extra slot: completions, day_runs, remaining, limit
        + per possible chore: chore_N */
-    TEST_ASSERT_EQUAL_INT(33 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
+    TEST_ASSERT_EQUAL_INT(35 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
 }
 
 /* THE BUMP, pinned to the table it describes.
@@ -319,8 +320,11 @@ void test_discovery_entity_table_is_populated(void) {
 void test_discovery_schema_version_moves_with_the_entity_table(void) {
     int count = 0;
     (void)stats_json_entities(&count);
-    TEST_ASSERT_EQUAL_INT(33 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
-    /* v24: count unchanged, cause outside ENTITIES — BUG-13's cmd_tpl on
+    TEST_ASSERT_EQUAL_INT(35 + 4 * TIMER_EXTRA_SLOTS + CHORE_MAX, count);
+    /* v29: + next_alarm (timestamp sensor) and alarm (the MQTT event entity),
+       the two ENTITIES rows the count moved for.
+
+       v24: count unchanged, cause outside ENTITIES — BUG-13's cmd_tpl on
        the ha_config registry's text controls (a changed payload on
        existing config rows; test_ha_config's joint pin records it).
 
@@ -350,7 +354,7 @@ void test_discovery_schema_version_moves_with_the_entity_table(void) {
        test_ha_config. */
     /* v28: + the twelve alarm ramp ha_config REGISTRY rows; ENTITIES unchanged.
        v27: + the sixteen alarm ha_config REGISTRY rows; ENTITIES unchanged. */
-    TEST_ASSERT_EQUAL_INT(28, STATS_JSON_DISC_SCHEMA_VER);
+    TEST_ASSERT_EQUAL_INT(29, STATS_JSON_DISC_SCHEMA_VER);
 }
 
 /* ---- the OTA leg of the stat payload ---- */
@@ -411,7 +415,114 @@ void test_stat_payload_null_ota_is_safe(void) {
     /* And the diagnostics leg. An empty pphase is the "no breadcrumb on
        file" reading, which is exactly what a NULL leg means. */
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"panics\":0,\"pphase\":\"\",\"pup_s\":0,\"pheap\":0"));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "\"nvs_free\":0}"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"nvs_free\":0,\"next_alarm\":0}"));
+}
+
+/* ---- the alarm clock's leg: next alarm, and the event on its own topic ---- */
+
+static const ha_entity_t *find_entity(const char *key); /* defined with the discovery cases below */
+
+void test_stat_payload_carries_the_next_alarm_epoch(void) {
+    char buf[STATS_JSON_PAYLOAD_MAX];
+    stats_snapshot_t s = base_snapshot();
+    s.next_alarm_wall = 1800000000u;
+    stats_json_stat(buf, sizeof(buf), &s, &NO_OTA, &NO_DIAG);
+    TEST_ASSERT_NOT_NULL(strstr(buf, ",\"next_alarm\":1800000000}"));
+}
+
+void test_alarm_event_json(void) {
+    char buf[96];
+    const alarm_evt_t e = {.at = 1800000012u, .alarm = 1800000000u, .kind = ALARM_EVT_RINGING};
+    const int n = stats_json_alarm_event(buf, sizeof(buf), &e);
+    TEST_ASSERT_EQUAL_STRING("{\"state\":\"ringing\",\"at\":1800000012,\"alarm\":1800000000}", buf);
+    TEST_ASSERT_EQUAL_INT((int)strlen(buf), n);
+}
+
+void test_alarm_event_json_names_every_kind(void) {
+    char buf[96];
+    for (int k = 0; k < ALARM_EVT_COUNT; k++) {
+        const alarm_evt_t e = {.at = 5, .alarm = 6, .kind = (uint8_t)k};
+        TEST_ASSERT_GREATER_THAN_INT(0, stats_json_alarm_event(buf, sizeof(buf), &e));
+        char want[40];
+        snprintf(want, sizeof(want), "{\"state\":\"%s\",", alarm_event_name((alarm_evt_kind_t)k));
+        TEST_ASSERT_EQUAL_INT(0, strncmp(buf, want, strlen(want)));
+    }
+}
+
+/* A kind this build does not know (a queue the guard let through) writes
+   nothing, so mqtt_ha.c has nothing to publish: no state is better than a
+   made-up one on a retained topic. */
+void test_alarm_event_json_unknown_kind_is_empty(void) {
+    char buf[96] = "x";
+    const alarm_evt_t e = {.at = 5, .alarm = 6, .kind = 99};
+    TEST_ASSERT_EQUAL_INT(0, stats_json_alarm_event(buf, sizeof(buf), &e));
+    TEST_ASSERT_EQUAL_STRING("", buf);
+}
+
+/* The widest event line (every field at its u32 maximum, the longest state)
+   against the buffer mqtt_ha.c builds it in (the shared payload buffer). */
+void test_alarm_event_json_worst_case_fits_the_publish_buffer(void) {
+    char buf[STATS_JSON_PAYLOAD_MAX];
+    const alarm_evt_t e = {.at = 4294967295u, .alarm = 4294967295u, .kind = ALARM_EVT_DISMISSED};
+    const int n = stats_json_alarm_event(buf, sizeof(buf), &e);
+    printf("alarm event worst case %d of %d B\n", n, (int)sizeof(buf));
+    TEST_ASSERT_TRUE(n > 0 && n < 96);
+}
+
+void test_next_alarm_sensor_zero_is_unknown(void) {
+    const ha_entity_t *e = find_entity("next_alarm");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_EQUAL_STRING("sensor", e->component);
+    TEST_ASSERT_EQUAL_STRING("timestamp", e->dev_class);
+    TEST_ASSERT_EQUAL_STRING("stat", e->topic_suffix);
+    /* 0 means no alarm armed. HA's MQTT sensor reads a rendered "None" as no
+       value (the state goes unknown); an empty render would keep the old one. */
+    TEST_ASSERT_NOT_NULL(strstr(e->tpl, "value_json.next_alarm"));
+    TEST_ASSERT_NOT_NULL(strstr(e->tpl, "'None'"));
+    TEST_ASSERT_NULL(e->unit);
+    TEST_ASSERT_NULL(e->state_class); /* a timestamp may not declare one */
+    char buf[STATS_JSON_PAYLOAD_MAX];
+    stats_json_discovery(buf, sizeof(buf), "magtag-a1b2c3", "Magtag", "fw", e);
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"dev_cla\":\"timestamp\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"stat_t\":\"magtag/magtag-a1b2c3/stat\""));
+}
+
+void test_alarm_event_entity_discovery(void) {
+    const ha_entity_t *e = find_entity("alarm");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_EQUAL_STRING("event", e->component);
+    TEST_ASSERT_EQUAL_STRING("alarm", e->topic_suffix);
+    char buf[STATS_JSON_PAYLOAD_MAX], topic[128];
+    const int n = stats_json_discovery(buf, sizeof(buf), "magtag-a1b2c3", "Magtag", "fw", e);
+    TEST_ASSERT_LESS_THAN_INT((int)sizeof(buf), n);
+    stats_json_discovery_topic(topic, sizeof(topic), "magtag-a1b2c3", e);
+    TEST_ASSERT_EQUAL_STRING("homeassistant/event/magtag-a1b2c3_alarm/config", topic);
+    /* The retained alarm topic IS the event stream: the template turns its
+       "state" into the event type, so one publish serves both. */
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"stat_t\":\"magtag/magtag-a1b2c3/alarm\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"def_ent_id\":\"event.magtag-a1b2c3_alarm\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "value_json.state"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"evt_typ\":[\"pre_alarm\",\"ringing\",\"snoozed\",\"dismissed\",\"missed\"]"));
+    /* The payload must be valid JSON as published: no raw quote left inside
+       the template string (a double quote there would end it early). */
+    const char *vt = strstr(buf, "\"val_tpl\":\"");
+    TEST_ASSERT_NOT_NULL(vt);
+    vt += strlen("\"val_tpl\":\"");
+    const char *end = strchr(vt, '"');
+    TEST_ASSERT_NOT_NULL(end);
+    TEST_ASSERT_NULL(memchr(vt, '\\', (size_t)(end - vt)));
+}
+
+/* No other row may sprout an evt_typ: it belongs to the event component. */
+void test_only_the_event_row_declares_event_types(void) {
+    int count = 0;
+    const ha_entity_t *ents = stats_json_entities(&count);
+    char buf[STATS_JSON_PAYLOAD_MAX];
+    for (int i = 0; i < count; i++) {
+        stats_json_discovery(buf, sizeof(buf), "magtag-a1b2c3", "Magtag", "fw", &ents[i]);
+        const bool has = strstr(buf, "\"evt_typ\"") != NULL;
+        TEST_ASSERT_EQUAL_MESSAGE(strcmp(ents[i].component, "event") == 0, has, ents[i].key);
+    }
 }
 
 /* Reason codes and version strings come off flash, and NVS bytes are not
@@ -482,6 +593,7 @@ void test_stat_payload_worst_case_fits_the_publish_buffer(void) {
     s.chores_done = 255;
     s.chore_acked = 0xFF;
     s.chore_free_bad = 0xFF;
+    s.next_alarm_wall = 4294967295u;
 
     ota_stat_t ota = {.fails = 65535, .dl_ms = 4294967295u};
     memset(ota.result, '\\', sizeof(ota.result) - 1);
@@ -594,8 +706,9 @@ void test_stat_payload_carries_the_panic_fields(void) {
     stats_json_stat(buf, sizeof(buf), &s, &NO_OTA, &d);
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"panics\":7,\"pphase\":\"RENDER+OTA_CHECK\",\"pup_s\":41,\"pheap\":21000"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"pstk_main\":3500,\"pstk_net\":1200"));
-    TEST_ASSERT_NOT_NULL(
-        strstr(buf, "\"heap\":88000,\"heap_min\":60000,\"stk_main\":4000,\"stk_net\":2100,\"nvs_free\":190}"));
+    TEST_ASSERT_NOT_NULL(strstr(
+        buf,
+        "\"heap\":88000,\"heap_min\":60000,\"stk_main\":4000,\"stk_net\":2100,\"nvs_free\":190,\"next_alarm\":0}"));
 }
 
 /* The phase label is produced by panic_diag.c from a fixed literal map,
@@ -1646,6 +1759,14 @@ int main(void) {
     RUN_TEST(test_stat_payload_ota_fields_track_the_argument);
     RUN_TEST(test_stat_payload_ota_duration_survives_a_long_download);
     RUN_TEST(test_stat_payload_null_ota_is_safe);
+    RUN_TEST(test_stat_payload_carries_the_next_alarm_epoch);
+    RUN_TEST(test_alarm_event_json);
+    RUN_TEST(test_alarm_event_json_names_every_kind);
+    RUN_TEST(test_alarm_event_json_unknown_kind_is_empty);
+    RUN_TEST(test_alarm_event_json_worst_case_fits_the_publish_buffer);
+    RUN_TEST(test_next_alarm_sensor_zero_is_unknown);
+    RUN_TEST(test_alarm_event_entity_discovery);
+    RUN_TEST(test_only_the_event_row_declares_event_types);
     RUN_TEST(test_stat_payload_escapes_the_ota_strings);
     RUN_TEST(test_stat_payload_worst_case_fits_the_publish_buffer);
     RUN_TEST(test_ota_entities_never_expire);

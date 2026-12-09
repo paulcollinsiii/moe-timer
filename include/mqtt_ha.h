@@ -43,6 +43,12 @@ bool mqtt_ha_locate_pending(void);
 bool mqtt_ha_take_bonus_target(int32_t *target_sec); /* set/screen_bonus */
 bool mqtt_ha_take_grant(int *slot, int32_t *sec);    /* cmd grant */
 
+/* How many of the snapshot's queued alarm events (oldest first) the window
+   just published and saw acknowledged, consume-once; 0 when the broker was
+   never reached or the drain fell short. The orchestrator drops that many
+   from its queue after joining the window task. */
+int mqtt_ha_take_alarm_events_sent(void);
+
 /* At day rollover, clear the retained "Screen bonus today" target next
    window so the bonus doesn't repeat on the new day. */
 void mqtt_ha_queue_bonus_clear(void);

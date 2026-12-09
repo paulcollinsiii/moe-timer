@@ -177,6 +177,21 @@ static mqtt_rx_t s_rx; /* routing/reassembly context; buffers point into s_mem *
 static bool s_locate_pending;      /* set when a locate command applied; main.c consumes */
 static bool s_bonus_clear_pending; /* rollover: clear the retained bonus target next window */
 
+/* The snapshot's queued alarm events are published oldest first, so the
+   retained topic ends on the newest. _handled counts the leading events this
+   window dealt with (published, or dropped for a kind no entity knows, which
+   would otherwise block the queue's head for ever); only a full drain promotes
+   it to _sent, which the orchestrator reads after the join and drops that many
+   from its queue. A window that fails leaves them queued for the next. */
+static int s_alarm_events_handled;
+static int s_alarm_events_sent;
+
+int mqtt_ha_take_alarm_events_sent(void) {
+    const int n = s_alarm_events_sent;
+    s_alarm_events_sent = 0;
+    return n;
+}
+
 void mqtt_ha_queue_bonus_clear(void) {
     s_bonus_clear_pending = true;
 }
@@ -743,6 +758,20 @@ static int publish_states(esp_mqtt_client_handle_t client, const stats_snapshot_
         ESP_LOGW(TAG, "stat payload truncated (%d >= %d), not published", stat_n, cap);
     }
 
+    /* The queued alarm events, one retained message each on magtag/<id>/alarm
+       (the topic the event entity reads). Stops at the first that does not
+       enqueue, so the ones after it stay queued in order. */
+    mqtt_topic(s_mem->topic, sizeof(s_mem->topic), device_id(), "alarm");
+    const unsigned queued = (snap->alarm_evt.n < ALARM_EVT_QUEUE_DEPTH) ? snap->alarm_evt.n : ALARM_EVT_QUEUE_DEPTH;
+    for (unsigned i = 0; i < queued; i++) {
+        if (stats_json_alarm_event(s_mem->payload, sizeof(s_mem->payload), &snap->alarm_evt.ev[i]) > 0) {
+            if (publish(client, s_mem->topic, s_mem->payload, 1) == 0)
+                break;
+            published++;
+        }
+        s_alarm_events_handled++;
+    }
+
     if (s_summary.pending) {
         mqtt_topic(s_mem->topic, sizeof(s_mem->topic), device_id(), "summary");
         if (stats_json_summary(s_mem->payload, sizeof(s_mem->payload), s_summary.date, s_summary.used_s,
@@ -893,6 +922,8 @@ void mqtt_ha_window(const stats_snapshot_t *snap) {
     if (s_eg == NULL)
         goto out_mem;
     s_pub_acks = 0;
+    s_alarm_events_handled = 0;
+    s_alarm_events_sent = 0;
 
     /* buffer.size is SET, not defaulted, and this is load-bearing.
        esp-mqtt's default receive buffer is 1024 B (mqtt_config.h
@@ -956,6 +987,7 @@ void mqtt_ha_window(const stats_snapshot_t *snap) {
     /* Drain: wait for the QoS-1 acks so the disconnect doesn't drop them */
     if (drain_acks(published, PUBLISH_DRAIN_TIMEOUT_MS)) {
         s_summary.pending = false;
+        s_alarm_events_sent = s_alarm_events_handled;
         if (fresh_discovery) {
             hal_nvs_write_u16(NVS_KEY_DISC_VER, DISC_SCHEMA_VER);
             hal_nvs_write_u16(NVS_KEY_DISC_NAME, dev_hash);

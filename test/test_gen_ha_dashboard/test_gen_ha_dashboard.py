@@ -401,6 +401,7 @@ sections:
             - binary_sensor.magtag_1a0a5c_chore_2
             - binary_sensor.magtag_1a0a5c_chore_3
             - binary_sensor.magtag_1a0a5c_screen_break
+            - event.magtag_1a0a5c_alarm
             - number.magtag_1a0a5c_alarm_hol_ramp
             - number.magtag_1a0a5c_alarm_hol_time
             - number.magtag_1a0a5c_alarm_hol_vol_max
@@ -474,6 +475,7 @@ sections:
             - sensor.magtag_1a0a5c_limit_2
             - sensor.magtag_1a0a5c_limit_3
             - sensor.magtag_1a0a5c_limit_4
+            - sensor.magtag_1a0a5c_next_alarm
             - sensor.magtag_1a0a5c_nvs_free
             - sensor.magtag_1a0a5c_ota_dl_ms
             - sensor.magtag_1a0a5c_ota_fails
@@ -623,7 +625,7 @@ static const cfg_field_t FIELDS[] = {
         stats = read("main/stats_json.c")
         ents = stats[stats.index("ENTITIES[] = {"):]
         ents = ents[:ents.index("\n};")]
-        n_stats = len(re.findall(r'^\s*\{"(?:sensor|binary_sensor)"', ents, re.M))
+        n_stats = len(re.findall(r'^\s*\{"(?:sensor|binary_sensor|event)"', ents, re.M))
         cfg = read("main/ha_config.c")
         flds = cfg[cfg.index("cfg_field_t FIELDS[] = {"):]
         flds = flds[:flds.index("\n};")]
@@ -716,7 +718,7 @@ class TestCoverage(unittest.TestCase):
 
     def test_left_out_is_exactly_the_owners_list(self):
         self.assertEqual(set(g.LEFT_OUT), {f"limit_{n}" for n in g.SLOTS} | {f"chore_{n}" for n in g.CHORES}
-                         | {"screen_used_day", "day_chores"} | set(g.ALARM_KEYS))
+                         | {"screen_used_day", "day_chores", "next_alarm", "alarm"} | set(g.ALARM_KEYS))
         # the alarm controls are exactly the firmware's CFG_GROUP_ALARM registry
         # rows, read the way the generator reads a row (its key is the first
         # argument, its group the last), not by a loose name match

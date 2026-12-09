@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "alarm_event.h"     /* alarm_evt_t, the event names */
 #include "chores.h"          /* CHORE_NAME_MAX / CHORE_NAME_BUF — the chore_N display names */
 #include "config_validate.h" /* CFG_BOUND_OTA_* — the stored OTA widths */
 #include "timer.h"           /* TIMER_EXTRA_SLOTS */
@@ -85,6 +86,14 @@ typedef struct stats_snapshot {
        because the snapshot is the one thing the MQTT phase waits for,
        so it is exactly as current as the day the finish will apply to. */
     bool no_clock;
+    /* The alarm clock. next_alarm_wall: the earliest upcoming ring (a snooze
+       end while snoozed), epoch, 0 = none armed; published as "next_alarm".
+       alarm_evt: the events queued since the last window that published them
+       (a COPY of the RTC queue, oldest first). The window publishes each on the
+       alarm topic and mqtt_ha_take_alarm_events_sent() tells the wake flow how
+       many to drop, so a window that fails loses none. */
+    uint32_t next_alarm_wall;
+    alarm_evt_queue_t alarm_evt;
 } stats_snapshot_t;
 
 /* The OTA leg of the stat payload, and the reason it is a SEPARATE
@@ -187,6 +196,13 @@ typedef struct {
 } act_state_t;
 
 int stats_json_act(char *buf, size_t len, const act_state_t *a);
+
+/* One alarm event, for the retained magtag/<id>/alarm topic:
+   {"state":"<name>","at":<epoch>,"alarm":<epoch>}. The MQTT event entity reads
+   the same topic (its template turns "state" into the event type), so there
+   is one publish for both. A kind this build does not know writes nothing and
+   returns 0. */
+int stats_json_alarm_event(char *buf, size_t len, const alarm_evt_t *e);
 
 /* The finished day, retained on magtag/<id>/summary:
    {"date":..,"screen_used_s":..,"completions":[..],"chores_done":N,"chores":M}.
@@ -421,8 +437,16 @@ typedef struct {
         melodies extend the option list of every tone select (tone_expiry,
         tone_break, tone_bed and the four alarm tones), a changed discovery
         payload. Until a device republishes at v28, HA does not know the
-        controls exist and offers the old tone list. */
-#define STATS_JSON_DISC_SCHEMA_VER 28
+        controls exist and offers the old tone list.
+
+   v29: + the alarm clock's two read-only entities, ENTITIES rows 33 -> 35:
+        next_alarm (a timestamp sensor on the stat topic; the stat payload
+        gains "next_alarm", an epoch, 0 = none, which the template renders as
+        "None" so HA shows unknown) and alarm (an MQTT event entity on the
+        retained magtag/<id>/alarm topic, event types pre_alarm, ringing,
+        snoozed, dismissed, missed). Until a device republishes at v29, HA
+        does not know either exists. */
+#define STATS_JSON_DISC_SCHEMA_VER 29
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).
    Named here because stats_json_stat is what can outgrow it, and a stat

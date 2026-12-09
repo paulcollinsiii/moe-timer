@@ -270,6 +270,7 @@ void app_state_stats(const app_state_in_t *in, time_t now, stats_snapshot_t *out
     out->fw = in->fw_version;
     out->screen_bonus_applied_s = timer_screen_bonus_applied();
     out->reset_reason = in->reset_reason;
+    out->next_alarm_wall = in->next_alarm_wall; /* the marker's value: one compute, two readers */
 
     /* ---- the chore checklist, read-only (design 1.4) ------------------
        The same three reads app_state_display() makes for the panel's chore

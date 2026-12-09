@@ -1,6 +1,7 @@
 #include <string.h>
 #include <unity.h>
 
+#include "../../main/alarm_event.c"
 #include "../../main/alarm_ring.c"
 
 #define T0 1800000000u /* an arbitrary alarm instance */
@@ -269,19 +270,23 @@ void test_guard_zeroes_wrong_version(void) {
     st.phase = ALARM_PH_SNOOZED;
     st.ring_at = 5;
     st.last_handled_wall = 9;
+    alarm_event_push(&st.evt, ALARM_EVT_RINGING, 7, 8);
     alarm_ring_guard(&st);
     TEST_ASSERT_EQUAL_UINT8(ALARM_RTC_VERSION, st.version);
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
     TEST_ASSERT_EQUAL_UINT32(0, st.ring_at);
     TEST_ASSERT_EQUAL_UINT32(0, st.last_handled_wall);
+    TEST_ASSERT_EQUAL_UINT8(0, st.evt.n); /* a foreign image's queue is not ours to publish */
 }
 
 void test_guard_keeps_current_version(void) {
     st.phase = ALARM_PH_SNOOZED;
     st.ring_at = 5;
+    alarm_event_push(&st.evt, ALARM_EVT_SNOOZED, 7, 8);
     alarm_ring_guard(&st);
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_SNOOZED, st.phase);
     TEST_ASSERT_EQUAL_UINT32(5, st.ring_at);
+    TEST_ASSERT_EQUAL_UINT8(1, st.evt.n);
 }
 
 void test_consumed_override_only_for_its_instance(void) {

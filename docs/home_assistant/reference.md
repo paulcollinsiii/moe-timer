@@ -17,6 +17,7 @@ address in hex (for example `magtag-1a0a5c`).
 | `magtag/<id>/cfg` | device → HA | yes | The global settings' current values, every window. The controls show it. |
 | `magtag/<id>/cfg_timer` | device → HA | yes | The timer settings' current values, every window. |
 | `magtag/<id>/cfg_alarm` | device → HA | yes | The alarm settings' current values, every window. The thirty alarm controls show it. |
+| `magtag/<id>/alarm` | device → HA | yes | The latest alarm event, `{"state","at","alarm"}` (epochs), one message per event, oldest first. The Alarm event entity reads it. |
 | `magtag/<id>/act` | device → HA | yes | Screen adjust and Find my timer state. |
 | `magtag/<id>/config_ack` | device → HA | yes | The result of the last bulk document applied ([Troubleshooting](troubleshooting.md#a-document-did-not-take)). |
 | `magtag/<id>/event` | device → HA | no | The result of a raw command. |
@@ -93,6 +94,8 @@ override is used, and 0 means none.
 | `completions_N` | `<timer>` runs | Each extra timer's completed runs today. |
 | `chores_done` | Chores done | Chores ticked today. Has long-term statistics. |
 | `config_warning` | Config warning | `OK`, or the day types whose chore-free pair is broken. See [Chores](#chores). |
+| `next_alarm` | Next alarm | The earliest upcoming ring (a snooze end while snoozed) as a timestamp; unknown when no alarm is armed. |
+| `alarm` (an event entity) | Alarm | Fires `pre_alarm`, `ringing`, `snoozed`, `dismissed` and `missed`, for automations. The device queues an event while it rings and the next network window publishes it: a dismissal or a miss in the same wake, a snooze at the next minute wake. An event that cannot be published (no WiFi) stays queued (four at most, the oldest dropped) and is retried by minute wakes for ten minutes. |
 | `screen_used_day`, `day_runs_N`, `day_chores` | Screen time per day, `<timer>` runs per day, Chores done per day | The finished day's figures, from the daily summary ([Dashboard](dashboard.md#graphs-and-statistics)). |
 | `ota_target`, `ota_fails`, `ota_dl_ms` | Update target / failures / download time | The version being fetched, failed attempts at it, and the last download's duration. |
 | `battery_mv`, `light` | Battery voltage, Ambient light | Raw readings, mV. |

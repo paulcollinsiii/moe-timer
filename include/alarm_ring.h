@@ -17,11 +17,13 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "alarm_event.h"
 #include "alarm_sched.h"
 
 /* 2: the art variant left the struct (the display's art episode keeps it).
-   3: the day's volume ramp is captured beside the tone. */
-#define ALARM_RTC_VERSION 3
+   3: the day's volume ramp is captured beside the tone.
+   4: the HA event queue (alarm_event.h). */
+#define ALARM_RTC_VERSION 4
 
 typedef enum { ALARM_PH_IDLE = 0, ALARM_PH_SNOOZED } alarm_phase_t;
 
@@ -32,6 +34,7 @@ typedef struct {
     uint32_t alarm_wall;                 /* the instance being handled */
     uint32_t ring_at;                    /* SNOOZED: when to ring again */
     uint32_t last_handled_wall;          /* dismissed/missed instance: never re-fires */
+    alarm_evt_queue_t evt;               /* events not yet published to HA (a window flushes them) */
 } alarm_rtc_t;
 
 typedef enum { ALARM_RES_SNOOZE, ALARM_RES_DISMISS, ALARM_RES_TIMEOUT } alarm_ring_result_t;

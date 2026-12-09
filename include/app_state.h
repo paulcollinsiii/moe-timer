@@ -18,7 +18,8 @@ typedef struct {
     bool charge_locked;       /* stats only */
     const char *fw_version;   /* stats AND the main screen's battery row */
     const char *reset_reason; /* stats only */
-    uint32_t next_alarm_wall; /* the main screen's marker; the wake flow's one alarm compute, 0 = none */
+    uint32_t next_alarm_wall; /* the main screen's marker and the HA next-alarm sensor; the wake flow's one
+                                 alarm compute, 0 = none */
 } app_state_in_t;
 
 #ifdef __cplusplus

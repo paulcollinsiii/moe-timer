@@ -1281,6 +1281,16 @@ void mqtt_ha_queue_bonus_clear(void) {
     flow_log_push(EV_BONUS_CLEAR);
 }
 
+/* How many queued alarm events the window just joined published (consume-once,
+   as the real accessor). 0 = the broker was never reached. */
+static int flow_events_sent;
+
+int mqtt_ha_take_alarm_events_sent(void) {
+    const int n = flow_events_sent;
+    flow_events_sent = 0;
+    return n;
+}
+
 /* The rollover's own window, and the final-minute watch's sharpening
    sync. Steps the clock when a case asks, which is the whole reason `now`
    is an out-param; and can leave the timer somewhere other than RUNNING,
@@ -1879,8 +1889,10 @@ void app_state_stats(const app_state_in_t *in, time_t now, stats_snapshot_t *out
     memset(out, 0, sizeof *out);
 }
 
+static stats_snapshot_t flow_posted_snap; /* what the last post carried */
+
 void net_window_post_snapshot(const stats_snapshot_t *snap) {
-    (void)snap;
+    flow_posted_snap = *snap;
     flow_log_push(EV_STATS_POST);
     flow_stats_posts++;
 }
@@ -2209,8 +2221,9 @@ static uint32_t flow_ring_cap_ms;
 static int flow_rings;
 static int32_t flow_ring_sec; /* the clock advance across one ring */
 static alarm_ring_result_t flow_ring_result;
-static uint32_t flow_ring_wall; /* s_alarm.alarm_wall as the ring began: the CAPTURED instance */
-static uint8_t flow_ring_phase; /* s_alarm.phase as the ring began */
+static uint32_t flow_ring_wall;            /* s_alarm.alarm_wall as the ring began: the CAPTURED instance */
+static uint8_t flow_ring_phase;            /* s_alarm.phase as the ring began */
+static uint8_t flow_events_queued_at_ring; /* s_alarm.evt.n as the ring began */
 
 static alarm_look_t flow_ring_look; /* the volume ramp and lights the ring was handed */
 
@@ -2261,6 +2274,7 @@ day_type_t schedule_get_day_type(time_t t) {
 }
 
 // clang-format off
+#include "../../main/alarm_event.c"
 #include "../../main/alarm_ring.c"
 #include "../../main/alarm_sched.c"
 #include "../../main/sprite_pick.c"
@@ -2284,6 +2298,7 @@ static alarm_ring_result_t flow_alarm_ring_hook(int tone, uint32_t cap_ms) {
     flow_ring_cap_ms = cap_ms;
     flow_ring_wall = s_alarm.alarm_wall;
     flow_ring_phase = s_alarm.phase;
+    flow_events_queued_at_ring = s_alarm.evt.n;
     if (flow_ring_sec != 0)
         mock_time_set(hal_time_now() + flow_ring_sec); /* the ring takes time, as on device */
     return flow_ring_result;
@@ -2731,6 +2746,8 @@ void setUp(void) {
     flow_window_active = false;
     flow_stats_collects = 0;
     flow_stats_posts = 0;
+    flow_events_sent = 0;
+    memset(&flow_posted_snap, 0, sizeof flow_posted_snap);
     flow_light_pct = 0;
     flow_charge_locked = false;
     flow_clock_locked = false;
@@ -15147,6 +15164,122 @@ void test_the_d_dismissal_does_not_set_the_glass_flag_itself(void) {
     TEST_ASSERT_FALSE(s_alarm_on_glass);
 }
 
+/* ---- HA alarm events (phase 3) -------------------------------------------
+   Ring-time events are QUEUED in RTC (the radio never overlaps the sound), and
+   a window flushes them: the tick wake's sync block opens one for a fresh queue,
+   and the post-join hook drops what the window published. */
+
+/* The queue as `kind` list, for readable asserts. */
+static void flow_expect_events(int n, const alarm_evt_kind_t *kinds) {
+    TEST_ASSERT_EQUAL_UINT8(n, s_alarm.evt.n);
+    for (int i = 0; i < n; i++)
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(kinds[i], s_alarm.evt.ev[i].kind, "event order");
+}
+
+void test_a_ring_queues_ringing_before_the_first_note(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    /* the ring's own mock reads the queue as it starts: ringing must already be in it */
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_RINGING, s_alarm.evt.ev[0].kind);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.evt.ev[0].alarm);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, flow_events_queued_at_ring, "ringing is queued before alert_run_alarm");
+}
+
+void test_a_snooze_queues_snoozed_and_opens_no_window(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_ring_sec = 20;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+    flow_expect_events(2, (alarm_evt_kind_t[]){ALARM_EVT_RINGING, ALARM_EVT_SNOOZED});
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45) + 20u, s_alarm.evt.ev[1].at); /* the post-ring clock */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, flow_log_count(EV_TRY_WINDOW), "the radio waits for the sound to stop");
+}
+
+void test_a_dismissal_queues_dismissed_and_the_same_wake_flushes_it(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_DISMISS;
+    TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
+    flow_expect_events(2, (alarm_evt_kind_t[]){ALARM_EVT_RINGING, ALARM_EVT_DISMISSED});
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_TRUE_MESSAGE(flow_log_at(EV_ALARM_RING) < flow_log_at(EV_TRY_WINDOW), "after the sound stops");
+}
+
+void test_a_missed_alarm_queues_missed(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm.timeouts = NVS_DEFAULT_ALARM_RERINGS; /* the re-rings are spent: this unattended ring is missed */
+    flow_ring_result = ALARM_RES_TIMEOUT;
+    flow_alarm_wake_at(flow_at(6, 54));
+    flow_expect_events(2, (alarm_evt_kind_t[]){ALARM_EVT_RINGING, ALARM_EVT_MISSED});
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW));
+}
+
+void test_a_d_press_while_snoozed_queues_dismissed(void) {
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    TEST_ASSERT_EQUAL_INT(BTN_NONE, wake_flow_alarm_d_dismisses(BTN_D));
+    flow_expect_events(1, (alarm_evt_kind_t[]){ALARM_EVT_DISMISSED});
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.evt.ev[0].alarm);
+}
+
+/* A wake that rings nothing, with nothing queued, opens no window for events. */
+void test_an_empty_queue_opens_no_window(void) {
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 30));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+}
+
+/* The snooze slept on its queue: the next minute wake flushes it. */
+void test_the_next_tick_flushes_a_fresh_queue(void) {
+    flow_alarm_weekday(645);
+    flow_ring_result = ALARM_RES_SNOOZE;
+    flow_alarm_wake_at(flow_at(6, 45));
+    flow_log_n = 0;
+    flow_alarm_wake_at(flow_at(6, 46));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_TRY_WINDOW));
+}
+
+/* ...but an event nobody could publish for ten minutes stops asking: a dead
+   WiFi must not cost a window per minute wake until the queue drains. */
+void test_a_stale_queue_does_not_ask_for_a_window(void) {
+    alarm_ring_guard(&s_alarm);
+    alarm_event_push(&s_alarm.evt, ALARM_EVT_DISMISSED, (uint32_t)flow_at(6, 45), (uint32_t)flow_at(6, 45));
+    flow_alarm_wake_at(flow_at(6, 45) + ALARM_EVT_FLUSH_FRESH_SEC + 60);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
+    TEST_ASSERT_EQUAL_UINT8(1, s_alarm.evt.n); /* still queued for the next window that does run */
+}
+
+/* The post-join hook drops exactly what the window published, oldest first. */
+void test_config_applied_consumes_the_published_events(void) {
+    time_t now = flow_at(6, 0);
+    mock_time_set(now);
+    alarm_ring_guard(&s_alarm);
+    alarm_event_push(&s_alarm.evt, ALARM_EVT_RINGING, 1, 9);
+    alarm_event_push(&s_alarm.evt, ALARM_EVT_SNOOZED, 2, 9);
+    alarm_event_push(&s_alarm.evt, ALARM_EVT_DISMISSED, 3, 9);
+    flow_events_sent = 2;
+    wake_flow_on_config_applied();
+    flow_expect_events(1, (alarm_evt_kind_t[]){ALARM_EVT_DISMISSED});
+    /* a window that never reached the broker published none, so none are dropped */
+    wake_flow_on_config_applied();
+    TEST_ASSERT_EQUAL_UINT8(1, s_alarm.evt.n);
+}
+
+/* The snapshot the window publishes from carries a COPY of the queue and the
+   marker's next-alarm figure. */
+void test_the_stats_snapshot_carries_the_queue_and_the_next_alarm(void) {
+    flow_alarm_weekday(1600);
+    time_t now = flow_at(15, 0);
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    alarm_event_push(&s_alarm.evt, ALARM_EVT_PRE_ALARM, (uint32_t)now, (uint32_t)flow_at(16, 0));
+    flow_window_active = true;
+    wake_flow_post_stats_snapshot();
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(16, 0), flow_stats_in.next_alarm_wall);
+    TEST_ASSERT_EQUAL_UINT8(1, flow_posted_snap.alarm_evt.n);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_PRE_ALARM, flow_posted_snap.alarm_evt.ev[0].kind);
+}
+
 /* BED TIME STAYS OFF WHILE THE INSTANCE IS UNHANDLED. Bed 22:00, alarm 23:30,
    snoozed: the next minute tick must not re-engage Bed Time (a repaint, a lock
    window and a buttonless sleep), or D could never dismiss. */
@@ -15560,6 +15693,16 @@ int main(void) {
     RUN_TEST(test_snooze_leaves_a_pending_override_alone);
     RUN_TEST(test_d_wake_while_snoozed_dismisses);
     RUN_TEST(test_the_d_dismissal_does_not_set_the_glass_flag_itself);
+    RUN_TEST(test_a_ring_queues_ringing_before_the_first_note);
+    RUN_TEST(test_a_snooze_queues_snoozed_and_opens_no_window);
+    RUN_TEST(test_a_dismissal_queues_dismissed_and_the_same_wake_flushes_it);
+    RUN_TEST(test_a_missed_alarm_queues_missed);
+    RUN_TEST(test_a_d_press_while_snoozed_queues_dismissed);
+    RUN_TEST(test_an_empty_queue_opens_no_window);
+    RUN_TEST(test_the_next_tick_flushes_a_fresh_queue);
+    RUN_TEST(test_a_stale_queue_does_not_ask_for_a_window);
+    RUN_TEST(test_config_applied_consumes_the_published_events);
+    RUN_TEST(test_the_stats_snapshot_carries_the_queue_and_the_next_alarm);
     RUN_TEST(test_a_snooze_under_bedtime_holds_bedtime_off_until_it_is_handled);
     RUN_TEST(test_a_dropped_snoozed_instance_lifts_the_bedtime_hold);
     RUN_TEST(test_other_buttons_while_snoozed_keep_their_meaning);

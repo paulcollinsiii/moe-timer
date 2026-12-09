@@ -104,6 +104,7 @@ add_host_test(test_sleep_plan)
 add_host_test(test_alarm_sched
     EXTRA_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/../main/config_validate.c) # config_is_hex_color
 add_host_test(test_alarm_ring)
+add_host_test(test_alarm_event)
 add_host_test(test_alarm_ramp EXTRA_LIBS m) # the LED breath is a cosine
 add_host_test(test_lock_gate)
 add_host_test(test_buttons_policy)

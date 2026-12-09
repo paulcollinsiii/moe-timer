@@ -125,11 +125,26 @@ int stats_json_stat(char *buf, size_t len, const stats_snapshot_t *s, const ota_
     pos = jcat(buf, len, pos, ",\"pstk_main\":%u,\"pstk_net\":%u",
                (unsigned)((diag != NULL) ? diag->panic_stack_main : 0),
                (unsigned)((diag != NULL) ? diag->panic_stack_net : 0));
-    pos = jcat(buf, len, pos, ",\"heap\":%lu,\"heap_min\":%lu,\"stk_main\":%u,\"stk_net\":%u,\"nvs_free\":%u}",
+    pos = jcat(buf, len, pos, ",\"heap\":%lu,\"heap_min\":%lu,\"stk_main\":%u,\"stk_net\":%u,\"nvs_free\":%u",
                (unsigned long)((diag != NULL) ? diag->heap_free : 0),
                (unsigned long)((diag != NULL) ? diag->heap_min : 0), (unsigned)((diag != NULL) ? diag->stack_main : 0),
                (unsigned)((diag != NULL) ? diag->stack_net : 0), (unsigned)((diag != NULL) ? diag->nvs_free : 0));
+    /* The alarm clock's leg, appended last as fields only ever append: the
+       earliest upcoming ring as an epoch, 0 = none armed. */
+    pos = jcat(buf, len, pos, ",\"next_alarm\":%lu}", (unsigned long)s->next_alarm_wall);
     return pos;
+}
+
+int stats_json_alarm_event(char *buf, size_t len, const alarm_evt_t *e) {
+    const char *name = alarm_event_name((alarm_evt_kind_t)e->kind);
+    if (name == NULL) {
+        if (len > 0)
+            buf[0] = '\0';
+        return 0;
+    }
+    /* The names are literals with no quote or backslash (alarm_event.c). */
+    return jcat(buf, len, 0, "{\"state\":\"%s\",\"at\":%lu,\"alarm\":%lu}", name, (unsigned long)e->at,
+                (unsigned long)e->alarm);
 }
 
 int stats_json_act(char *buf, size_t len, const act_state_t *a) {
@@ -481,6 +496,27 @@ static const ha_entity_t ENTITIES[] = {
        clear of every prefix mqtt_ha.c matches. */
     {"sensor", "config_warning", "Config warning", NULL, NULL, "{{ value_json.cfg_warn }}", "stat", 0, false, DIAG,
      NULL, NULL},
+    /* The alarm clock (v29). The next ring as a timestamp: the stat payload
+       carries an epoch, and 0 (nothing armed) renders the string "None",
+       which HA's MQTT sensor reads as no value, so the state goes unknown.
+       An empty render would leave the last value standing (the day_chores
+       note above). No state_class: HA rejects one on a timestamp. Expires
+       like the other stat-fed rows, so a dead device does not keep promising
+       an alarm. Primary, not Diagnostic: it is what a parent looks for. */
+    {"sensor", "next_alarm", "Next alarm", NULL, "timestamp",
+     "{{ as_datetime(value_json.next_alarm | int) if value_json.next_alarm | int(0) > 0 else 'None' }}", "stat",
+     STAT_EXPIRE_SEC, false, NULL, NULL, NULL},
+    /* The alarm events, as an MQTT event entity, so an HA automation can
+       trigger on them (and a parent's phone notification can be built on
+       one). It reads the retained magtag/<id>/alarm topic, whose payload is
+       {"state","at","alarm"}: the template wraps "state" as the event_type the
+       entity wants (single quotes only, because this string is pasted
+       between JSON quotes). The topic suffix is the event's own, not a stat
+       one; the event types are the alarm_event.c names and the discovery
+       builder adds them (event rows only). No expiry: an event is not a
+       reading. */
+    {"event", "alarm", "Alarm", NULL, NULL, "{{ {'event_type': value_json.state} | tojson }}", "alarm", 0, false, NULL,
+     NULL, NULL},
 };
 
 const ha_entity_t *stats_json_entities(int *count) {
@@ -591,6 +627,14 @@ int stats_json_discovery_named(char *buf, size_t len, const char *dev_id, const 
         pos = jcat(buf, len, pos, ",\"lrst_val_tpl\":\"%s\"", ent->last_reset_tpl);
     if (ent->binary)
         pos = jcat(buf, len, pos, ",\"pl_on\":\"ON\",\"pl_off\":\"OFF\"");
+    if (strcmp(ent->component, "event") == 0) {
+        /* The event entity's types are the alarm event names, from the one
+           list the queue and the payload builder use. */
+        pos = jcat(buf, len, pos, ",\"evt_typ\":[");
+        for (int k = 0; k < ALARM_EVT_COUNT; k++)
+            pos = jcat(buf, len, pos, k ? ",\"%s\"" : "\"%s\"", alarm_event_name((alarm_evt_kind_t)k));
+        pos = jcat(buf, len, pos, "]");
+    }
     if (ent->ent_cat != NULL)
         pos = jcat(buf, len, pos, ",\"ent_cat\":\"%s\"", ent->ent_cat);
     if (ent->expire_after > 0)

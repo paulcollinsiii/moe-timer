@@ -360,6 +360,19 @@ void test_next_alarm_wall_reaches_display_state(void) {
     TEST_ASSERT_EQUAL_UINT32(1785300000u, app_state_display(&in, 0, T0).next_alarm_wall);
 }
 
+/* The HA next-alarm sensor reads the same compute as the marker: the stat
+   snapshot carries it, 0 = none armed. */
+void test_next_alarm_wall_reaches_the_stats_snapshot(void) {
+    stats_snapshot_t s;
+    app_state_stats(&IN_HEALTHY, T0, &s);
+    TEST_ASSERT_EQUAL_UINT32(0, s.next_alarm_wall);
+    app_state_in_t in = IN_HEALTHY;
+    in.next_alarm_wall = 1785300000u;
+    app_state_stats(&in, T0, &s);
+    TEST_ASSERT_EQUAL_UINT32(1785300000u, s.next_alarm_wall);
+    TEST_ASSERT_EQUAL_UINT8(0, s.alarm_evt.n); /* the event copy is the wake flow's to fill */
+}
+
 void test_display_break_duration_from_nvs(void) {
     hal_nvs_write_u16("break_dur", 20);
     display_state_t st = app_state_display(&IN_HEALTHY, 0, T0);
@@ -1066,6 +1079,7 @@ int main(void) {
     RUN_TEST(test_display_charge_warn_tracks_battery_band);
     RUN_TEST(test_display_fw_version_passes_through);
     RUN_TEST(test_next_alarm_wall_reaches_display_state);
+    RUN_TEST(test_next_alarm_wall_reaches_the_stats_snapshot);
     RUN_TEST(test_display_break_duration_from_nvs);
     RUN_TEST(test_display_swap_blocked_while_running);
     RUN_TEST(test_display_reload_follows_the_timer_gate);

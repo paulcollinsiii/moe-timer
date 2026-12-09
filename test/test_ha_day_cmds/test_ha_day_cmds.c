@@ -7,6 +7,7 @@
    suite (esp-mqtt), which is why these were lifted out of it (cycle-2
    review, MINOR-3). */
 // clang-format off
+#include "../../main/alarm_event.c" /* the event names stats_json.c builds its event entity from */
 #include "../../main/stats_json.c"
 #include "../../main/ha_day_cmds.c"
 // clang-format on

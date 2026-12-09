@@ -482,6 +482,14 @@ LEFT_OUT: dict[str, str] = {
     # document or an automation; a dashboard card is the owner's call, since
     # this tab is his saved layout.
     **{k: ALARM_WHY for k in ALARM_KEYS},
+    "next_alarm": (
+        "the alarm clock's next ring (a timestamp sensor); the owner's tab has no alarm card yet, so it is "
+        "read from the device page, and the Activity Log still lists it"
+    ),
+    "alarm": (
+        "the alarm clock's event entity (pre_alarm, ringing, snoozed, dismissed, missed), there for an "
+        "automation to trigger on; the Activity Log lists each event"
+    ),
     "screen_used_day": (
         "the finished day's screen minutes (daily summary); its graph was dropped, but HA still records "
         "its statistics, so a statistics graph (change, per day) can be added by hand"
