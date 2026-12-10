@@ -327,11 +327,6 @@ void test_sleep_wakes_at_prealarm_lead(void) {
     TEST_ASSERT_EQUAL_UINT32(T0 - 600, alarm_ring_plan_wall(&st, T0, 10, T0 - 3600));
 }
 
-void test_lead_zero_no_prewake(void) {
-    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 0, T0 - 3600));
-    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 0, T0 - 300));
-}
-
 void test_plan_wall_inside_the_lead_or_done_is_the_alarm(void) {
     /* already inside the lead: the next wake is the alarm itself (or a tick) */
     TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 300));
@@ -365,11 +360,15 @@ void test_prewake_due_only_inside_the_lead_with_the_headroom_left(void) {
     TEST_ASSERT_FALSE(alarm_prewake_due(&st, 0, 10, T0 - 300));
 }
 
-/* A lead too short to fit the worst-case window never gets one. */
+/* A lead too short to fit the worst-case window never gets one (a lead of 0
+   included: the wake planned is the alarm itself). */
 void test_a_one_minute_lead_never_gets_a_prewake_window(void) {
     TEST_ASSERT_TRUE(60 < ALARM_PREWAKE_MIN_WINDOW_SEC);
     for (int s = 60; s >= 0; s--)
         TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 1, T0 - s));
+    for (int s = 600; s >= 0; s--)
+        TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 0, T0 - s));
+    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 0, T0 - 3600));
 }
 
 void test_prewake_not_due_when_done_or_snoozed(void) {
@@ -484,7 +483,6 @@ int main(void) {
     RUN_TEST(test_a_dismissal_leaves_the_interrupted_flag_for_the_wake_to_read);
     RUN_TEST(test_plan_wall_includes_the_cards_end);
     RUN_TEST(test_sleep_wakes_at_prealarm_lead);
-    RUN_TEST(test_lead_zero_no_prewake);
     RUN_TEST(test_plan_wall_inside_the_lead_or_done_is_the_alarm);
     RUN_TEST(test_plan_wall_passes_none_and_snooze_through);
     RUN_TEST(test_prewake_due_only_inside_the_lead_with_the_headroom_left);

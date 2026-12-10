@@ -98,7 +98,7 @@ uint32_t alarm_ring_wake_wall(const alarm_rtc_t *st, uint32_t next_alarm) {
 
 /* The alarm's own wake: wake_wall, or the lead ahead of it. */
 static uint32_t alarm_plan_wall(const alarm_rtc_t *st, uint32_t wake_wall, uint16_t lead_min, time_t now) {
-    if (wake_wall == 0 || lead_min == 0 || st->phase != ALARM_PH_IDLE || st->prealarm_wall == wake_wall)
+    if (wake_wall == 0 || st->phase != ALARM_PH_IDLE || st->prealarm_wall == wake_wall)
         return wake_wall;
     const int64_t lead_wall = (int64_t)wake_wall - (int64_t)lead_min * 60;
     return lead_wall > (int64_t)now ? (uint32_t)lead_wall : wake_wall;
@@ -120,7 +120,7 @@ bool alarm_ring_card_up(const alarm_rtc_t *st, time_t now) {
 }
 
 bool alarm_prewake_due(const alarm_rtc_t *st, uint32_t next_alarm, uint16_t lead_min, time_t now) {
-    if (next_alarm == 0 || lead_min == 0 || st->phase != ALARM_PH_IDLE || st->prealarm_wall == next_alarm)
+    if (next_alarm == 0 || st->phase != ALARM_PH_IDLE || st->prealarm_wall == next_alarm)
         return false;
     if ((int64_t)now < (int64_t)next_alarm - (int64_t)lead_min * 60)
         return false;
