@@ -57,7 +57,7 @@ value until the device applies the new one.
 | Weekday / Weekend / Holiday / Summer alarm | `alarm_wd_on`, `alarm_we_on`, `alarm_hol_on`, `alarm_sum_on` | on / off | Each day type has its own alarm, off by default. The day type is the one the timer uses (holiday, then weekend, then summer, then weekday). |
 | … alarm time (HHMM) | `alarm_wd_time`, `alarm_we_time`, `alarm_hol_time`, `alarm_sum_time` | a real time, 0–2359 | Default 0700. |
 | … alarm tone | `alarm_wd_tone`, `alarm_we_tone`, `alarm_hol_tone`, `alarm_sum_tone` | the Expiry tones, plus Wake arpeggio, Wake reveille, Wake classic | The three Wake melodies (an arpeggio, a bugle call and Grieg's *Morning Mood*) run 13–14 s a play and are offered here only. Plays at the ramp's volume below, never at **Alert volume**. |
-| … alarm start volume / max volume | `alarm_wd_vol_start`, `alarm_wd_vol_max`, and the same for `we`, `hol`, `sum` | 0–200 % | Where the alarm's volume ramp begins and where it settles. Defaults 10 and 150. A start above the max is held at the max. The ramp is **independent of Alert volume**: muting alerts does not silence or cap the alarm, and the alarm's volume is these two numbers alone. |
+| … alarm start volume / max volume | `alarm_wd_vol_start`, `alarm_wd_vol_max`, and the same for `we`, `hol`, `sum` | 0–200 % | Where the alarm's volume ramp begins and where it settles. Defaults 20 and 150. A start above the max is held at the max. The ramp is **independent of Alert volume**: muting alerts does not silence or cap the alarm, and the alarm's volume is these two numbers alone. |
 | … alarm ramp time | `alarm_wd_ramp`, `alarm_we_ramp`, `alarm_hol_ramp`, `alarm_sum_ramp` | 0–600 s | How long the volume takes to climb from start to max. Default 60. **0 means no ramp** (max from the first note). A ramp longer than the ring time never reaches max. |
 | Alarm LED color | `alarm_led_color` | `#RRGGBB`, either case | The ring's NeoPixel color, shared by every day type. Default `#FF7800` (amber). Anything else is refused, and so is a blank. |
 | Alarm LED brightness | `alarm_led_pct` | 0–100 % | The peak brightness of the ring's NeoPixels. They breathe from the first moment, between 30 % and 100 % of a top over 4 s; the top climbs with the volume ramp and reaches this as the ramp ends. Default 100: the brownout margin at full volume on a low battery is not yet measured, so lower it if the device resets while ringing. |
@@ -237,7 +237,7 @@ optional and an absent one leaves the stored value alone:
 
 ```json
 "alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio",
-                 "vs": 10, "vm": 150, "rmp": 60},
+                 "vs": 20, "vm": 150, "rmp": 60},
           "we": {…}, "hol": {…}, "sum": {…},
           "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 100, "lead": 10, "card": 30, "next": 0}
 ```

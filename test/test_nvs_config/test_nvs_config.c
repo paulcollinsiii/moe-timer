@@ -228,15 +228,15 @@ void test_alarm_defaults(void) {
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_tone(&v));
     TEST_ASSERT_EQUAL_UINT16(TONE_MARIMBA, v);
 
-    /* Ramp: start 10, max 150, 60 s, per day type. */
+    /* Ramp: start 20, max 150, 60 s, per day type. */
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_wd_vs(&v));
-    TEST_ASSERT_EQUAL_UINT16(10, v);
+    TEST_ASSERT_EQUAL_UINT16(20, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_we_vm(&v));
     TEST_ASSERT_EQUAL_UINT16(150, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_hol_rmp(&v));
     TEST_ASSERT_EQUAL_UINT16(60, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_sum_vs(&v));
-    TEST_ASSERT_EQUAL_UINT16(10, v);
+    TEST_ASSERT_EQUAL_UINT16(20, v);
 
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_snooze_min(&v));
     TEST_ASSERT_EQUAL_UINT16(9, v);

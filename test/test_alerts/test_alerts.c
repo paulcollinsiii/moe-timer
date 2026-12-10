@@ -576,7 +576,7 @@ void test_a_failed_audio_task_still_alarms_visually_and_still_dismisses(void) {
 #define ALRT_B (1u << BTN_B)
 #define ALRT_D (1u << BTN_D)
 
-/* The defaults: amber at 40 %, a 10 -> 150 % ramp over 60 s. */
+/* Amber at 40 %, a 10 -> 150 % ramp over 60 s (chosen figures, not the shipped defaults). */
 static const alarm_look_t ALRT_LOOK = {
     .vol_start = 10, .vol_max = 150, .ramp_s = 60, .led_rgb = 0xFF7800u, .led_pct = 40};
 

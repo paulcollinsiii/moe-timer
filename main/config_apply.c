@@ -156,8 +156,8 @@ static void apply_bool(const cJSON *root, const char *field, esp_err_t (*setter)
 }
 
 /* ---- the "alarm" object ----------------------------------------------------
-   "alarm":{"wd":{"on":true,"t":645,"tone":"Marimba arpeggio","vs":10,"vm":150,"rmp":60},
-            "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"led":"#FF7800","ledp":40,"lead":10,"next":0}
+   "alarm":{"wd":{"on":true,"t":645,"tone":"Marimba arpeggio","vs":20,"vm":150,"rmp":60},
+            "we":{...},"hol":{...},"sum":{...},"snz":9,"ring":2,"rr":3,"led":"#FF7800","ledp":100,"lead":10,"next":0}
    Every key is optional and absent means unchanged. A bad value is named by
    its dotted path in the ack ("alarm.wd.t"), via a scratch accumulator: the
    shared apply_* helpers name a failure by the key they looked up, which here

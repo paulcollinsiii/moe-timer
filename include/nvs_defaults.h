@@ -142,8 +142,8 @@
 #define NVS_DEFAULT_ALARM_ON 0
 #define NVS_DEFAULT_ALARM_TIME 700
 #define NVS_DEFAULT_ALARM_TONE TONE_MARIMBA
-/* The ramp, per day type: 10 % -> 150 % over 60 s (alarm_ramp.h). */
-#define NVS_DEFAULT_ALARM_VOL_START 10
+/* The ramp, per day type: 20 % -> 150 % over 60 s (alarm_ramp.h). */
+#define NVS_DEFAULT_ALARM_VOL_START 20
 #define NVS_DEFAULT_ALARM_VOL_MAX 150
 #define NVS_DEFAULT_ALARM_RAMP_S 60
 #define NVS_DEFAULT_ALARM_SNOOZE_MIN 9

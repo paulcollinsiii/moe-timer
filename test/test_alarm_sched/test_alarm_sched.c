@@ -391,7 +391,7 @@ void test_load_defaults_and_values(void) {
         TEST_ASSERT_FALSE(c.day[i].on);
         TEST_ASSERT_EQUAL_UINT16(700, c.day[i].hhmm);
         TEST_ASSERT_EQUAL_UINT8(TONE_MARIMBA, c.day[i].tone);
-        TEST_ASSERT_EQUAL_UINT16(10, c.day[i].vol_start);
+        TEST_ASSERT_EQUAL_UINT16(20, c.day[i].vol_start);
         TEST_ASSERT_EQUAL_UINT16(150, c.day[i].vol_max);
         TEST_ASSERT_EQUAL_UINT16(60, c.day[i].ramp_s);
     }
