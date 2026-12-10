@@ -245,6 +245,9 @@ _Static_assert(CFG_BOUND_CHORE_FREE_HI == CFG_BOUND_ALLOC_HI,
 #define CFG_BOUND_ALARM_LEAD_HI 60
 /* The Good-morning card's lifetime in minutes; 0 = no card. */
 #define CFG_BOUND_ALARM_CARD_HI 240
+/* The charge nag: threshold percent (0 = off) and chirp minutes (0 = no chirps). */
+#define CFG_BOUND_ALARM_NAG_PCT_HI 100
+#define CFG_BOUND_ALARM_NAG_MIN_HI 120
 #define CFG_BOUND_NAME_MAX 32
 #define CFG_BOUND_TZ_MAX 48
 /* OTA manifest endpoint buffer (127 usable chars). Sized for a real

@@ -126,8 +126,28 @@ void test_night_unreadable_history_is_replaced_not_extended(void) {
     TEST_ASSERT_EQUAL_UINT8(1, h.n);
 }
 
+/* What the bed-time nag asks: the latest state of charge (100 = unknown, so an
+   unread cell is never nagged about) and the on-power verdict. */
+void test_soc_is_the_latest_reading_and_unknown_is_full(void) {
+    TEST_ASSERT_EQUAL_UINT8(100, batt_night_soc());
+    batt_night_sample(3950);
+    TEST_ASSERT_EQUAL_UINT8(80, batt_night_soc());
+    batt_night_sample(3800);
+    TEST_ASSERT_EQUAL_UINT8(55, batt_night_soc());
+}
+
+void test_on_power_is_the_latched_verdict(void) {
+    TEST_ASSERT_FALSE(batt_night_on_power());
+    batt_night_sample(4200);
+    TEST_ASSERT_FALSE(batt_night_on_power()); /* one reading is only a candidate */
+    batt_night_sample(4200);
+    TEST_ASSERT_TRUE(batt_night_on_power());
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_soc_is_the_latest_reading_and_unknown_is_full);
+    RUN_TEST(test_on_power_is_the_latched_verdict);
     RUN_TEST(test_night_records_the_drop_at_the_alarm);
     RUN_TEST(test_night_history_accumulates_across_nights);
     RUN_TEST(test_night_is_closed_once);

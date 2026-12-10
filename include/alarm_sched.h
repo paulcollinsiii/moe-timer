@@ -37,6 +37,8 @@ typedef struct {
     uint8_t led_pct;
     uint16_t lead_min;      /* pre-alarm wake + window, minutes ahead; 0 = none (alarm_ring_plan_wall) */
     uint16_t card_min;      /* the Good-morning card stays up this long after a dismissal; 0 = no card */
+    uint8_t nag_pct;        /* the charge nag: at bed time with the battery at or under this percent; 0 = off */
+    uint16_t nag_chirp_min; /* ...it chirps for this many minutes; 0 = screen and event only */
     uint32_t override_wall; /* 0 = none */
 } alarm_cfg_t;
 

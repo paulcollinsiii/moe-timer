@@ -59,6 +59,11 @@ Any value from 18:00 to 23:59 is accepted, 0 turns Bed Time off, and any other
 value counts as 22:00, so a mistyped daytime bed time can never lock the device
 for the day.
 
+With an alarm armed within 12 hours and a low battery, the screen is the
+"Plug me in for your alarm!" variant and the device chirps every 2 minutes for a
+while; see [the bed-time charge nag](alarm_clock.md#the-bed-time-charge-nag). It
+never replaces Charge Me!, which takes the device first.
+
 The bed-time tone plays, with a purple LED pulse, only when the lock interrupts
 something: a running timer or a break. Otherwise Bed Time arrives silently. The
 tone is set in Home Assistant and defaults to Gran Vals.

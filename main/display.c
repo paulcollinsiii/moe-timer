@@ -434,6 +434,16 @@ void display_bedtime(void) {
     paint(DISPLAY_PAINT_TAKEOVER);
 }
 
+/* The art is the Charge Me! slot's (and episode's): one picture for the lock
+   screen and its Bed Time variant. */
+void display_bedtime_nag(void) {
+    if (!s_initialized)
+        display_init();
+    display_screens_build_bedtime_nag(
+        lock_art(SPRITE_LOCK_CHARGE, SPRITE_CHARGE_VARIANTS, SPRITE_CHARGE_VARIANT_COUNT));
+    paint(DISPLAY_PAINT_TAKEOVER);
+}
+
 void display_alarm(const display_alarm_t *a) {
     if (!s_initialized)
         display_init();

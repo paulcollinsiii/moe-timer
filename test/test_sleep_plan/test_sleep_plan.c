@@ -639,6 +639,39 @@ void test_bedtime_sleep_alarm_beyond_cap(void) {
     TEST_ASSERT_EQUAL_UINT32(BEDTIME_SLEEP_SEC, sleep_plan_outcome(WAKE_SLEEP_BEDTIME, &in).seconds);
 }
 
+/* The charge nag: while its chirp session runs the bed-time sleep is the
+   two-minute chirp cadence instead of the 2 h NTP chunk. Buttons stay dark, and
+   the alarm still cuts the sleep short. */
+void test_bedtime_nag_chirping_sleeps_two_minutes(void) {
+    sleep_plan_in_t in = {.bedtime_nag = true};
+    sleep_outcome_t out = sleep_plan_outcome(WAKE_SLEEP_BEDTIME, &in);
+    TEST_ASSERT_EQUAL_UINT32(120, out.seconds);
+    TEST_ASSERT_EQUAL_UINT32(BEDTIME_NAG_SLEEP_SEC, out.seconds);
+    TEST_ASSERT_FALSE(out.enable_buttons);
+    in.bedtime_nag = false;
+    TEST_ASSERT_EQUAL_UINT32(BEDTIME_SLEEP_SEC, sleep_plan_outcome(WAKE_SLEEP_BEDTIME, &in).seconds);
+}
+
+void test_bedtime_nag_sleep_is_still_capped_at_the_alarm(void) {
+    sleep_plan_in_t in = {.bedtime_nag = true, .alarm_remaining_sec = 45};
+    TEST_ASSERT_EQUAL_UINT32(45, sleep_plan_outcome(WAKE_SLEEP_BEDTIME, &in).seconds);
+}
+
+/* The nag is a bed-time thing: no other mode reads it. */
+void test_the_nag_cadence_is_bedtime_only(void) {
+    sleep_plan_in_t in = idle_with_alarm(17, 40);
+    in.bedtime_nag = true;
+    TEST_ASSERT_EQUAL_UINT32(600, sleep_plan_outcome(WAKE_SLEEP_CHARGE_LOCK, &in).seconds);
+    TEST_ASSERT_EQUAL_UINT32(CONFIG_ERR_SLEEP_SEC, sleep_plan_outcome(WAKE_SLEEP_CONFIG_ERR, &in).seconds);
+}
+
+void test_from_timer_carries_the_nag_flag(void) {
+    sleep_plan_timer_in_t t = {.state = TIMER_IDLE, .now = NOW, .bedtime_nag = true};
+    TEST_ASSERT_TRUE(from(t).bedtime_nag);
+    t.bedtime_nag = false;
+    TEST_ASSERT_FALSE(from(t).bedtime_nag);
+}
+
 void test_charge_lock_ignores_alarm(void) {
     sleep_plan_in_t in = idle_with_alarm(17, 40);
     TEST_ASSERT_EQUAL_UINT32(600, sleep_plan_outcome(WAKE_SLEEP_CHARGE_LOCK, &in).seconds);
@@ -670,6 +703,10 @@ int main(void) {
     RUN_TEST(test_normal_sleep_capped_at_alarm_while_running);
     RUN_TEST(test_bedtime_sleep_capped_at_alarm);
     RUN_TEST(test_bedtime_sleep_alarm_beyond_cap);
+    RUN_TEST(test_bedtime_nag_chirping_sleeps_two_minutes);
+    RUN_TEST(test_bedtime_nag_sleep_is_still_capped_at_the_alarm);
+    RUN_TEST(test_the_nag_cadence_is_bedtime_only);
+    RUN_TEST(test_from_timer_carries_the_nag_flag);
     RUN_TEST(test_charge_lock_ignores_alarm);
     RUN_TEST(test_config_err_ignores_alarm);
     RUN_TEST(test_from_timer_alarm_remaining_folds_the_wake_wall);

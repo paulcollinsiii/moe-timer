@@ -340,6 +340,10 @@ static const cfg_field_t FIELDS[] = {
             nvs_config_set_alarm_lead_min, nvs_config_get_alarm_lead_min, CFG_GROUP_ALARM),
     NUM_U16("alarm_card_min", "Good-morning card time (0=none)", "min", 0, CFG_BOUND_ALARM_CARD_HI, 1,
             nvs_config_set_alarm_card_min, nvs_config_get_alarm_card_min, CFG_GROUP_ALARM),
+    NUM_U16("alarm_nag_pct", "Charge nag below (0=off)", "%", 0, CFG_BOUND_ALARM_NAG_PCT_HI, 1,
+            nvs_config_set_alarm_nag_pct, nvs_config_get_alarm_nag_pct, CFG_GROUP_ALARM),
+    NUM_U16("alarm_nag_chirp_min", "Charge nag chirp time (0=silent)", "min", 0, CFG_BOUND_ALARM_NAG_MIN_HI, 1,
+            nvs_config_set_alarm_nag_chirp_min, nvs_config_get_alarm_nag_chirp_min, CFG_GROUP_ALARM),
     /* One-shot next-alarm override: 0 = none (so midnight cannot be one). Its
        setter stores the HHMM and the epoch it resolves to as one write;
        config_apply.c's "alarm.next" calls the same function. */

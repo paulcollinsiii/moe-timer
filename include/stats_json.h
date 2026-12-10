@@ -462,7 +462,9 @@ typedef struct {
         alarm_overnight_drain (the latest night's battery drop, percent) and
         alarm_suggested_nag_pct (the nag threshold that drop history suggests),
         both on the stat topic, which gains "drain" and "nag_sug" (-1 = none
-        recorded, rendered "None"). One bump for the whole charge-nag phase. */
+        recorded, rendered "None"), and the two settable numbers alarm_nag_pct
+        and alarm_nag_chirp_min (ha_config rows 70 -> 72), and the charge_nag
+        alarm event. One bump for the whole charge-nag phase. */
 #define STATS_JSON_DISC_SCHEMA_VER 31
 
 /* Buffer the stat/summary/discovery payloads are built into (mqtt_ha.c).

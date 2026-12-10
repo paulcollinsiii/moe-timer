@@ -457,6 +457,8 @@ ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in 
     "alarm_led_pct",
     "alarm_lead_min",
     "alarm_card_min",
+    "alarm_nag_pct",
+    "alarm_nag_chirp_min",
     "alarm_next",
 ]
 ALARM_WHY = (
@@ -479,7 +481,7 @@ LEFT_OUT: dict[str, str] = {
         )
         for n in CHORES
     },
-    # The 31 alarm-clock controls (ALARM_KEYS): not on the owner's tab yet.
+    # The alarm-clock controls (ALARM_KEYS): not on the owner's tab yet.
     # They are set from the device page (the cfg_alarm entities), the config
     # document or an automation; a dashboard card is the owner's call, since
     # this tab is his saved layout.

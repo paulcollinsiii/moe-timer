@@ -192,6 +192,25 @@ suggest: the Charge Me! level (10 %), plus the worst of the seven drops, plus a
 survives a reboot (it is kept in flash); the open night does not, so the night
 a firmware update lands records nothing.
 
+### The bed-time charge nag
+
+When Bed Time engages with an alarm armed within the next 12 hours, the battery
+at or under the **nag threshold** (`alarm_nag_pct`) and the device not inferred
+to be on power, the Bed Time screen shows its "Plug me in for your alarm!"
+variant (the Charge Me! picture, white on black), chirps once, and queues one
+`charge_nag` event for HA. For the next `alarm_nag_chirp_min` minutes (default
+20) the device then wakes every 2 minutes and chirps again, with no network
+window on those wakes (the radio never overlaps the sound, and a window every
+2 minutes would drain what the nag is protecting). The session ends when the
+charger is detected (the screen goes back to plain Bed Time at the next
+window), when the minutes run out (the screen stays), when the alarm rings or
+when Bed Time ends. A nag that is not due at the engage is not started later in
+the night. Threshold 0 turns the nag off; chirp minutes 0 keep the screen and
+the event but no sound. The default threshold is 25 %. The nag never fights a
+lock: Charge Me! (10 %) takes the device before Bed Time is judged, and the
+Good-morning card and the ring are not on the screen at bed time. The inference
+and the threshold's millivolt tests are provisional pending a bench.
+
 ## The timer screen
 
 The timer screen shows the next alarm in the battery row: a small bell and the

@@ -32,6 +32,7 @@ void display_screens_build_sync_failed(void);
 void display_screens_build_no_clock(void);
 void display_screens_build_charge_me(const sprite_t *art);
 void display_screens_build_bedtime(const sprite_t *art);
+void display_screens_build_bedtime_nag(const sprite_t *art); /* Bed Time asking to be plugged in; charge art */
 /* The alarm ringing or snoozed. `art` is the variant to paint (NULL = the
    slot's base sprite); the caller passes the CAPTURED one, see display_alarm_t. */
 void display_screens_build_alarm(const display_alarm_t *a, const sprite_t *art);

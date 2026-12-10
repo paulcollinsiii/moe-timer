@@ -72,6 +72,10 @@
    stored card itself (an alarm_card_t blob, alarm_card.h). */
 #define NVS_KEY_ALARM_CARD_MIN "al_cmin"
 #define NVS_KEY_ALARM_CARD "al_card"
+/* The charge nag: the battery threshold percent (0 = off) and how many minutes it
+   chirps. */
+#define NVS_KEY_ALARM_NAG_PCT "al_nagp"
+#define NVS_KEY_ALARM_NAG_CHIRP "al_nagm"
 /* The last nights' overnight battery drops (a batt_drain_t blob, battery_policy.h). */
 #define NVS_KEY_ALARM_DRAIN "al_drain"
 /* Next-alarm override: HHMM as set (0 = none), and the epoch it resolved to. */

@@ -3,7 +3,8 @@
 #include <stddef.h>
 
 /* Indexed by alarm_evt_kind_t. */
-static const char *const NAMES[ALARM_EVT_COUNT] = {"pre_alarm", "ringing", "snoozed", "dismissed", "missed"};
+static const char *const NAMES[ALARM_EVT_COUNT] = {"pre_alarm", "ringing", "snoozed",
+                                                   "dismissed", "missed",  "charge_nag"};
 
 const char *alarm_event_name(alarm_evt_kind_t kind) {
     if ((unsigned)kind >= (unsigned)ALARM_EVT_COUNT)

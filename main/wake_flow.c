@@ -371,6 +371,10 @@ static void wake_flow_alarm_refresh_wake(time_t now) {
        dismiss. Every state change of the instance (a snooze, a dismissal, a drop)
        refreshes the compute, so this is the one place the hold is set. */
     lock_gate_bedtime_hold_for_alarm(s_alarm.phase == ALARM_PH_SNOOZED);
+    /* The charge nag's inputs, from the same compute (the gate reads them; NVS
+       is closed by the time it runs). */
+    lock_gate_bedtime_nag_inputs(bedtime_alarm_soon(s_alarm_wake_wall, now), s_alarm_cfg.nag_pct,
+                                 s_alarm_cfg.nag_chirp_min);
 }
 
 /* The pre-alarm headroom covers the window's own join bound (alarm_ring.h). */
@@ -3002,6 +3006,11 @@ static void stats_collect(stats_snapshot_t *out) {
     };
     app_state_stats(&in, hal_time_now(), out);
     (void)batt_night_history(&out->drain);
+    /* The charge nag's one event, queued here (pulled, so the lock gate never
+       calls up into this module) so the window being built carries it. */
+    uint32_t nag_at = 0;
+    if (lock_gate_bedtime_nag_event_take(&nag_at))
+        wake_flow_alarm_event(ALARM_EVT_CHARGE_NAG, (time_t)nag_at);
     out->alarm_evt = s_alarm.evt; /* a copy: the window publishes it, the join hook drops what it sent */
     s_evt_posted = out->alarm_evt;
 }
@@ -3430,7 +3439,8 @@ static sleep_plan_timer_in_t wake_flow_sleep_readings(time_t now) {
         .break_active = timer_break_active(),
         .break_remaining_sec = timer_break_remaining(now),
         .extra_running = timer_any_extra_running(),
-        .alarm_wake_wall = s_alarm_plan_wall, /* the cache: NVS is closed by now */
+        .alarm_wake_wall = s_alarm_plan_wall,               /* the cache: NVS is closed by now */
+        .bedtime_nag = lock_gate_bedtime_nag_chirping(now), /* RTC: the session's end */
     };
 }
 

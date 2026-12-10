@@ -547,7 +547,8 @@ void test_alarm_event_entity_discovery(void) {
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"stat_t\":\"magtag/magtag-a1b2c3/alarm\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"def_ent_id\":\"event.magtag-a1b2c3_alarm\""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "value_json.state"));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "\"evt_typ\":[\"pre_alarm\",\"ringing\",\"snoozed\",\"dismissed\",\"missed\"]"));
+    TEST_ASSERT_NOT_NULL(
+        strstr(buf, "\"evt_typ\":[\"pre_alarm\",\"ringing\",\"snoozed\",\"dismissed\",\"missed\",\"charge_nag\"]"));
     /* The payload must be valid JSON as published: no raw quote left inside
        the template string (a double quote there would end it early). */
     const char *vt = strstr(buf, "\"val_tpl\":\"");

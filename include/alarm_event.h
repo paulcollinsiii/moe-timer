@@ -25,6 +25,7 @@ typedef enum {
     ALARM_EVT_SNOOZED,       /* the ring ended in a snooze */
     ALARM_EVT_DISMISSED,     /* dismissed, from the ring or while snoozed */
     ALARM_EVT_MISSED,        /* the unattended re-rings ran out */
+    ALARM_EVT_CHARGE_NAG,    /* Bed Time engaged with an alarm armed, the battery low and no power: plug in */
     ALARM_EVT_COUNT
 } alarm_evt_kind_t;
 
@@ -48,7 +49,7 @@ typedef struct {
 } alarm_evt_queue_t;
 
 /* The state string of a kind ("pre_alarm", "ringing", "snoozed", "dismissed",
-   "missed"); NULL for anything out of range. */
+   "missed", "charge_nag"); NULL for anything out of range. */
 const char *alarm_event_name(alarm_evt_kind_t kind);
 
 /* Append; a full queue drops its oldest entry first. */

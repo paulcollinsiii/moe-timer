@@ -49,6 +49,10 @@ typedef struct {
        not ring. sleep_plan_from_timer() clamps it to SLEEP_PLAN_MIN_SEC, so a
        set value is never shorter. */
     int32_t alarm_remaining_sec;
+    /* The bed-time charge nag's chirp session is running (bedtime_nag_chirping):
+       the BEDTIME sleep is BEDTIME_NAG_SLEEP_SEC, not the 2 h chunk. Read by no
+       other mode. */
+    bool bedtime_nag;
 } sleep_plan_in_t;
 
 /* Seconds to deep-sleep before the next wake. Pure — host-tested. */
@@ -77,6 +81,7 @@ typedef struct {
     int32_t break_remaining_sec; /* timer_break_remaining(now) */
     bool extra_running;          /* timer_any_extra_running() — suppresses the chime */
     uint32_t alarm_wake_wall;    /* wake_flow's cached next alarm wake (epoch), 0 = none; not an NVS read */
+    bool bedtime_nag;            /* lock_gate_bedtime_nag_chirping(now): an RTC-resident session end, not an NVS read */
 } sleep_plan_timer_in_t;
 
 /* Fold the timer readings into the planner's input. Pure — host-tested.
@@ -135,6 +140,12 @@ sleep_plan_in_t sleep_plan_from_timer(const sleep_plan_timer_in_t *in);
 #else
 #define BEDTIME_SLEEP_SEC 7200
 #endif
+
+/* The bed-time charge nag's chirp cadence: the Bed Time sleep while its chirp
+   session runs (sleep_plan_in_t.bedtime_nag). Fixed, like the intervals above.
+   A wake of this cadence opens NO network window (lock_gate.c), so the 90 s soak
+   argument does not apply, and the knob does not shorten it. */
+#define BEDTIME_NAG_SLEEP_SEC 120
 
 /* The config-error lock (design 5.3), and the odd one out in this group
    in two ways, both deliberate.

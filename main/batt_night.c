@@ -17,6 +17,16 @@ void batt_night_sample(int mv) {
     (void)battery_policy_on_power(&s_power, mv);
 }
 
+uint8_t batt_night_soc(void) {
+    if (s_power.mv_last == 0)
+        return 100;
+    return (uint8_t)battery_percent_from_mv(s_power.mv_last);
+}
+
+bool batt_night_on_power(void) {
+    return s_power.on != 0;
+}
+
 void batt_night_bed(void) {
     if (s_power.mv_last == 0)
         return; /* no reading yet: no night */

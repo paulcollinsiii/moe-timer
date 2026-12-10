@@ -234,6 +234,7 @@ void display_sync_failed(void);                          /* "No sync - check WiF
 void display_no_clock(void);                             /* no-clock lock (BUG-14), full refresh */
 void display_charge_me(void);                            /* battery lock layout, full refresh */
 void display_bedtime(void);                              /* bed-time lock layout, full refresh */
+void display_bedtime_nag(void);                          /* the same lock asking to be plugged in, full refresh */
 void display_alarm(const display_alarm_t *a);            /* alarm ringing / snoozed, full refresh */
 void display_card(const alarm_card_t *c);                /* the Good-morning card, full refresh */
 /* True from display_card() until the next paint of ANY kind (RTC: it survives

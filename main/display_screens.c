@@ -1291,6 +1291,24 @@ void display_screens_build_bedtime(const sprite_t *art) {
     make_label(scr, "Brush teeth | Get water bottles", UI_FONT_18, LV_ALIGN_BOTTOM_MID, 0, BEDTIME_LINE_Y);
 }
 
+/* The charge nag's Bed Time: the lock's inverted night screen, with the charge
+   art (the Charge Me! slot, white on black) in place of the bed, and the ask in
+   the words' column in its place. It shares the charge screen's art and column
+   geometry (CHARGE_ART_X, CHARGE_COL_X, CHARGE_COL_W) so the words clear the art
+   by the same margin; three lines, since "for your alarm!" at 28 pt does not fit
+   beside the art on one. Like the other locks it only ever arrives through a full
+   refresh, so it has no CLEAN_BANDS entry. */
+void display_screens_build_bedtime_nag(const sprite_t *art) {
+    lv_obj_t *scr = fresh_screen(true);
+    build_sprite(scr, art ? art : &SPRITE_CHARGE, CHARGE_ART_X, (DISP_VER - SPRITE_CHARGE.h) / 2, lv_color_white());
+
+    lv_obj_t *words =
+        make_label(scr, "Plug me in\nfor your\nalarm!", UI_FONT_28, LV_ALIGN_TOP_LEFT, CHARGE_COL_X, CHARGE_TEXT_Y);
+    lv_obj_set_width(words, CHARGE_COL_W);
+    lv_obj_set_style_text_align(words, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(words, CHARGE_LINE_SPACE, 0);
+}
+
 /* Config-error lock (design 5.3, row C11): today's `chore_free_*` is
    larger than the allocation it is paired with, which cannot mean
    anything, so the device stops and says so.

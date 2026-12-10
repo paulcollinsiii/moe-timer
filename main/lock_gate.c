@@ -5,6 +5,7 @@
 #include "lock_gate.h"
 
 #include "alerts.h"
+#include "audio.h"
 #include "batt_night.h"
 #include "battery.h"
 #include "battery_policy.h"
@@ -21,6 +22,7 @@
 #include "timer_persist.h"
 
 #ifndef NATIVE
+#include "esp_attr.h" /* RTC_DATA_ATTR */
 #include "esp_log.h"
 #else
 #define ESP_LOGW(tag, ...) ((void)(tag))
@@ -50,6 +52,13 @@ static bool s_charge_lock_released; /* recovery wake: repaint over Charge Me! */
    BUG-11). */
 static RTC_DATA_ATTR bool s_bedtime_locked;
 static bool s_bedtime_released; /* morning/config release: repaint over Bed Time */
+/* The charge nag (see its section below): inputs per wake, session in RTC. */
+static uint8_t s_nag_pct;
+static uint16_t s_nag_chirp_min;
+static bool s_nag_alarm_soon;
+static RTC_DATA_ATTR bool s_nag_standing;
+static RTC_DATA_ATTR uint32_t s_nag_until;
+static RTC_DATA_ATTR uint32_t s_nag_event_at;
 
 /* Config-error lock (design 5.3): today's chore_free_* exceeds the
    allocation it is paired with, which cannot mean anything, so the panel
@@ -394,6 +403,55 @@ static bool check_clock(time_t *now) {
    again when it is still bed time. */
 void lock_gate_bedtime_release_for_alarm(void) {
     s_bedtime_locked = false;
+    s_nag_standing = false; /* the session ends with the lock (nag_end, below) */
+    s_nag_until = 0;
+}
+
+/* ---- the charge nag's session (the policy is bedtime.c's) ----------------
+
+   The inputs are set by wake_flow each wake, before the gate (plain statics:
+   deep sleep zeroes them, and they are re-set). The session itself survives
+   sleep, so it lives in RTC: whether the nag screen is up, when the chirps end,
+   and the one event still owed to HA. */
+void lock_gate_bedtime_nag_inputs(bool alarm_armed_soon, uint8_t nag_pct, uint16_t chirp_min) {
+    s_nag_alarm_soon = alarm_armed_soon;
+    s_nag_pct = nag_pct;
+    s_nag_chirp_min = chirp_min;
+}
+
+bool lock_gate_bedtime_nag_chirping(time_t now) {
+    return s_nag_standing && bedtime_nag_chirping(now, s_nag_until);
+}
+
+bool lock_gate_bedtime_nag_event_take(uint32_t *at) {
+    if (s_nag_event_at == 0)
+        return false;
+    *at = s_nag_event_at;
+    s_nag_event_at = 0;
+    return true;
+}
+
+static void nag_end(void) {
+    s_nag_standing = false;
+    s_nag_until = 0;
+}
+
+/* The Bed Time screen as it stands: the nag's variant while that session lives. */
+static void paint_bedtime(void) {
+    if (s_nag_standing)
+        display_bedtime_nag();
+    else
+        display_bedtime();
+}
+
+/* The engage decides once whether the night opens with the ask. */
+static void nag_engage(time_t now) {
+    nag_end();
+    if (!bedtime_nag_due(s_nag_alarm_soon, batt_night_soc(), s_nag_pct, batt_night_on_power()))
+        return;
+    s_nag_standing = true;
+    s_nag_event_at = (uint32_t)now;
+    s_nag_until = s_nag_chirp_min ? (uint32_t)now + (uint32_t)s_nag_chirp_min * 60u : 0;
 }
 
 void lock_gate_bedtime_hold_for_alarm(bool hold) {
@@ -407,6 +465,7 @@ bool lock_gate_bedtime_held(void) {
 void lock_gate_bedtime_engage(time_t now, bool alert) {
     s_bedtime_locked = true;
     batt_night_bed(); /* the night's starting charge, for the overnight drain */
+    nag_engage(now);
     /* Read once, into a local, BEFORE the log rather than inside its
        argument list: ESP_LOGx wraps its arguments in a compile-time level
        guard, so an inline call stops happening entirely at a level where
@@ -418,13 +477,16 @@ void lock_gate_bedtime_engage(time_t now, bool alert) {
         timer_pause(now);
     }
     timer_persist_save();
-    display_bedtime(); /* one full refresh; later wakes leave the panel alone */
+    paint_bedtime(); /* one full refresh; later wakes leave the panel alone */
     if (alert) {
         alert_run(ALERT_BEDTIME);
     }
+    /* The nag's first chirp, finished before the radio comes up. */
+    if (s_nag_standing && s_nag_chirp_min)
+        audio_break_over_chime();
     /* Best-effort HA stat before the long no-button sleeps begin. */
     lock_window();
-    display_bedtime();                        /* THE LAST WORD ON THE PANEL — see above */
+    paint_bedtime();                          /* THE LAST WORD ON THE PANEL — see above */
     enter_deep_sleep(lock_gate_sleep_mode()); /* bed-time locked here: ~2 h, no button wake */
 }
 
@@ -485,6 +547,7 @@ static bool check_bedtime(time_t *now) {
     if (!bedtime_active(time_util_minutes_of_day(*now), config_cache_bedtime_minutes())) {
         if (s_bedtime_locked) {
             s_bedtime_locked = false;
+            nag_end();
             s_bedtime_released = true; /* repaint over the Bed Time screen */
             display_lock_art_end(SPRITE_LOCK_BEDTIME);
             ESP_LOGW(TAG, "Bed time released");
@@ -495,6 +558,16 @@ static bool check_bedtime(time_t *now) {
     if (!s_bedtime_locked) {
         lock_gate_bedtime_engage(*now, bedtime_should_alert(timer_get_state(), timer_break_active())); /* no return */
     }
+    /* A chirp wake of the nag's session: charger still out, minutes left. Chirp
+       again, no window (the radio never overlaps the sound, and a window every
+       two minutes is a drain of its own), the glass already holds the ask. */
+    if (s_nag_standing && batt_night_on_power())
+        nag_end(); /* plugged in: the plain screen comes back with the next window's paint */
+    if (lock_gate_bedtime_nag_chirping(*now)) {
+        audio_break_over_chime();
+        enter_deep_sleep(lock_gate_sleep_mode());
+        return false; /* unreachable on device */
+    }
     /* Locked re-wake (~2 h cadence): NTP + HA config pickup. Re-check
        after the window - a bedtime edit landing here is the only remote
        fix path while buttons are dead, and it must not wait another 2 h. */
@@ -502,6 +575,7 @@ static bool check_bedtime(time_t *now) {
     *now = hal_time_now();
     if (!bedtime_active(time_util_minutes_of_day(*now), config_cache_bedtime_minutes())) {
         s_bedtime_locked = false;
+        nag_end();
         s_bedtime_released = true;
         display_lock_art_end(SPRITE_LOCK_BEDTIME);
         ESP_LOGW(TAG, "Bed time released (config edit or clock step)");
@@ -509,7 +583,7 @@ static bool check_bedtime(time_t *now) {
            what tells it the presses made so far were the lock's. */
         return true;
     }
-    display_bedtime(); /* THE LAST WORD ON THE PANEL — see above */
+    paint_bedtime(); /* THE LAST WORD ON THE PANEL — see above */
     enter_deep_sleep(lock_gate_sleep_mode());
     return false; /* unreachable on device: enter_deep_sleep does not return */
 }
@@ -626,7 +700,7 @@ bool lock_gate_repaint_standing_lock(void) {
     } else if (s_clock_locked) {
         display_no_clock();
     } else if (s_bedtime_locked) {
-        display_bedtime();
+        paint_bedtime();
     } else if (s_config_locked) {
         day_type_t day_type = DAY_WEEKDAY;
         uint16_t free_min = 0;

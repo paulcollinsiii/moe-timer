@@ -32,3 +32,17 @@ bool bedtime_should_alert(timer_state_t state, bool break_active) {
        still means "we interrupted a break". */
     return state == TIMER_RUNNING || state == TIMER_BREAK || break_active;
 }
+
+bool bedtime_nag_due(bool alarm_armed_next_12h, uint8_t batt_pct, uint8_t nag_pct, bool on_power) {
+    return alarm_armed_next_12h && !on_power && nag_pct != 0 && batt_pct <= nag_pct;
+}
+
+#define NAG_ARMED_HORIZON_SEC (12 * 3600)
+
+bool bedtime_alarm_soon(uint32_t alarm_wall, time_t now) {
+    return alarm_wall != 0 && (int64_t)alarm_wall - (int64_t)now <= NAG_ARMED_HORIZON_SEC;
+}
+
+bool bedtime_nag_chirping(time_t now, uint32_t until) {
+    return (int64_t)now < (int64_t)until;
+}

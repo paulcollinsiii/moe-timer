@@ -12,6 +12,7 @@ void test_names_are_the_five_states(void) {
     TEST_ASSERT_EQUAL_STRING("snoozed", alarm_event_name(ALARM_EVT_SNOOZED));
     TEST_ASSERT_EQUAL_STRING("dismissed", alarm_event_name(ALARM_EVT_DISMISSED));
     TEST_ASSERT_EQUAL_STRING("missed", alarm_event_name(ALARM_EVT_MISSED));
+    TEST_ASSERT_EQUAL_STRING("charge_nag", alarm_event_name(ALARM_EVT_CHARGE_NAG));
     TEST_ASSERT_NULL(alarm_event_name(ALARM_EVT_COUNT));
     TEST_ASSERT_NULL(alarm_event_name((alarm_evt_kind_t)-1));
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 #include <time.h>
 
 #include "sleep_plan.h"  /* wake_sleep_mode_t */
@@ -86,6 +87,22 @@ bool lock_gate_bedtime_in_force(time_t now);
    debt). The same wake's lock_gate_check_bedtime() re-engages the lock when it
    is still bed time. The charge and config-error locks are not touched. */
 void lock_gate_bedtime_release_for_alarm(void);
+
+/* The bed-time charge nag (policy: bedtime.h). The wake flow sets the inputs
+   before the gates every wake: is an alarm armed within 12 h, the threshold
+   (0 = off) and the chirp minutes (0 = screen and event only). When Bed Time
+   engages and the nag is due, the lock paints its "Plug me in" variant, chirps,
+   and queues one charge_nag event; for the chirp minutes the locked re-wakes
+   chirp again with no network window (the sleep plan makes them 2 minutes
+   apart, via lock_gate_bedtime_nag_chirping). Power detected, the minutes
+   running out or Bed Time ending close the session. */
+void lock_gate_bedtime_nag_inputs(bool alarm_armed_soon, uint8_t nag_pct, uint16_t chirp_min);
+
+/* Is the chirp session still running at `now`? (The sleep plan's input.) */
+bool lock_gate_bedtime_nag_chirping(time_t now);
+
+/* The queued charge_nag event, once: true and its epoch if one is pending. */
+bool lock_gate_bedtime_nag_event_take(uint32_t *at);
 
 /* Hold Bed Time off while an alarm instance is unhandled (snoozed), so the next
    tick does not engage it over a snooze that D must be able to dismiss: neither

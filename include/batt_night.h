@@ -17,12 +17,20 @@
 #define BATT_NIGHT_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "battery_policy.h"
 
 /* This wake's boot-time reading (calibrated mV, <= 0 for a failed read): feeds
    the on-power inference and remembers the latest state of charge. */
 void batt_night_sample(int mv);
+
+/* The latest state of charge, percent, from the latest good reading; 100 when
+   there has been none, so a cell that was never read is never nagged about. */
+uint8_t batt_night_soc(void);
+
+/* The latched on-power verdict (battery_policy_on_power). */
+bool batt_night_on_power(void);
 
 /* Bed Time engaged: remember the latest state of charge as the night's start.
    A second engage the same night (a ring through Bed Time) restarts the night. */

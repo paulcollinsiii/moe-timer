@@ -1423,6 +1423,30 @@ void test_alarm_doc_card_applies_and_refuses_bad(void) {
     TEST_ASSERT_EQUAL_UINT16(0, v); /* unchanged */
 }
 
+/* The charge nag's two settings, in the bulk document as the HA entities (the
+   durability rule): "nagp" is the threshold percent 0-100 (0 = off), "nagm" the
+   chirp minutes 0-120 (0 = screen and event only). */
+void test_alarm_doc_nag_settings_apply_and_refuse_bad(void) {
+    char ack[CONFIG_ACK_MIN];
+    uint16_t v;
+    apply("{\"ver\":\"ng1\",\"alarm\":{\"nagp\":40,\"nagm\":15}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":true"), ack);
+    nvs_config_get_alarm_nag_pct(&v);
+    TEST_ASSERT_EQUAL_UINT16(40, v);
+    nvs_config_get_alarm_nag_chirp_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(15, v);
+    apply("{\"ver\":\"ng2\",\"alarm\":{\"nagp\":0,\"nagm\":0}}", ack, sizeof(ack));
+    nvs_config_get_alarm_nag_pct(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    nvs_config_get_alarm_nag_chirp_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v);
+    apply("{\"ver\":\"ng3\",\"alarm\":{\"nagp\":101,\"nagm\":121}}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.nagp\""), ack);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"alarm.nagm\""), ack);
+    nvs_config_get_alarm_nag_pct(&v);
+    TEST_ASSERT_EQUAL_UINT16(0, v); /* unchanged */
+}
+
 /* The override needs a plausible clock to resolve; without one the document
    names alarm.next and writes nothing. */
 void test_alarm_doc_next_refused_on_an_implausible_clock(void) {
@@ -1615,11 +1639,12 @@ static size_t build_worst_case_document(void) {
                  alarm_days[i], tone, TONES_VOLUME_MAX, TONES_VOLUME_MAX, CFG_BOUND_ALARM_RAMP_HI);
         wc_cat(kv);
     }
-    snprintf(
-        kv, sizeof(kv),
-        "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"led\":\"#FFFFFF\",\"ledp\":100,\"lead\":%d,\"card\":%d,\"next\":2359},",
-        CFG_BOUND_ALARM_SNOOZE_HI, CFG_BOUND_ALARM_RING_HI, CFG_BOUND_ALARM_RERINGS_HI, CFG_BOUND_ALARM_LEAD_HI,
-        CFG_BOUND_ALARM_CARD_HI);
+    snprintf(kv, sizeof(kv),
+             "\"snz\":%d,\"ring\":%d,\"rr\":%d,\"led\":\"#FFFFFF\",\"ledp\":100,\"lead\":%d,\"card\":%d,\"nagp\":%d,"
+             "\"nagm\":%d,"
+             "\"next\":2359},",
+             CFG_BOUND_ALARM_SNOOZE_HI, CFG_BOUND_ALARM_RING_HI, CFG_BOUND_ALARM_RERINGS_HI, CFG_BOUND_ALARM_LEAD_HI,
+             CFG_BOUND_ALARM_CARD_HI, CFG_BOUND_ALARM_NAG_PCT_HI, CFG_BOUND_ALARM_NAG_MIN_HI);
     wc_cat(kv);
     wc_cat("\"holidays\":[");
     for (int i = 0; i < HOLIDAY_BLOB_CAP / 11; i++)
@@ -1793,6 +1818,7 @@ int main(void) {
     RUN_TEST(test_alarm_doc_led_applies_and_refuses_bad);
     RUN_TEST(test_alarm_doc_lead_applies_and_refuses_bad);
     RUN_TEST(test_alarm_doc_card_applies_and_refuses_bad);
+    RUN_TEST(test_alarm_doc_nag_settings_apply_and_refuse_bad);
     RUN_TEST(test_alarm_doc_bad_ramp_field_refuses_the_day);
     RUN_TEST(test_alarm_doc_next_refused_on_an_implausible_clock);
     RUN_TEST(test_alarm_doc_names_wrong_types_and_shapes);

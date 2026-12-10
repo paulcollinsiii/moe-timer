@@ -409,6 +409,8 @@ sections:
             - number.magtag_1a0a5c_alarm_hol_vol_start
             - number.magtag_1a0a5c_alarm_lead_min
             - number.magtag_1a0a5c_alarm_led_pct
+            - number.magtag_1a0a5c_alarm_nag_chirp_min
+            - number.magtag_1a0a5c_alarm_nag_pct
             - number.magtag_1a0a5c_alarm_next
             - number.magtag_1a0a5c_alarm_rerings
             - number.magtag_1a0a5c_alarm_ring_min
@@ -733,7 +735,7 @@ class TestCoverage(unittest.TestCase):
             args = g._split_top(re.match(r"^\w+\((.*)\)$", row, re.S).group(1))
             if args[-1].strip() == "CFG_GROUP_ALARM":
                 alarm_rows.add(g._c_string(args[0], {}))
-        self.assertEqual(len(alarm_rows), 32)
+        self.assertEqual(len(alarm_rows), 34)
         self.assertEqual(set(g.ALARM_KEYS), alarm_rows)
 
     def test_chore_flags_are_left_out_with_a_true_reason(self):

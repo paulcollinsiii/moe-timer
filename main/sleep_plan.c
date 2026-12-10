@@ -72,6 +72,7 @@ sleep_plan_in_t sleep_plan_from_timer(const sleep_plan_timer_in_t *in) {
         .event_remaining_sec = 0,
         .sync_due_by_next_wake = false,
         .break_remaining_sec = 0,
+        .bedtime_nag = in->bedtime_nag,
     };
     if (in->state == TIMER_RUNNING) {
         out.event_remaining_sec = (int32_t)(in->expiry_wall - (int64_t)in->now);
@@ -128,8 +129,9 @@ sleep_outcome_t sleep_plan_outcome(wake_sleep_mode_t mode, const sleep_plan_in_t
             return (sleep_outcome_t){
                 .seconds = CHARGE_LOCK_SLEEP_SEC, .enable_buttons = false, .reason = "charge lock, "};
         case WAKE_SLEEP_BEDTIME: {
-            /* The alarm rings through Bed Time, so the 2 h chunk is cut to it. */
-            uint32_t sec = BEDTIME_SLEEP_SEC;
+            /* The alarm rings through Bed Time, so the 2 h chunk (or the nag's
+               chirp cadence while its session runs) is cut to it. */
+            uint32_t sec = in->bedtime_nag ? BEDTIME_NAG_SLEEP_SEC : BEDTIME_SLEEP_SEC;
             if (in->alarm_remaining_sec > 0 && (uint32_t)in->alarm_remaining_sec < sec)
                 sec = (uint32_t)in->alarm_remaining_sec;
             return (sleep_outcome_t){.seconds = sec, .enable_buttons = false, .reason = "bed time, "};

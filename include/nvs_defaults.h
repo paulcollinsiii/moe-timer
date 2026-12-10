@@ -1,5 +1,7 @@
 #pragma once
 
+#include "battery_policy.h" /* BATT_NAG_DEFAULT_PCT */
+
 /* The OTA manifest URL fallback lives in credentials.local.h (gitignored
    via *.local.h — safe from accidental commits). Copy
    credentials.local.h.example to include/credentials.local.h and fill it
@@ -155,6 +157,11 @@
 #define NVS_DEFAULT_ALARM_LEAD_MIN 10
 /* How long the Good-morning card stays up after a dismissal; 0 = no card. */
 #define NVS_DEFAULT_ALARM_CARD_MIN 30
+/* The charge nag: nag at bed time when the battery is at or under this percent
+   with an alarm armed (0 = off; the same figure the suggestion falls back to
+   with no history), and chirp for this many minutes. */
+#define NVS_DEFAULT_ALARM_NAG_PCT BATT_NAG_DEFAULT_PCT
+#define NVS_DEFAULT_ALARM_NAG_CHIRP_MIN 20
 #define NVS_DEFAULT_ALARM_NEXT 0
 
 /* Dublin City Schools (Grizzell MS) 2026-27 school year.

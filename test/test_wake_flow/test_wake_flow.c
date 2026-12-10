@@ -2243,6 +2243,17 @@ esp_err_t nvs_config_get_alarm_card_min(uint16_t *o) {
     *o = flow_al_card;
     return ESP_OK;
 }
+/* The charge nag's settings: off (0 %) and no chirps unless a case asks. */
+static uint16_t flow_al_nag_pct;
+static uint16_t flow_al_nag_chirp;
+esp_err_t nvs_config_get_alarm_nag_pct(uint16_t *o) {
+    *o = flow_al_nag_pct;
+    return ESP_OK;
+}
+esp_err_t nvs_config_get_alarm_nag_chirp_min(uint16_t *o) {
+    *o = flow_al_nag_chirp;
+    return ESP_OK;
+}
 esp_err_t nvs_config_get_alarm_next_at(uint32_t *w) {
     *w = flow_al_next_at;
     return ESP_OK;
@@ -2359,6 +2370,35 @@ void lock_gate_bedtime_hold_for_alarm(bool hold) {
 
 bool lock_gate_bedtime_held(void) {
     return flow_bedtime_hold;
+}
+
+/* The charge nag's seam (the real one is lock_gate's, tested there): what the
+   flow last fed it, the session the flow reads for the sleep plan, and the one
+   event it owes the queue. */
+static bool flow_nag_in_soon;
+static uint8_t flow_nag_in_pct;
+static uint16_t flow_nag_in_chirp;
+static bool flow_nag_chirping;
+static bool flow_nag_event_pending;
+static uint32_t flow_nag_event_at;
+
+void lock_gate_bedtime_nag_inputs(bool alarm_armed_soon, uint8_t nag_pct, uint16_t chirp_min) {
+    flow_nag_in_soon = alarm_armed_soon;
+    flow_nag_in_pct = nag_pct;
+    flow_nag_in_chirp = chirp_min;
+}
+
+bool lock_gate_bedtime_nag_chirping(time_t now) {
+    (void)now;
+    return flow_nag_chirping;
+}
+
+bool lock_gate_bedtime_nag_event_take(uint32_t *at) {
+    if (!flow_nag_event_pending)
+        return false;
+    flow_nag_event_pending = false;
+    *at = flow_nag_event_at;
+    return true;
 }
 
 /* Every date is a weekday, except the one UTC day a case names (flow_day_type_on):
@@ -2852,6 +2892,14 @@ void setUp(void) {
     flow_events_sent = 0;
     flow_al_lead = 0;
     flow_al_card = 0;
+    flow_al_nag_pct = 0;
+    flow_al_nag_chirp = 0;
+    flow_nag_in_soon = false;
+    flow_nag_in_pct = 0;
+    flow_nag_in_chirp = 0;
+    flow_nag_chirping = false;
+    flow_nag_event_pending = false;
+    flow_nag_event_at = 0;
     flow_card_shots = 0;
     flow_has_stored_card = false;
     flow_card_in_window = NULL;
@@ -15738,6 +15786,59 @@ void test_bedtime_sleep_capped_at_prealarm(void) {
     TEST_ASSERT_EQUAL_UINT32(50 * 60u, out.seconds); /* to 6:35, not 6:45 and not the 2 h chunk */
 }
 
+static void flow_post_events_snapshot(void); /* defined with the event cases below */
+
+/* The charge nag's seam, from the flow's side. The inputs are the one alarm
+   compute's: an alarm within 12 h, and the two settings. */
+void test_the_nag_inputs_come_from_the_alarm_compute(void) {
+    flow_alarm_weekday(645);
+    flow_al_nag_pct = 30;
+    flow_al_nag_chirp = 15;
+    time_t now = flow_at(22, 0); /* 8 h 45 min before the next 6:45 */
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_TRUE(flow_nag_in_soon);
+    TEST_ASSERT_EQUAL_UINT8(30, flow_nag_in_pct);
+    TEST_ASSERT_EQUAL_UINT16(15, flow_nag_in_chirp);
+}
+
+void test_the_nag_inputs_say_no_alarm_when_none_is_armed(void) {
+    flow_al_nag_pct = 30;
+    time_t now = flow_at(22, 0);
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now); /* no alarm configured */
+    TEST_ASSERT_FALSE(flow_nag_in_soon);
+}
+
+void test_the_nag_session_makes_the_bedtime_sleep_two_minutes(void) {
+    flow_alarm_weekday(645);
+    time_t now = flow_at(22, 0);
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    flow_nag_chirping = true;
+    TEST_ASSERT_TRUE(wake_flow_sleep_readings(now).bedtime_nag);
+    sleep_outcome_t out = wake_flow_sleep_outcome(WAKE_SLEEP_BEDTIME, now);
+    TEST_ASSERT_EQUAL_UINT32(BEDTIME_NAG_SLEEP_SEC, out.seconds);
+    flow_nag_chirping = false;
+    out = wake_flow_sleep_outcome(WAKE_SLEEP_BEDTIME, now);
+    TEST_ASSERT_EQUAL_UINT32(2 * 60 * 60u, out.seconds);
+}
+
+/* The window being built carries the gate's one event, queued once. */
+void test_the_stats_snapshot_queues_the_nag_event_once(void) {
+    time_t now = flow_at(22, 0);
+    mock_time_set(now);
+    alarm_ring_guard(&s_alarm);
+    flow_nag_event_pending = true;
+    flow_nag_event_at = (uint32_t)now;
+    flow_post_events_snapshot();
+    TEST_ASSERT_EQUAL_UINT8(1, s_alarm.evt.n);
+    TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_CHARGE_NAG, s_alarm.evt.ev[0].kind);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)now, s_alarm.evt.ev[0].at);
+    flow_post_events_snapshot(); /* a second window does not queue it again */
+    TEST_ASSERT_EQUAL_UINT8(1, s_alarm.evt.n);
+}
+
 /* The OTA gate and the marker keep the alarm's own instant: the lead must not
    widen "due within 15 minutes" into 25. */
 void test_the_ota_gate_still_aims_at_the_alarm_not_the_lead(void) {
@@ -16310,6 +16411,10 @@ int main(void) {
     RUN_TEST(test_lead_zero_opens_no_prealarm_window);
     RUN_TEST(test_sleep_wakes_at_prealarm_lead_in_the_flow);
     RUN_TEST(test_bedtime_sleep_capped_at_prealarm);
+    RUN_TEST(test_the_nag_inputs_come_from_the_alarm_compute);
+    RUN_TEST(test_the_nag_inputs_say_no_alarm_when_none_is_armed);
+    RUN_TEST(test_the_nag_session_makes_the_bedtime_sleep_two_minutes);
+    RUN_TEST(test_the_stats_snapshot_queues_the_nag_event_once);
     RUN_TEST(test_the_ota_gate_still_aims_at_the_alarm_not_the_lead);
     RUN_TEST(test_a_dismissal_queues_dismissed_and_the_same_wake_flushes_it);
     RUN_TEST(test_a_missed_alarm_queues_missed);

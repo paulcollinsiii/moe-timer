@@ -1,0 +1,21 @@
+# Example: tell a person's phone when a MagTag asks to be plugged in for the
+# morning alarm. Contract: docs/behavior/alarm_clock.md ("The bed-time charge
+# nag") and docs/home_assistant/reference.md (the `alarm` event entity).
+#
+# The device queues one `charge_nag` event when Bed Time engages with an alarm
+# armed within 12 h, a battery at or under alarm_nag_pct, and no charger seen.
+# The next network window publishes it (the engage opens one straight away).
+#
+# Edit the entities below: the device node (magtag_1a0a5c, from its entity ids)
+# and the notify service.
+- alias: "MagTag — plug me in for the alarm"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: event.magtag_1a0a5c_alarm
+      attribute: event_type
+      to: charge_nag
+  actions:
+    - action: notify.notify
+      data:
+        message: "The MagTag is low and has an alarm set: plug it in."

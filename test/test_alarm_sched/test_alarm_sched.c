@@ -327,6 +327,24 @@ void test_load_lead_minutes_default_and_clamp(void) {
     TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_LEAD_HI, c.lead_min);
 }
 
+void test_load_nag_settings_default_and_clamp(void) {
+    alarm_cfg_t c;
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT8(25, c.nag_pct);
+    TEST_ASSERT_EQUAL_UINT8(BATT_NAG_DEFAULT_PCT, c.nag_pct);
+    TEST_ASSERT_EQUAL_UINT16(20, c.nag_chirp_min);
+    hal_nvs_write_u16(NVS_KEY_ALARM_NAG_PCT, 0);
+    hal_nvs_write_u16(NVS_KEY_ALARM_NAG_CHIRP, 0);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT8(0, c.nag_pct); /* 0 is a real setting: the nag is off */
+    TEST_ASSERT_EQUAL_UINT16(0, c.nag_chirp_min);
+    nvs_config_set_alarm_nag_pct(60000);
+    nvs_config_set_alarm_nag_chirp_min(60000);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT8(CFG_BOUND_ALARM_NAG_PCT_HI, c.nag_pct);
+    TEST_ASSERT_EQUAL_UINT16(CFG_BOUND_ALARM_NAG_MIN_HI, c.nag_chirp_min);
+}
+
 void test_load_card_minutes_default_and_clamp(void) {
     alarm_cfg_t c;
     alarm_cfg_load(&c);
@@ -429,6 +447,7 @@ int main(void) {
     RUN_TEST(test_load_clamps_corrupt_ramp);
     RUN_TEST(test_load_lead_minutes_default_and_clamp);
     RUN_TEST(test_load_card_minutes_default_and_clamp);
+    RUN_TEST(test_load_nag_settings_default_and_clamp);
     RUN_TEST(test_load_led_settings);
     RUN_TEST(test_midnight_alarm_in_horizon);
     RUN_TEST(test_load_defaults_and_values);

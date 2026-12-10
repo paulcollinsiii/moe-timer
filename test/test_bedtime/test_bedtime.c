@@ -126,8 +126,58 @@ void test_alert_for_an_eligible_timer_running_into_bedtime(void) {
     TEST_ASSERT_FALSE(bedtime_should_alert(TIMER_IDLE, false));
 }
 
+/* ---- the charge nag's decisions ---- */
+
+void test_nag_due_when_armed_low_unplugged(void) {
+    TEST_ASSERT_TRUE(bedtime_nag_due(true, 20, 25, false));
+    /* AT the threshold counts: "battery <= threshold". */
+    TEST_ASSERT_TRUE(bedtime_nag_due(true, 25, 25, false));
+    TEST_ASSERT_FALSE(bedtime_nag_due(true, 26, 25, false));
+}
+
+/* Review Focus 5: a night with no alarm armed for the morning is silent, however
+   low the battery is. */
+void test_no_nag_without_alarm(void) {
+    TEST_ASSERT_FALSE(bedtime_nag_due(false, 12, 25, false));
+    TEST_ASSERT_FALSE(bedtime_nag_due(false, 0, 100, false));
+}
+
+void test_no_nag_on_power(void) {
+    TEST_ASSERT_FALSE(bedtime_nag_due(true, 12, 25, true));
+}
+
+void test_a_zero_threshold_turns_the_nag_off(void) {
+    TEST_ASSERT_FALSE(bedtime_nag_due(true, 0, 0, false));
+    TEST_ASSERT_FALSE(bedtime_nag_due(true, 12, 0, false));
+}
+
+/* "Armed for the morning" is an alarm within the next 12 hours: Bed Time is
+   evening, so the next ring is tomorrow's. */
+void test_an_alarm_within_twelve_hours_is_armed(void) {
+    const time_t now = 1800000000;
+    TEST_ASSERT_FALSE(bedtime_alarm_soon(0, now)); /* none armed */
+    TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now + 10 * 3600, now));
+    TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now + 12 * 3600, now));
+    TEST_ASSERT_FALSE(bedtime_alarm_soon((uint32_t)now + 12 * 3600 + 1, now));
+    TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now - 60, now)); /* due and not yet rung */
+}
+
+/* The chirps run from the engage until `until` and then stop. */
+void test_nag_chirps_only_until_the_end_of_the_session(void) {
+    TEST_ASSERT_TRUE(bedtime_nag_chirping(1000, 1000 + 1200));
+    TEST_ASSERT_TRUE(bedtime_nag_chirping(1000 + 1199, 1000 + 1200));
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000 + 1200, 1000 + 1200));
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000, 0)); /* a session with no chirps */
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_nag_due_when_armed_low_unplugged);
+    RUN_TEST(test_no_nag_without_alarm);
+    RUN_TEST(test_no_nag_on_power);
+    RUN_TEST(test_a_zero_threshold_turns_the_nag_off);
+    RUN_TEST(test_an_alarm_within_twelve_hours_is_armed);
+    RUN_TEST(test_nag_chirps_only_until_the_end_of_the_session);
     RUN_TEST(test_break_crossing_is_source_agnostic);
     RUN_TEST(test_alert_for_an_eligible_timer_running_into_bedtime);
     RUN_TEST(test_hhmm_zero_is_valid_disabled);

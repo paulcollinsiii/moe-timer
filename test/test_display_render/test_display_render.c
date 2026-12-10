@@ -2472,6 +2472,71 @@ void test_the_bedtime_screen_fits_the_panel(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, edge_ink, msg);
 }
 
+/* The charge nag's Bed Time variant: the same inverted night screen, with the
+   charge art and "Plug me in for your alarm!" in place of the bed and
+   "Goodnight!". */
+void test_bedtime_nag_screen(void) {
+    display_screens_build_bedtime_nag(NULL);
+    assert_matches_golden("bedtime_nag");
+}
+
+void test_the_bedtime_nag_screen_fits_the_panel(void) {
+    display_screens_build_bedtime_nag(NULL);
+    lv_refr_now(s_disp);
+    int edge_ink = 0, ink = 0;
+    for (int y = 0; y < VER; y++) {
+        for (int x = 0; x < HOR; x++) {
+            if (!white_px(x, y))
+                continue;
+            ink++;
+            if (x < 2 || x > HOR - 3 || y < 2 || y > VER - 3)
+                edge_ink++;
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(ink > 0, "the nag screen painted nothing");
+    char msg[64];
+    snprintf(msg, sizeof(msg), "%d ink pixels within 2 px of an edge", edge_ink);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, edge_ink, msg);
+}
+
+/* The words keep 4 px clear of the art's ink (render the art alone, then the
+   whole screen: what is new is the words), and are the only new ink right of
+   the art. */
+static uint8_t s_nag_art_alone[FB_BYTES];
+
+void test_the_bedtime_nag_words_keep_clear_of_the_art(void) {
+    lv_obj_t *scr = fresh_screen(true);
+    build_sprite(scr, &SPRITE_CHARGE, CHARGE_ART_X, (DISP_VER - SPRITE_CHARGE.h) / 2, lv_color_white());
+    lv_refr_now(s_disp);
+    memcpy(s_nag_art_alone, s_captured, FB_BYTES);
+    int art_r = -1;
+    for (int y = 0; y < VER; y++) {
+        for (int x = 0; x < HOR; x++) {
+            if (white_px(x, y) && x > art_r)
+                art_r = x;
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(art_r > 0, "the charge art painted nothing");
+
+    display_screens_build_bedtime_nag(NULL);
+    lv_refr_now(s_disp);
+    int words_l = HOR, words_ink = 0;
+    for (int y = 0; y < VER; y++) {
+        for (int x = 0; x < HOR; x++) {
+            const bool alone = ((s_nag_art_alone[y * (HOR / 8) + x / 8] >> (7 - (x & 7))) & 1) != 0;
+            if (white_px(x, y) && !alone) {
+                words_ink++;
+                if (x < words_l)
+                    words_l = x;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(words_ink > 0, "the nag screen has no words");
+    char msg[64];
+    snprintf(msg, sizeof(msg), "words start at x %d, art ink ends at x %d", words_l, art_r);
+    TEST_ASSERT_TRUE_MESSAGE(words_l >= art_r + 4, msg);
+}
+
 /* The bed-time art: BEDTIME_INK (3552, the ink count of
    tools/sprites/bedtime.png; test_gen_sprites.py TestBedtime.INK is the
    single source and asserts the PNG still has it) white pixels, exactly,
@@ -3961,6 +4026,9 @@ int main(void) {
     RUN_TEST(test_no_clock_screen);
     RUN_TEST(test_the_no_clock_screen_fits_the_panel);
     RUN_TEST(test_bedtime_screen);
+    RUN_TEST(test_bedtime_nag_screen);
+    RUN_TEST(test_the_bedtime_nag_screen_fits_the_panel);
+    RUN_TEST(test_the_bedtime_nag_words_keep_clear_of_the_art);
     RUN_TEST(test_the_bedtime_screen_fits_the_panel);
     RUN_TEST(test_the_bedtime_screen_paints_the_art_at_the_left);
     RUN_TEST(test_the_bedtime_words_never_overlap_the_art);

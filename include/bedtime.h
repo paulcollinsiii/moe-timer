@@ -7,6 +7,8 @@
 #define BEDTIME_H
 
 #include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
 
 #include "timer.h" /* timer_state_t */
 
@@ -34,5 +36,24 @@ bool bedtime_break_would_cross(int now_min, int dur_min, int bed_min);
    break runs behind whatever timer is selected, so the active state
    alone would miss it. */
 bool bedtime_should_alert(timer_state_t state, bool break_active);
+
+/* ---- the charge nag ----------------------------------------------------
+ *
+ * At bed time, with an alarm armed for the morning, the battery at or under the
+ * nag threshold and no power inferred (battery_policy_on_power), the Bed Time
+ * screen asks to be plugged in, chirps for a while and tells Home Assistant. */
+
+/* `alarm_armed_next_12h` is bedtime_alarm_soon(); batt_pct is the state of
+   charge. nag_pct 0 turns the nag off. (A device at or under the Charge Me!
+   level is taken by that lock before Bed Time is ever judged.) */
+bool bedtime_nag_due(bool alarm_armed_next_12h, uint8_t batt_pct, uint8_t nag_pct, bool on_power);
+
+/* Is an alarm (the earliest upcoming ring, epoch; 0 = none) within the next 12
+   hours? A past instant (due, not yet rung) counts. */
+bool bedtime_alarm_soon(uint32_t alarm_wall, time_t now);
+
+/* Does the chirp session that ends at `until` (epoch; 0 = no chirps) still
+   run at `now`? */
+bool bedtime_nag_chirping(time_t now, uint32_t until);
 
 #endif /* BEDTIME_H */

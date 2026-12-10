@@ -78,6 +78,12 @@ void alarm_cfg_load(alarm_cfg_t *out) {
     out->card_min = NVS_DEFAULT_ALARM_CARD_MIN;
     (void)nvs_config_get_alarm_card_min(&out->card_min);
     out->card_min = clamp_u16(out->card_min, 0, CFG_BOUND_ALARM_CARD_HI);
+    uint16_t nag_pct = NVS_DEFAULT_ALARM_NAG_PCT;
+    (void)nvs_config_get_alarm_nag_pct(&nag_pct);
+    out->nag_pct = (uint8_t)clamp_u16(nag_pct, 0, CFG_BOUND_ALARM_NAG_PCT_HI);
+    out->nag_chirp_min = NVS_DEFAULT_ALARM_NAG_CHIRP_MIN;
+    (void)nvs_config_get_alarm_nag_chirp_min(&out->nag_chirp_min);
+    out->nag_chirp_min = clamp_u16(out->nag_chirp_min, 0, CFG_BOUND_ALARM_NAG_MIN_HI);
     nvs_config_get_alarm_next_at(&out->override_wall);
 }
 
