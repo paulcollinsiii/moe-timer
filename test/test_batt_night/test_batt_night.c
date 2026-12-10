@@ -19,6 +19,8 @@ void setUp(void) {
     memset(&s_power, 0, sizeof s_power);
     s_bed_soc = 0;
     s_bed_set = false;
+    s_bed_at = 0;
+    mock_time_reset();
 }
 void tearDown(void) {}
 
@@ -144,8 +146,73 @@ void test_on_power_is_the_latched_verdict(void) {
     TEST_ASSERT_TRUE(batt_night_on_power());
 }
 
+/* A charge in the middle of the night voids it, even when the verdict has
+   unlatched again by the morning: the drain it would record is hidden. */
+void test_night_with_a_mid_night_charge_records_nothing(void) {
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(4200);
+    batt_night_sample(4200); /* on power */
+    TEST_ASSERT_TRUE(batt_night_on_power());
+    const int fall[] = {3700, 3700, 3650, 3640}; /* unplugged, drained */
+    for (int i = 0; i < 4; i++)
+        batt_night_sample(fall[i]);
+    TEST_ASSERT_FALSE(batt_night_on_power());
+    batt_night_alarm();
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+}
+
+/* A night that stayed open past its morning (the alarm was off, the day went
+   by) is dropped rather than recorded as one enormous night. */
+void test_night_longer_than_sixteen_hours_is_dropped(void) {
+    const time_t bed = 1800000000;
+    mock_time_set(bed);
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(3800);
+    mock_time_set(bed + 17 * 3600);
+    batt_night_alarm();
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    /* 10 hours is a night */
+    mock_time_set(bed);
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(3800);
+    mock_time_set(bed + 10 * 3600);
+    batt_night_alarm();
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(25, h.drop[0]);
+}
+
+void test_night_with_a_clock_step_back_is_dropped(void) {
+    const time_t bed = 1800000000;
+    mock_time_set(bed);
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(3800);
+    mock_time_set(bed - 3600);
+    batt_night_alarm();
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+}
+
+void test_power_ready_follows_the_samples(void) {
+    TEST_ASSERT_FALSE(batt_night_power_ready());
+    for (int i = 0; i < 3; i++)
+        batt_night_sample(3800);
+    TEST_ASSERT_FALSE(batt_night_power_ready());
+    batt_night_sample(3800);
+    TEST_ASSERT_TRUE(batt_night_power_ready());
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_night_with_a_mid_night_charge_records_nothing);
+    RUN_TEST(test_night_longer_than_sixteen_hours_is_dropped);
+    RUN_TEST(test_night_with_a_clock_step_back_is_dropped);
+    RUN_TEST(test_power_ready_follows_the_samples);
     RUN_TEST(test_soc_is_the_latest_reading_and_unknown_is_full);
     RUN_TEST(test_on_power_is_the_latched_verdict);
     RUN_TEST(test_night_records_the_drop_at_the_alarm);

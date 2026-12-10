@@ -164,6 +164,19 @@ void test_on_power_charging_below_top_stays_on(void) {
     TEST_ASSERT_TRUE(p.on);
 }
 
+/* After a reset the inference starts empty; it has latched a verdict only once
+   a rise or fall could have been seen on two consecutive evaluations. */
+void test_power_ready_after_four_good_samples(void) {
+    batt_power_t p = {0};
+    TEST_ASSERT_FALSE(battery_policy_power_ready(&p));
+    for (int i = 1; i <= 6; i++) {
+        (void)battery_policy_on_power(&p, 3800);
+        (void)battery_policy_on_power(&p, 0); /* a failed read is not a sample */
+        TEST_ASSERT_EQUAL(i >= BATT_POWER_READY_SAMPLES, battery_policy_power_ready(&p));
+    }
+    TEST_ASSERT_EQUAL_INT(4, BATT_POWER_READY_SAMPLES);
+}
+
 /* ---- the suggested nag threshold ---- */
 
 void test_suggest_uses_worst_drop(void) {
@@ -198,6 +211,7 @@ int main(void) {
     RUN_TEST(test_on_power_unplug_from_full_slow_discharge_unlatches);
     RUN_TEST(test_on_power_plateau_noise_at_top_does_not_flap);
     RUN_TEST(test_on_power_charging_below_top_stays_on);
+    RUN_TEST(test_power_ready_after_four_good_samples);
     RUN_TEST(test_suggest_uses_worst_drop);
     RUN_TEST(test_suggest_default_without_history);
     RUN_TEST(test_drain_history_keeps_the_last_seven_nights);

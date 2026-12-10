@@ -51,7 +51,14 @@ typedef struct {
     uint16_t mv_last; /* the reading one wake ago, 0 = none */
     int8_t last_ev;   /* the previous evaluation's evidence: +1 on power, -1 off, 0 none */
     uint8_t on;       /* the latched verdict */
+    uint8_t n;        /* good samples folded in, saturating at BATT_POWER_READY_SAMPLES */
 } batt_power_t;
+
+/* A verdict needs two agreeing evaluations, and the first evaluation that can
+   see a rise or a fall is the third sample (it needs a reading two wakes back):
+   so a freshly reset inference is blind for this many wakes. The nag stays
+   silent until then rather than nag a device that is in fact charging. */
+#define BATT_POWER_READY_SAMPLES 4
 
 /* Fold in this wake's reading (mv <= 0 is a failed ADC read: not a sample, and
    nothing moves) and return the latched verdict. The evidence of one evaluation
@@ -61,6 +68,10 @@ typedef struct {
    changes ONLY when two consecutive evaluations agree against it (Review Focus
    4: a reading flapping around 4.15 V must not flap the nag). */
 bool battery_policy_on_power(batt_power_t *p, int mv_now);
+
+/* Has the inference seen enough samples to have latched a verdict if there
+   was one to latch? False right after a reset. */
+bool battery_policy_power_ready(const batt_power_t *p);
 
 /* The nag threshold the overnight drain suggests: the Charge Me! level, the
    worst of the last `n` overnight drops (percent), and a margin, clamped to 100;

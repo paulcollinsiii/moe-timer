@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "battery.h" /* battery_percent_from_mv */
+#include "hal_time.h"
 #include "nvs_config.h"
 
 #ifndef NATIVE
@@ -12,9 +13,22 @@
 static RTC_DATA_ATTR batt_power_t s_power; /* the on-power inference */
 static RTC_DATA_ATTR uint8_t s_bed_soc;    /* percent when Bed Time engaged */
 static RTC_DATA_ATTR bool s_bed_set;       /* the night is open */
+static RTC_DATA_ATTR uint32_t s_bed_at;    /* epoch when it opened */
+
+/* A night is the evening to the morning alarm; anything longer stayed open past
+   its morning (alarm off, the day went by) and says nothing about a night. */
+#define NIGHT_MAX_SEC (16 * 3600)
 
 void batt_night_sample(int mv) {
     (void)battery_policy_on_power(&s_power, mv);
+    /* Any sample on power while the night is open voids it: the charger hid the
+       drain, even if the verdict has unlatched again by the morning. */
+    if (s_power.on)
+        s_bed_set = false;
+}
+
+bool batt_night_power_ready(void) {
+    return battery_policy_power_ready(&s_power);
 }
 
 uint8_t batt_night_soc(void) {
@@ -31,6 +45,7 @@ void batt_night_bed(void) {
     if (s_power.mv_last == 0)
         return; /* no reading yet: no night */
     s_bed_soc = (uint8_t)battery_percent_from_mv(s_power.mv_last);
+    s_bed_at = (uint32_t)hal_time_now();
     s_bed_set = true;
 }
 
@@ -50,6 +65,9 @@ void batt_night_alarm(void) {
         return;
     s_bed_set = false;
     if (s_power.on || s_power.mv_last == 0)
+        return;
+    const int64_t span = (int64_t)hal_time_now() - (int64_t)s_bed_at;
+    if (span < 0 || span > NIGHT_MAX_SEC)
         return;
     const int soc = battery_percent_from_mv(s_power.mv_last);
     if (soc > s_bed_soc)

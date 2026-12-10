@@ -31,7 +31,13 @@ bool battery_policy_on_power(batt_power_t *p, int mv_now) {
     p->last_ev = (int8_t)ev;
     p->mv_old = p->mv_last;
     p->mv_last = (uint16_t)(mv_now > UINT16_MAX ? UINT16_MAX : mv_now);
+    if (p->n < BATT_POWER_READY_SAMPLES)
+        p->n++;
     return p->on != 0;
+}
+
+bool battery_policy_power_ready(const batt_power_t *p) {
+    return p->n >= BATT_POWER_READY_SAMPLES;
 }
 
 uint8_t battery_policy_suggest_nag_pct(const uint8_t *drops, int n) {
