@@ -103,8 +103,9 @@ break that begins also ends it.
 
 The card is the retained message on `magtag/<id>/card` when the device received
 it since the instance's pre-alarm window opened (alarm minus `alarm_lead_min`),
-otherwise a built-in one: "Good morning", the day type, screen time minutes
-and, when any are outstanding, the chore count. The broker re-delivers the
+otherwise a built-in one: "Good morning", the day type, today's Screen time in
+minutes (the Screen timer's own allowance with today's adjustment, whichever
+timer is selected) and, when any are outstanding, the chore count. The broker re-delivers the
 retained card in every window, and the device counts a card as received only
 when its content differs from the one it holds, so the card must change to be
 fresh: the example automation `tools/ha/magtag_publish_card.yaml` dates it. An

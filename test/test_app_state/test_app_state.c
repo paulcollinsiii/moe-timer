@@ -178,6 +178,27 @@ void test_display_does_not_clamp_a_grant(void) {
     TEST_ASSERT_EQUAL_INT32(18000, st.remaining_sec);
 }
 
+/* The Good-morning card is about the Screen timer, not whichever timer the
+   alarm happened to ring over: with Piano (15 min) selected the allowance is
+   still the 60 min weekday, adjusted by Screen's own bank. */
+void test_screen_allowance_ignores_the_selected_slot(void) {
+    TEST_ASSERT_EQUAL_UINT32(3600, app_state_screen_allowance_sec(T0));
+    select_slot(1); /* Piano, 15 min */
+    TEST_ASSERT_EQUAL_UINT32(3600, app_state_screen_allowance_sec(T0));
+}
+
+void test_screen_allowance_includes_screens_own_bank_only(void) {
+    timer_bonus_reconcile(0, -2700); /* Screen -45 */
+    select_slot(1);
+    timer_adjust(1, 300); /* Piano +5, must not leak */
+    TEST_ASSERT_EQUAL_UINT32(900, app_state_screen_allowance_sec(T0));
+}
+
+void test_screen_allowance_clamps_at_zero(void) {
+    timer_bonus_reconcile(0, -7200);
+    TEST_ASSERT_EQUAL_UINT32(0, app_state_screen_allowance_sec(T0));
+}
+
 void test_display_idle_extra_timer_reports_its_own_bank(void) {
     /* A cmd grant can bank on any slot; the split reads the ACTIVE slot's
        bank, not slot 0's. */
@@ -1076,6 +1097,9 @@ int main(void) {
     RUN_TEST(test_display_gate_release_cannot_outrun_the_days_default);
     RUN_TEST(test_display_running_passes_remaining_through);
     RUN_TEST(test_display_extra_timer_uses_def_duration_and_name);
+    RUN_TEST(test_screen_allowance_ignores_the_selected_slot);
+    RUN_TEST(test_screen_allowance_includes_screens_own_bank_only);
+    RUN_TEST(test_screen_allowance_clamps_at_zero);
     RUN_TEST(test_display_charge_warn_tracks_battery_band);
     RUN_TEST(test_display_fw_version_passes_through);
     RUN_TEST(test_next_alarm_wall_reaches_display_state);

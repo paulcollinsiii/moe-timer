@@ -58,6 +58,10 @@ static uint32_t effective_allocation(uint32_t base, int slot) {
     return (a > 0) ? (uint32_t)a : 0;
 }
 
+uint32_t app_state_screen_allowance_sec(time_t now) {
+    return effective_allocation(schedule_get_allocation_sec(schedule_get_day_type(now)), 0);
+}
+
 display_state_t app_state_display(const app_state_in_t *in, int32_t remaining, time_t now) {
     day_type_t dt = schedule_get_day_type(now);
     /* Extra timers have a fixed configured duration; Screen (slot 0)

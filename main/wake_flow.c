@@ -3723,7 +3723,10 @@ static void wake_flow_card_paint(time_t now) {
     const int64_t window_start = (int64_t)s_alarm.alarm_wall - (int64_t)s_alarm_cfg.lead_min * 60;
     if (!alarm_card_load(&card) || !alarm_card_fresh(&card, window_start > 0 ? (uint32_t)window_start : 0)) {
         const display_state_t st = make_display_state(0, now);
-        alarm_card_fallback(&card, schedule_get_day_type(now), st.allocation_sec / 60, st.chore_outstanding);
+        /* Screen's allowance, NOT st.allocation_sec: that is the SELECTED slot's, so
+           an alarm that rang over Meditation read "Screen time 15 min". */
+        alarm_card_fallback(&card, schedule_get_day_type(now), app_state_screen_allowance_sec(now) / 60,
+                            st.chore_outstanding);
     }
     display_card(&card);
     s_alarm_on_glass = true;

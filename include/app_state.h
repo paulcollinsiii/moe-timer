@@ -34,6 +34,13 @@ extern "C" {
    follows the day schedule. */
 display_state_t app_state_display(const app_state_in_t *in, int32_t remaining, time_t now);
 
+/* Today's Screen (slot 0) allowance in seconds, whichever slot is selected:
+   the day type's allocation plus the adjustment banked on (or folded into)
+   Screen, clamped at 0 -- what the Screen timer itself would show as its
+   whole day. For the Good-morning card, which is about the Screen timer
+   even when the alarm rang over another selection. */
+uint32_t app_state_screen_allowance_sec(time_t now);
+
 /* Side-effect-free stat snapshot for the HA session (never ticks the
    state machine). Per-slot remaining/limit ([0] = Screen): a started
    slot's allocation includes HA grants; IDLE falls back to the

@@ -1610,6 +1610,17 @@ int battery_percent_from_mv(int mv) {
     return pct;
 }
 
+/* The SELECTED slot's allocation (what the real app_state_display reports as
+   allocation_sec) and Screen's own allowance (app_state_screen_allowance_sec),
+   told apart so a card built from the wrong one is caught. */
+static uint32_t flow_active_alloc_sec;
+static uint32_t flow_screen_allowance_sec;
+
+uint32_t app_state_screen_allowance_sec(time_t now) {
+    (void)now;
+    return flow_screen_allowance_sec;
+}
+
 display_state_t app_state_display(const app_state_in_t *in, int32_t remaining, time_t now) {
     flow_log_push(EV_MAKE_STATE);
     flow_assembled_mv = in->batt_mv;
@@ -1623,6 +1634,7 @@ display_state_t app_state_display(const app_state_in_t *in, int32_t remaining, t
     display_state_t st;
     memset(&st, 0, sizeof st);
     st.remaining_sec = remaining;
+    st.allocation_sec = flow_active_alloc_sec;
     st.wall_time = now;
     st.timer_state = flow_made_state_kind;
     st.break_banner = flow_made_break_banner;
@@ -2901,6 +2913,8 @@ void setUp(void) {
     flow_nag_event_pending = false;
     flow_nag_event_at = 0;
     flow_card_shots = 0;
+    flow_active_alloc_sec = 0;
+    flow_screen_allowance_sec = 0;
     flow_has_stored_card = false;
     flow_card_in_window = NULL;
     flow_card_glass = false;
@@ -15452,6 +15466,18 @@ void test_a_card_the_dismissal_window_fetched_is_the_one_shown(void) {
     TEST_ASSERT_EQUAL_STRING("Just in", flow_card_shot.title);
 }
 
+/* Bench bug: the alarm rang with Meditation (15 min) selected and the built-in
+   card said "Screen time 15 min". It is Screen's allowance, whatever is selected. */
+void test_the_built_in_card_shows_screens_allowance_not_the_selected_slots(void) {
+    flow_al_card = 30;
+    flow_active_alloc_sec = 15 * 60;
+    flow_screen_allowance_sec = 45 * 60;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_STRING("Screen time 45 min", flow_card_shot.lines[1]);
+}
+
 void test_no_stored_card_shows_the_built_in_one(void) {
     flow_al_card = 30;
     flow_alarm_weekday(645);
@@ -16394,6 +16420,7 @@ int main(void) {
     RUN_TEST(test_a_stale_card_is_replaced_by_the_built_in_one);
     RUN_TEST(test_a_card_received_at_the_window_start_is_fresh);
     RUN_TEST(test_a_card_the_dismissal_window_fetched_is_the_one_shown);
+    RUN_TEST(test_the_built_in_card_shows_screens_allowance_not_the_selected_slots);
     RUN_TEST(test_no_stored_card_shows_the_built_in_one);
     RUN_TEST(test_the_card_survives_minute_ticks_and_reverts_after_its_timeout);
     RUN_TEST(test_the_card_end_is_a_wake_the_sleep_plan_honours);
