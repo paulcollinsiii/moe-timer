@@ -45,7 +45,7 @@ typedef enum {
    With phase 2's ramp keys and the LED colour and level (led, ledp) it is
    2148 B, 411 B under. With phase 3's pre-alarm lead (lead) it is 2158 B,
    401 B under. With phase 4's card lifetime (card) it is 2169 B, 390 B under.
-   With phase 5's charge nag (nagp, nagm) it is 2191 B, 368 B under (the alarm
+   With phase 5's charge nag (nagp, nagm) it is 2190 B, 369 B under (the alarm
    state group's worst case, test_ha_config: 840 of 1536 B).
    test_receive_buffer_is_2560 pins the number. */
 #define CONFIG_BUF_MAX 2560

@@ -57,7 +57,7 @@ static uint8_t s_nag_pct;
 static uint16_t s_nag_chirp_min;
 static bool s_nag_alarm_soon;
 static RTC_DATA_ATTR bool s_nag_standing;
-static RTC_DATA_ATTR uint32_t s_nag_until;
+static RTC_DATA_ATTR uint32_t s_nag_start; /* epoch the session began; its end is start + chirp_min */
 static RTC_DATA_ATTR uint32_t s_nag_event_at;
 
 /* Config-error lock (design 5.3): today's chore_free_* exceeds the
@@ -396,6 +396,22 @@ static bool check_clock(time_t *now) {
 
 /* ---- bed time ----------------------------------------------------------- */
 
+/* The nag's session ends: the screen is no longer the ask, so its art episode
+   ends with it. A no-op when no session stands. */
+static void nag_end(void) {
+    if (s_nag_standing)
+        display_lock_art_end(SPRITE_LOCK_CHARGE);
+    s_nag_standing = false;
+    s_nag_start = 0;
+}
+
+/* The night is over (the lock let go): the session ends and an event still
+   undelivered is stale, so it is not published next morning. */
+static void nag_night_over(void) {
+    nag_end();
+    s_nag_event_at = 0;
+}
+
 /* The alarm rings through Bed Time. Only the flag goes: no repaint (the alarm
    screen replaces Bed Time), no s_bedtime_released (the wake's own paint after
    the ring is full for the alarm's reasons, wake_flow.c). The tick handler's
@@ -403,8 +419,7 @@ static bool check_clock(time_t *now) {
    again when it is still bed time. */
 void lock_gate_bedtime_release_for_alarm(void) {
     s_bedtime_locked = false;
-    s_nag_standing = false; /* the session ends with the lock (nag_end, below) */
-    s_nag_until = 0;
+    nag_night_over(); /* the session ends with the lock */
 }
 
 /* ---- the charge nag's session (the policy is bedtime.c's) ----------------
@@ -420,7 +435,7 @@ void lock_gate_bedtime_nag_inputs(bool alarm_armed_soon, uint8_t nag_pct, uint16
 }
 
 bool lock_gate_bedtime_nag_chirping(time_t now) {
-    return s_nag_standing && bedtime_nag_chirping(now, s_nag_until);
+    return s_nag_standing && bedtime_nag_chirping(now, s_nag_start, s_nag_chirp_min);
 }
 
 bool lock_gate_bedtime_nag_event_take(uint32_t *at) {
@@ -431,11 +446,6 @@ bool lock_gate_bedtime_nag_event_take(uint32_t *at) {
     return true;
 }
 
-static void nag_end(void) {
-    s_nag_standing = false;
-    s_nag_until = 0;
-}
-
 /* The Bed Time screen as it stands: the nag's variant while that session lives. */
 static void paint_bedtime(void) {
     if (s_nag_standing)
@@ -444,14 +454,20 @@ static void paint_bedtime(void) {
         display_bedtime();
 }
 
-/* The engage decides once whether the night opens with the ask. */
+/* The engage decides once whether the night opens with the ask. Never before bed
+   time is actually in force: an early engage (a break crossing it) is released by
+   the next locked wake, and a 2-minute cadence there would loop release and
+   re-engage. And never on an inference that was just reset: it cannot yet tell a
+   charging device from an unplugged one, so the nag fails silent. */
 static void nag_engage(time_t now) {
     nag_end();
+    if (!bedtime_active(time_util_minutes_of_day(now), config_cache_bedtime_minutes()) || !batt_night_power_ready())
+        return;
     if (!bedtime_nag_due(s_nag_alarm_soon, batt_night_soc(), s_nag_pct, batt_night_on_power()))
         return;
     s_nag_standing = true;
     s_nag_event_at = (uint32_t)now;
-    s_nag_until = s_nag_chirp_min ? (uint32_t)now + (uint32_t)s_nag_chirp_min * 60u : 0;
+    s_nag_start = (uint32_t)now;
 }
 
 void lock_gate_bedtime_hold_for_alarm(bool hold) {
@@ -547,7 +563,7 @@ static bool check_bedtime(time_t *now) {
     if (!bedtime_active(time_util_minutes_of_day(*now), config_cache_bedtime_minutes())) {
         if (s_bedtime_locked) {
             s_bedtime_locked = false;
-            nag_end();
+            nag_night_over();
             s_bedtime_released = true; /* repaint over the Bed Time screen */
             display_lock_art_end(SPRITE_LOCK_BEDTIME);
             ESP_LOGW(TAG, "Bed time released");
@@ -562,7 +578,7 @@ static bool check_bedtime(time_t *now) {
        again, no window (the radio never overlaps the sound, and a window every
        two minutes is a drain of its own), the glass already holds the ask. */
     if (s_nag_standing && batt_night_on_power())
-        nag_end(); /* plugged in: the plain screen comes back with the next window's paint */
+        nag_end(); /* plugged in: the plain screen comes back this wake, with the window's closing paint */
     if (lock_gate_bedtime_nag_chirping(*now)) {
         audio_break_over_chime();
         enter_deep_sleep(lock_gate_sleep_mode());
@@ -575,7 +591,7 @@ static bool check_bedtime(time_t *now) {
     *now = hal_time_now();
     if (!bedtime_active(time_util_minutes_of_day(*now), config_cache_bedtime_minutes())) {
         s_bedtime_locked = false;
-        nag_end();
+        nag_night_over();
         s_bedtime_released = true;
         display_lock_art_end(SPRITE_LOCK_BEDTIME);
         ESP_LOGW(TAG, "Bed time released (config edit or clock step)");

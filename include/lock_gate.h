@@ -89,7 +89,7 @@ bool lock_gate_bedtime_in_force(time_t now);
 void lock_gate_bedtime_release_for_alarm(void);
 
 /* The bed-time charge nag (policy: bedtime.h). The wake flow sets the inputs
-   before the gates every wake: is an alarm armed within 12 h, the threshold
+   before the gates every wake: is an alarm armed within 24 h, the threshold
    (0 = off) and the chirp minutes (0 = screen and event only). When Bed Time
    engages and the nag is due, the lock paints its "Plug me in" variant, chirps,
    and queues one charge_nag event; for the chirp minutes the locked re-wakes

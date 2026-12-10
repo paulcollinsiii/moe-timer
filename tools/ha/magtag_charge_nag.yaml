@@ -3,7 +3,7 @@
 # nag") and docs/home_assistant/reference.md (the `alarm` event entity).
 #
 # The device queues one `charge_nag` event when Bed Time engages with an alarm
-# armed within 12 h, a battery at or under alarm_nag_pct, and no charger seen.
+# armed within 24 h, a battery at or under alarm_nag_pct, and no charger seen.
 # The next network window publishes it (the engage opens one straight away).
 #
 # Edit the entities below: the device node (magtag_1a0a5c, from its entity ids)
@@ -11,10 +11,16 @@
 - alias: "MagTag — plug me in for the alarm"
   mode: single
   triggers:
+    # The event entity's STATE (its timestamp) changes with every event, so two
+    # nags in a row each fire; a trigger on the event_type attribute would not
+    # see the second one (the attribute did not change).
     - trigger: state
       entity_id: event.magtag_1a0a5c_alarm
+  conditions:
+    - condition: state
+      entity_id: event.magtag_1a0a5c_alarm
       attribute: event_type
-      to: charge_nag
+      state: charge_nag
   actions:
     - action: notify.notify
       data:

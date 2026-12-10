@@ -43,17 +43,20 @@ bool bedtime_should_alert(timer_state_t state, bool break_active);
  * nag threshold and no power inferred (battery_policy_on_power), the Bed Time
  * screen asks to be plugged in, chirps for a while and tells Home Assistant. */
 
-/* `alarm_armed_next_12h` is bedtime_alarm_soon(); batt_pct is the state of
+/* `alarm_armed_next_day` is bedtime_alarm_soon(); batt_pct is the state of
    charge. nag_pct 0 turns the nag off. (A device at or under the Charge Me!
    level is taken by that lock before Bed Time is ever judged.) */
-bool bedtime_nag_due(bool alarm_armed_next_12h, uint8_t batt_pct, uint8_t nag_pct, bool on_power);
+bool bedtime_nag_due(bool alarm_armed_next_day, uint8_t batt_pct, uint8_t nag_pct, bool on_power);
 
-/* Is an alarm (the earliest upcoming ring, epoch; 0 = none) within the next 12
-   hours? A past instant (due, not yet rung) counts. */
+/* Is an alarm (the earliest upcoming ring, epoch; 0 = none) less than 24 hours
+   away, i.e. before the next Bed Time engages? A past instant (due, not yet
+   rung) counts. */
 bool bedtime_alarm_soon(uint32_t alarm_wall, time_t now);
 
-/* Does the chirp session that ends at `until` (epoch; 0 = no chirps) still
-   run at `now`? */
-bool bedtime_nag_chirping(time_t now, uint32_t until);
+/* Does the chirp session that began at `start` (epoch; 0 = none) still run at
+   `now`? Only while start <= now < start + chirp_min minutes, the end derived
+   from the CURRENT chirp_min: a clock stepped back before the start ends the
+   session instead of extending it. */
+bool bedtime_nag_chirping(time_t now, uint32_t start, uint16_t chirp_min);
 
 #endif /* BEDTIME_H */

@@ -15829,12 +15829,17 @@ void test_the_stats_snapshot_queues_the_nag_event_once(void) {
     time_t now = flow_at(22, 0);
     mock_time_set(now);
     alarm_ring_guard(&s_alarm);
+    flow_alarm_weekday(645);
+    wake_flow_alarm_refresh_wake(now);
     flow_nag_event_pending = true;
     flow_nag_event_at = (uint32_t)now;
     flow_post_events_snapshot();
     TEST_ASSERT_EQUAL_UINT8(1, s_alarm.evt.n);
     TEST_ASSERT_EQUAL_UINT8(ALARM_EVT_CHARGE_NAG, s_alarm.evt.ev[0].kind);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)now, s_alarm.evt.ev[0].at);
+    /* the event's alarm is the upcoming one the nag is about, not the last handled */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0, s_alarm_wake_wall);
+    TEST_ASSERT_EQUAL_UINT32(s_alarm_wake_wall, s_alarm.evt.ev[0].alarm);
     flow_post_events_snapshot(); /* a second window does not queue it again */
     TEST_ASSERT_EQUAL_UINT8(1, s_alarm.evt.n);
 }

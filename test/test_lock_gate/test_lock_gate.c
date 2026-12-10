@@ -251,6 +251,13 @@ uint8_t batt_night_soc(void) {
     return gate_night_soc_pct;
 }
 
+/* Has the inference seen enough samples? True unless a case says it was reset. */
+static bool gate_night_ready = true;
+
+bool batt_night_power_ready(void) {
+    return gate_night_ready;
+}
+
 timer_state_t timer_get_state(void) {
     return gate_timer_state;
 }
@@ -596,8 +603,9 @@ void setUp(void) {
     s_clock_released = false;
     s_bedtime_alarm_hold = false;
     s_nag_standing = false;
-    s_nag_until = 0;
+    s_nag_start = 0;
     s_nag_event_at = 0;
+    gate_night_ready = true;
     s_nag_alarm_soon = false;
     s_nag_pct = 0;
     s_nag_chirp_min = 0;
@@ -1121,6 +1129,118 @@ void test_the_standing_lock_repaint_follows_the_nag(void) {
     TEST_ASSERT_TRUE(lock_gate_repaint_standing_lock());
     TEST_ASSERT_EQUAL_INT(1, gate_log_n);
     TEST_ASSERT_EQUAL_INT(EV_BEDTIME_NAG_SCREEN, gate_log[0]);
+}
+
+/* B2: a break that would cross Bed Time engages it EARLY (before bed_min). The
+   next locked wake would release it (not yet bed time), so a 2-minute nag
+   cadence started there loops: release, re-engage, full refresh, chirp, event.
+   The nag is therefore not started unless bed time is actually in force. */
+void test_an_early_engage_starts_no_nag(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_set_bedtime(GATE_BEDTIME_2000);
+    gate_set_now(gate_at(19, 55));
+    gate_body_alert = false;
+    TEST_ASSERT_TRUE(gate_run(gate_body_engage));
+    TEST_ASSERT_EQUAL_INT(0, gate_chirps);
+    TEST_ASSERT_EQUAL_INT(0, gate_log_count(EV_BEDTIME_NAG_SCREEN));
+    uint32_t at = 0;
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_event_take(&at));
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_chirping(gate_at(19, 56)));
+}
+
+/* S4: after a reset the inference has too few samples to tell a charging device
+   from an unplugged one, so the nag fails silent. */
+void test_no_nag_until_the_inference_is_ready(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_night_ready = false;
+    gate_nag_wake(20, 0);
+    TEST_ASSERT_EQUAL_INT(0, gate_chirps);
+    TEST_ASSERT_EQUAL_INT(0, gate_log_count(EV_BEDTIME_NAG_SCREEN));
+    uint32_t at = 0;
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_event_take(&at));
+}
+
+/* S1: the session is a start epoch plus the CURRENT chirp minutes. */
+void test_a_clock_step_does_not_extend_the_chirp_session(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_nag_wake(20, 0);
+    TEST_ASSERT_TRUE(lock_gate_bedtime_nag_chirping(gate_at(20, 10)));
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_chirping(gate_at(19, 0))); /* stepped back */
+    /* a shortened chirp_min ends it at once */
+    lock_gate_bedtime_nag_inputs(true, 25, 5);
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_chirping(gate_at(20, 10)));
+}
+
+/* S5: every way the session ends. */
+void test_the_alarm_ending_the_session_ends_its_art_and_event(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_nag_wake(20, 0);
+    lock_gate_bedtime_release_for_alarm();
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_chirping(gate_at(20, 1)));
+    TEST_ASSERT_EQUAL_INT(1, gate_art_ends[SPRITE_LOCK_CHARGE]);
+    uint32_t at = 0;
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_event_take(&at)); /* never delivered: stale now */
+}
+
+void test_a_config_edit_release_ends_the_session(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_nag_wake(20, 0);
+    gate_log_n = 0;
+    gate_bedtime_min = GATE_BEDTIME_2000;
+    gate_bedtime_min_after_window = -1; /* the window brings an edit: bed time off */
+    gate_set_now(gate_at(22, 0));
+    TEST_ASSERT_FALSE(gate_run(gate_body_check_bedtime));
+    TEST_ASSERT_EQUAL_INT(1, gate_body_released);
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_chirping(gate_at(22, 1)));
+    TEST_ASSERT_EQUAL_INT(1, gate_art_ends[SPRITE_LOCK_CHARGE]);
+    uint32_t at = 0;
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_event_take(&at));
+}
+
+void test_the_alarm_hold_keeps_the_nag_quiet_until_it_is_handled(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_nag_wake(20, 0);
+    lock_gate_bedtime_release_for_alarm();  /* the ring */
+    lock_gate_bedtime_hold_for_alarm(true); /* snoozed */
+    gate_log_n = 0;
+    gate_set_now(gate_at(20, 2));
+    TEST_ASSERT_FALSE(gate_run(gate_body_check_bedtime));
+    TEST_ASSERT_EQUAL_INT(1, gate_chirps); /* no chirp, no re-engage */
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_chirping(gate_at(20, 3)));
+    lock_gate_bedtime_hold_for_alarm(false); /* dismissed: Bed Time returns */
+    gate_nag_wake(20, 10);
+    TEST_ASSERT_EQUAL_INT(2, gate_chirps); /* a fresh engage, a fresh session */
+    TEST_ASSERT_TRUE(lock_gate_bedtime_nag_chirping(gate_at(20, 11)));
+}
+
+/* S6: the event of a night nobody delivered is not published next morning. */
+void test_an_undelivered_event_does_not_outlive_the_night(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_nag_wake(20, 0);
+    gate_log_n = 0;
+    gate_set_now(gate_next_day_at(6, 0));
+    TEST_ASSERT_FALSE(gate_run(gate_body_check_bedtime));
+    TEST_ASSERT_EQUAL_INT(1, gate_body_released);
+    uint32_t at = 0;
+    TEST_ASSERT_FALSE(lock_gate_bedtime_nag_event_take(&at));
+    TEST_ASSERT_EQUAL_INT(1, gate_art_ends[SPRITE_LOCK_CHARGE]); /* N1 */
+}
+
+/* N1: the charge art episode ends when the plug-in takes the nag screen away,
+   and a night with no nag never opened one. */
+void test_the_charge_art_ends_with_the_nag_only(void) {
+    gate_nag_inputs(true, 25, 20, 20);
+    gate_nag_wake(20, 0);
+    gate_night_on_power = true;
+    gate_nag_wake(20, 2);
+    TEST_ASSERT_EQUAL_INT(1, gate_art_ends[SPRITE_LOCK_CHARGE]);
+
+    setUp();
+    gate_nag_inputs(false, 25, 20, 20);
+    gate_nag_wake(20, 0);
+    gate_set_now(gate_next_day_at(6, 0));
+    TEST_ASSERT_FALSE(gate_run(gate_body_check_bedtime));
+    TEST_ASSERT_EQUAL_INT(0, gate_art_ends[SPRITE_LOCK_CHARGE]);
 }
 
 /* ---- bed time: the locked re-wake and the release (row 14) -------------- */
@@ -2714,6 +2834,14 @@ int main(void) {
     RUN_TEST(test_nag_with_no_chirp_minutes_is_screen_and_event_only);
     RUN_TEST(test_nag_ends_with_bed_time);
     RUN_TEST(test_the_standing_lock_repaint_follows_the_nag);
+    RUN_TEST(test_an_early_engage_starts_no_nag);
+    RUN_TEST(test_no_nag_until_the_inference_is_ready);
+    RUN_TEST(test_a_clock_step_does_not_extend_the_chirp_session);
+    RUN_TEST(test_the_alarm_ending_the_session_ends_its_art_and_event);
+    RUN_TEST(test_a_config_edit_release_ends_the_session);
+    RUN_TEST(test_the_alarm_hold_keeps_the_nag_quiet_until_it_is_handled);
+    RUN_TEST(test_an_undelivered_event_does_not_outlive_the_night);
+    RUN_TEST(test_the_charge_art_ends_with_the_nag_only);
     RUN_TEST(test_locked_rewake_runs_one_window_and_sleeps_again);
     RUN_TEST(test_a_bedtime_edit_during_the_window_releases_in_wake);
     RUN_TEST(test_a_bedtime_pushed_later_releases_in_wake);

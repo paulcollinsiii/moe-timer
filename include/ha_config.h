@@ -135,10 +135,9 @@ typedef enum { HA_CFG_OK = 0, HA_CFG_REJECTED, HA_CFG_UNKNOWN } ha_cfg_result_t;
    60 -> 78 with the alarm clock's later phases (alarm-clock phase 2, once,
    so no later phase edits it): the twelve ramp rows take the registry to 66
    and the settable rows still to come (the LED color and level, the pre-alarm
-   lead, the card lifetime, the charge-nag threshold and chirp interval) to 72,
-   so 74 slots are spoken for and 4 are margin. (The LED color and level, the
-   pre-alarm lead and the card lifetime have landed: 70 rows, 72 spoken for, 6
-   margin.) 18 * 152 = 2736 B more of sets[]; mqtt_ha.c's
+   lead, the card lifetime, the charge-nag threshold and chirp duration) to 72,
+   so 74 slots are spoken for and 4 are margin. (All of them have landed: 72
+   rows, 74 spoken for, 4 margin.) 18 * 152 = 2736 B more of sets[]; mqtt_ha.c's
    window_mem_t budget moved with it. */
 #define HA_CONFIG_SET_SLOTS 78
 

@@ -151,23 +151,30 @@ void test_a_zero_threshold_turns_the_nag_off(void) {
     TEST_ASSERT_FALSE(bedtime_nag_due(true, 12, 0, false));
 }
 
-/* "Armed for the morning" is an alarm within the next 12 hours: Bed Time is
-   evening, so the next ring is tomorrow's. */
-void test_an_alarm_within_twelve_hours_is_armed(void) {
+/* "Armed for the morning" is an alarm before the next Bed Time engages (it does
+   so daily), so under 24 hours away: bed 19:00 with a 07:30 alarm is 12.5 h. */
+void test_an_alarm_within_a_day_is_armed(void) {
     const time_t now = 1800000000;
     TEST_ASSERT_FALSE(bedtime_alarm_soon(0, now)); /* none armed */
     TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now + 10 * 3600, now));
-    TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now + 12 * 3600, now));
-    TEST_ASSERT_FALSE(bedtime_alarm_soon((uint32_t)now + 12 * 3600 + 1, now));
+    TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now + 12 * 3600 + 1800, now)); /* 19:00 -> 07:30 */
+    TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now + 24 * 3600, now));
+    TEST_ASSERT_FALSE(bedtime_alarm_soon((uint32_t)now + 24 * 3600 + 1, now));
     TEST_ASSERT_TRUE(bedtime_alarm_soon((uint32_t)now - 60, now)); /* due and not yet rung */
 }
 
-/* The chirps run from the engage until `until` and then stop. */
-void test_nag_chirps_only_until_the_end_of_the_session(void) {
-    TEST_ASSERT_TRUE(bedtime_nag_chirping(1000, 1000 + 1200));
-    TEST_ASSERT_TRUE(bedtime_nag_chirping(1000 + 1199, 1000 + 1200));
-    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000 + 1200, 1000 + 1200));
-    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000, 0)); /* a session with no chirps */
+/* The chirps run from the session's start for `chirp_min` minutes and then
+   stop. The end is derived from the CURRENT chirp_min, and a clock that steps
+   back before the start ends the session rather than extending it. */
+void test_nag_chirps_only_for_chirp_min_after_the_start(void) {
+    TEST_ASSERT_TRUE(bedtime_nag_chirping(1000, 1000, 20));
+    TEST_ASSERT_TRUE(bedtime_nag_chirping(1000 + 1199, 1000, 20));
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000 + 1200, 1000, 20));
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000, 1000, 0));      /* a session with no chirps */
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000, 0, 20));        /* no session */
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000 - 1, 1000, 20)); /* the clock stepped back */
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000 - 3600, 1000, 20));
+    TEST_ASSERT_FALSE(bedtime_nag_chirping(1000 + 600, 1000, 5)); /* a shortened chirp_min bites at once */
 }
 
 int main(void) {
@@ -176,8 +183,8 @@ int main(void) {
     RUN_TEST(test_no_nag_without_alarm);
     RUN_TEST(test_no_nag_on_power);
     RUN_TEST(test_a_zero_threshold_turns_the_nag_off);
-    RUN_TEST(test_an_alarm_within_twelve_hours_is_armed);
-    RUN_TEST(test_nag_chirps_only_until_the_end_of_the_session);
+    RUN_TEST(test_an_alarm_within_a_day_is_armed);
+    RUN_TEST(test_nag_chirps_only_for_chirp_min_after_the_start);
     RUN_TEST(test_break_crossing_is_source_agnostic);
     RUN_TEST(test_alert_for_an_eligible_timer_running_into_bedtime);
     RUN_TEST(test_hhmm_zero_is_valid_disabled);

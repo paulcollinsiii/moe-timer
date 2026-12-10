@@ -3009,8 +3009,8 @@ static void stats_collect(stats_snapshot_t *out) {
     /* The charge nag's one event, queued here (pulled, so the lock gate never
        calls up into this module) so the window being built carries it. */
     uint32_t nag_at = 0;
-    if (lock_gate_bedtime_nag_event_take(&nag_at))
-        wake_flow_alarm_event(ALARM_EVT_CHARGE_NAG, (time_t)nag_at);
+    if (lock_gate_bedtime_nag_event_take(&nag_at)) /* about the upcoming alarm, not the last handled one */
+        alarm_event_push(&s_alarm.evt, ALARM_EVT_CHARGE_NAG, nag_at, s_alarm_wake_wall);
     out->alarm_evt = s_alarm.evt; /* a copy: the window publishes it, the join hook drops what it sent */
     s_evt_posted = out->alarm_evt;
 }

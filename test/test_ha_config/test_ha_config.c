@@ -460,8 +460,8 @@ void test_alarm_set_paths_validate(void) {
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_nag_pct", "100", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_nag_pct", "101", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_nag_chirp_min", "0", ack, sizeof(ack)));
-    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_nag_chirp_min", "120", ack, sizeof(ack)));
-    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_nag_chirp_min", "121", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_nag_chirp_min", "30", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_nag_chirp_min", "31", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "1", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_snooze_min", "60", ack, sizeof(ack)));
     TEST_ASSERT_EQUAL_INT(HA_CFG_REJECTED, ha_config_set("alarm_snooze_min", "0", ack, sizeof(ack)));
