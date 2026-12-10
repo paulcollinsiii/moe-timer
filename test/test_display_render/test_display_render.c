@@ -1508,9 +1508,11 @@ void test_version_fits_the_battery_row(void) {
    this asserts the DRAWING is bounded too, which is the property the row
    actually depends on and the one that could differ between LVGL versions.
 
-   Renders the pathological 31-'W' version — 502 px of text uncapped, i.e.
-   past the panel's right edge and straight through the remaining-time
-   label — and requires every pixel from the cap's right edge (x=172) up to
+   Renders the pathological 31-'W' version. The DISPLAY_VERSION_MAX (12)
+   truncation binds first, so the row in fact ends at x=145 and the
+   168 px cap never engages under the current budget (mutation pass:
+   widening the cap survives). The test still pins the corridor, and it
+   becomes the cap's test if the version budget grows. It requires every pixel from the cap's right edge (x=172) up to
    the time label's left edge to be white. LV_LABEL_LONG_CLIP is also under
    test here: LV_LABEL_LONG_DOT wraps a content-sized label to three lines
    (h 15 -> 45), which this catches as ink below the battery row's band. */
