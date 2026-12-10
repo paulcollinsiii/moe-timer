@@ -429,8 +429,28 @@ void test_reward_volume_zero_is_silent(void) {
         TEST_ASSERT_EQUAL_UINT8(128, s_buf[i]);
 }
 
+/* Mutation round: each wake melody is its own table, whole (a table swapped for
+   another's or short by a note still sits inside the 10-20 s window). */
+void test_wake_tones_exact_shape(void) {
+    const tone_def_t *a = tones_get(TONE_WAKE_ARPEGGIO);
+    const tone_def_t *r = tones_get(TONE_WAKE_REVEILLE);
+    const tone_def_t *c = tones_get(TONE_WAKE_CLASSIC);
+    TEST_ASSERT_TRUE(a->notes != r->notes && r->notes != c->notes && a->notes != c->notes);
+    const tone_def_t *defs[3] = {a, r, c};
+    const uint8_t want_notes[3] = {32, 40, 40};
+    const uint32_t want_ms[3] = {13200, 13990, 12900};
+    for (int k = 0; k < 3; k++) {
+        uint32_t ms = 0;
+        for (int i = 0; i < defs[k]->n_notes; i++)
+            ms += defs[k]->notes[i].dur_ms;
+        TEST_ASSERT_EQUAL_UINT8(want_notes[k], defs[k]->n_notes);
+        TEST_ASSERT_EQUAL_UINT32(want_ms[k], ms);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_wake_tones_exact_shape);
     RUN_TEST(test_reward_option_list_is_off_first_and_unique);
     RUN_TEST(test_reward_does_not_widen_the_alert_tone_list);
     RUN_TEST(test_reward_off_and_out_of_range_have_no_def);

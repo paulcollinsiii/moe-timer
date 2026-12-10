@@ -259,7 +259,9 @@ void audio_play_tone_live(int tone_id, const volatile int *volume_pct) {
 static void (*alrt_pending_task)(void *);
 static int alrt_task_create_calls;
 static int alrt_task_delete_calls;
-static bool alrt_task_create_fails; /* drive the visual-only alert path */
+static bool alrt_task_create_fails;  /* drive the visual-only alert path */
+static bool alrt_run_task_at_create; /* run the task inside xTaskCreate (see the alarm's first chunk) */
+static int alrt_delay_calls;         /* vTaskDelay calls: a join that spins shows up here */
 
 int xTaskCreate(TaskFunction_t fn, const char *name, unsigned int stack, void *arg, unsigned int prio,
                 TaskHandle_t *created) {
@@ -272,12 +274,17 @@ int xTaskCreate(TaskFunction_t fn, const char *name, unsigned int stack, void *a
     if (alrt_task_create_fails) {
         return !pdPASS; /* nothing queued: no audio, and nothing to join */
     }
+    if (alrt_run_task_at_create) {
+        fn(NULL); /* a higher-priority task: it runs before create returns */
+        return pdPASS;
+    }
     alrt_pending_task = fn;
     return pdPASS;
 }
 
 void vTaskDelay(TickType_t ticks) {
     (void)ticks;
+    alrt_delay_calls++;
     void (*fn)(void *) = alrt_pending_task;
     if (fn != NULL) {
         alrt_pending_task = NULL; /* clear before running: a task runs once */
@@ -321,6 +328,8 @@ void setUp(void) {
     alrt_first_drain = 0;
     alrt_first_drain_seen = false;
     alrt_task_create_fails = false;
+    alrt_run_task_at_create = false;
+    alrt_delay_calls = 0;
     alrt_pulse_r = alrt_pulse_g = alrt_pulse_b = 0xFF;
     alrt_audio_ran = AUDIO_NONE;
     alrt_pending_task = NULL;
@@ -699,6 +708,26 @@ void test_alarm_without_an_audio_task_still_rings_visually_and_ends(void) {
     TEST_ASSERT_EQUAL_INT(1, alrt_task_create_calls); /* tried once, not every poll */
     TEST_ASSERT_EQUAL_INT(0, alrt_tone_starts);
     TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_PULSE_BEGIN));
+    /* nothing to join: the 2 s join must not run (two poll delays, no more) */
+    TEST_ASSERT_TRUE_MESSAGE(alrt_delay_calls < 20, "the join spun on a task that never started");
+}
+
+/* A second ring must start its first chunk at ITS start volume, not at the
+   value the previous ring left behind: the audio task can read the live volume
+   before the poll loop's first update, so the setup itself has to publish it.
+   (Run the task inside xTaskCreate to see that first read.) */
+void test_alarm_first_chunk_plays_at_the_start_volume(void) {
+    alrt_run_task_at_create = true;
+    const alarm_look_t loud = {.vol_start = 200, .vol_max = 200, .ramp_s = 0, .led_rgb = 0xFF7800u, .led_pct = 40};
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 500, &loud));
+    TEST_ASSERT_TRUE(alrt_tone_starts >= 1);
+    TEST_ASSERT_EQUAL_INT(200, alrt_start_vol[0]);
+    const int first_of_ring_2 = alrt_tone_starts;
+
+    const alarm_look_t quiet = {.vol_start = 10, .vol_max = 100, .ramp_s = 60, .led_rgb = 0xFF7800u, .led_pct = 40};
+    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alert_run_alarm(3, 500, &quiet));
+    TEST_ASSERT_TRUE(alrt_tone_starts > first_of_ring_2);
+    TEST_ASSERT_EQUAL_INT(10, alrt_start_vol[first_of_ring_2]);
 }
 
 /* The ring is the longest awake stretch the device has after locate: the
@@ -721,6 +750,7 @@ void test_alarm_without_an_extender_still_rings(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_alarm_b_snoozes);
+    RUN_TEST(test_alarm_first_chunk_plays_at_the_start_volume);
     RUN_TEST(test_alarm_d_dismisses);
     RUN_TEST(test_alarm_d_wins_over_b_in_the_same_poll);
     RUN_TEST(test_alarm_a_and_c_ignored_then_timeout);
