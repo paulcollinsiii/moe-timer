@@ -361,13 +361,13 @@ void test_load_led_settings(void) {
     alarm_cfg_t c;
     alarm_cfg_load(&c);
     TEST_ASSERT_EQUAL_UINT32(0xFF7800u, c.led_rgb);
-    TEST_ASSERT_EQUAL_UINT8(40, c.led_pct);
+    TEST_ASSERT_EQUAL_UINT8(100, c.led_pct);
 
     nvs_config_set_alarm_led_color("#00a0Ff");
-    nvs_config_set_alarm_led_pct(100);
+    nvs_config_set_alarm_led_pct(55);
     alarm_cfg_load(&c);
     TEST_ASSERT_EQUAL_UINT32(0x00A0FFu, c.led_rgb);
-    TEST_ASSERT_EQUAL_UINT8(100, c.led_pct);
+    TEST_ASSERT_EQUAL_UINT8(55, c.led_pct);
 
     /* corrupt values: a bad colour falls back to amber, the level clamps */
     nvs_config_set_alarm_led_color("amber");

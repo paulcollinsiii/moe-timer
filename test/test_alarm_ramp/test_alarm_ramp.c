@@ -47,14 +47,43 @@ void test_ramp_clamps_to_200(void) {
 
 #define PERIOD 4000u
 
-void test_led_tracks_ramp_fraction(void) {
-    /* 10 -> 150 over 60 s, peak 40: the level is peak * volume / max. */
-    TEST_ASSERT_EQUAL_UINT8(3, alarm_led_level(10, 150, 60, 0, 40, PERIOD));      /* 40 * 10/150 = 2.7 */
-    TEST_ASSERT_EQUAL_UINT8(21, alarm_led_level(10, 150, 60, 30000, 40, PERIOD)); /* 40 * 80/150 = 21.3 */
-    TEST_ASSERT_EQUAL_UINT8(40, alarm_led_level(10, 150, 60, 59999, 40, PERIOD)); /* 39.99: rounds to the peak */
-    /* never above the peak while ramping */
-    for (uint32_t t = 0; t < 60000; t += 500)
-        TEST_ASSERT_TRUE(alarm_led_level(10, 150, 60, t, 40, PERIOD) <= 40);
+/* Bench: with 20 -> 150 and a 100 % setting the ring is breathing from the
+   first moment, visibly: over the first period the level swings by at least
+   15 points (it was a flat 13 % ramp, then breathing only once the ramp ended). */
+void test_led_breathes_visibly_from_the_first_moment(void) {
+    uint8_t lo = 255, hi = 0;
+    for (uint32_t t = 0; t < PERIOD; t += 100) {
+        const uint8_t l = alarm_led_level(20, 150, 60, t, 100, PERIOD);
+        lo = l < lo ? l : lo;
+        hi = l > hi ? l : hi;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(hi - lo >= 15, "no visible breath in the first period");
+    /* and at the 40 % default it is still a clear swing, not 1 point */
+    lo = 255;
+    hi = 0;
+    for (uint32_t t = 0; t < PERIOD; t += 100) {
+        const uint8_t l = alarm_led_level(20, 150, 60, t, 40, PERIOD);
+        lo = l < lo ? l : lo;
+        hi = l > hi ? l : hi;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(hi - lo >= 6, "no visible breath in the first period at 40 %");
+}
+
+/* The envelope still follows the volume ramp: the breath's top (a whole period
+   in) never falls, starts at a visible floor (25 % of the setting) and the
+   setting is reached, in full, as the ramp ends. */
+void test_led_envelope_follows_the_ramp_and_reaches_the_setting(void) {
+    TEST_ASSERT_EQUAL_UINT8(25, alarm_led_level(20, 150, 60, 0, 100, PERIOD));
+    uint8_t prev = 0;
+    for (uint32_t t = 0; t <= 60000; t += PERIOD) {
+        const uint8_t top = alarm_led_level(20, 150, 60, t, 100, PERIOD);
+        TEST_ASSERT_TRUE(top >= prev);
+        prev = top;
+    }
+    TEST_ASSERT_EQUAL_UINT8(100, alarm_led_level(20, 150, 60, 60000, 100, PERIOD));
+    /* never above the setting, ramping or breathing */
+    for (uint32_t t = 0; t < 120000; t += 100)
+        TEST_ASSERT_TRUE(alarm_led_level(20, 150, 60, t, 40, PERIOD) <= 40);
 }
 
 void test_led_breathes_after_ramp(void) {
@@ -75,9 +104,9 @@ void test_led_zero_ramp_breathes_from_start(void) {
 }
 
 void test_led_ramp_fraction_defined_when_volumes_degenerate(void) {
-    /* vs == vm: the fraction is 1, so the peak from the first moment. */
+    /* vs == vm: the fraction is 1, so the full setting breathes from the first moment. */
     TEST_ASSERT_EQUAL_UINT8(40, alarm_led_level(100, 100, 60, 0, 40, PERIOD));
-    TEST_ASSERT_EQUAL_UINT8(40, alarm_led_level(100, 100, 60, 30000, 40, PERIOD));
+    TEST_ASSERT_EQUAL_UINT8(12, alarm_led_level(100, 100, 60, 30000, 40, PERIOD)); /* the trough: 30 % */
     /* a mute alarm (max 0) still shows its lights: no divide by zero */
     TEST_ASSERT_EQUAL_UINT8(40, alarm_led_level(0, 0, 60, 0, 40, PERIOD));
     /* start above max clamps with the volume, as the ramp does */
@@ -92,7 +121,8 @@ void test_led_peak_and_period_edges(void) {
 
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_led_tracks_ramp_fraction);
+    RUN_TEST(test_led_breathes_visibly_from_the_first_moment);
+    RUN_TEST(test_led_envelope_follows_the_ramp_and_reaches_the_setting);
     RUN_TEST(test_led_breathes_after_ramp);
     RUN_TEST(test_led_zero_ramp_breathes_from_start);
     RUN_TEST(test_led_ramp_fraction_defined_when_volumes_degenerate);

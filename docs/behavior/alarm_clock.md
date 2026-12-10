@@ -44,13 +44,15 @@ start volume to its max volume over its ramp time, counted from the moment the
 ring began (not from each play of the tone), then holds. The ramp is
 **independent of the Alert volume**: muting alerts does not silence or cap the
 alarm. The NeoPixels follow the same ramp in the alarm LED color (amber by
-default), climbing to the LED brightness and then breathing between 30 % and
-100 % of it over four seconds; with no ramp (ramp time 0) they breathe from the
-first moment, and a start volume equal to the max, or a max of 0, shows the
-full brightness at once. Quiet hours do not mute it. A snoozed ring starts its
+default). They breathe from the first moment, between 30 % and 100 % of a top
+over four seconds; the top climbs with the volume ramp (never below a quarter
+of the LED brightness, so a quiet start is still visible) and reaches the LED
+brightness as the ramp ends. With no ramp (ramp time 0), a start volume equal
+to the max, or a max of 0, they breathe at the full brightness from the start.
+Quiet hours do not mute it. A snoozed ring starts its
 ramp again, with the volumes and ramp time of the instance that was snoozed.
 Brownout caution: full volume and bright LEDs together draw the most from the
-battery; the defaults (150 %, 40 %) are untested on a low battery, so lower the
+battery; the defaults (150 %, 100 %) are untested on a low battery, so lower the
 LED brightness if the device resets while ringing.
 
 | Button | While ringing |

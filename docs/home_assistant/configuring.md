@@ -60,7 +60,7 @@ value until the device applies the new one.
 | … alarm start volume / max volume | `alarm_wd_vol_start`, `alarm_wd_vol_max`, and the same for `we`, `hol`, `sum` | 0–200 % | Where the alarm's volume ramp begins and where it settles. Defaults 10 and 150. A start above the max is held at the max. The ramp is **independent of Alert volume**: muting alerts does not silence or cap the alarm, and the alarm's volume is these two numbers alone. |
 | … alarm ramp time | `alarm_wd_ramp`, `alarm_we_ramp`, `alarm_hol_ramp`, `alarm_sum_ramp` | 0–600 s | How long the volume takes to climb from start to max. Default 60. **0 means no ramp** (max from the first note). A ramp longer than the ring time never reaches max. |
 | Alarm LED color | `alarm_led_color` | `#RRGGBB`, either case | The ring's NeoPixel color, shared by every day type. Default `#FF7800` (amber). Anything else is refused, and so is a blank. |
-| Alarm LED brightness | `alarm_led_pct` | 0–100 % | The peak brightness of the ring's NeoPixels. They climb with the volume ramp to this, then breathe between 30 % and 100 % of it over 4 s. Default 40: a guess pending a brownout measurement at full volume on a low battery, so lower it if the device resets while ringing. |
+| Alarm LED brightness | `alarm_led_pct` | 0–100 % | The peak brightness of the ring's NeoPixels. They breathe from the first moment, between 30 % and 100 % of a top over 4 s; the top climbs with the volume ramp and reaches this as the ramp ends. Default 100: the brownout margin at full volume on a low battery is not yet measured, so lower it if the device resets while ringing. |
 | Alarm pre-alarm lead | `alarm_lead_min` | 0–60 min | How long before the alarm the device wakes to tell HA (`pre_alarm` event) and sync the clock. 0 turns the pre-alarm wake off. Default 10. The wake needs 100 s before the alarm for its worst-case window, so a lead of 1 minute gets no pre-alarm window, and a wake with less than that left skips it: the alarm rings on time. |
 | Good-morning card time | `alarm_card_min` | 0–240 min | How long the Good-morning card stays up after you dismiss an alarm (a press ends it sooner). 0 means no card: a dismissal goes straight to the timer screen. Default 30. Bulk document key `alarm.card`. |
 | Charge nag threshold | `alarm_nag_pct` | 0–100 % | At bed time, with an alarm armed within 24 h, the battery at or under this and no charger detected, the Bed Time screen asks to be plugged in. 0 turns the nag off. Default 25. `alarm_suggested_nag_pct` suggests a value from the last seven nights. Bulk document key `alarm.nagp`. |
@@ -239,7 +239,7 @@ optional and an absent one leaves the stored value alone:
 "alarm": {"wd": {"on": true, "t": 645, "tone": "Marimba arpeggio",
                  "vs": 10, "vm": 150, "rmp": 60},
           "we": {…}, "hol": {…}, "sum": {…},
-          "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 40, "lead": 10, "card": 30, "next": 0}
+          "snz": 9, "ring": 2, "rr": 3, "led": "#FF7800", "ledp": 100, "lead": 10, "card": 30, "next": 0}
 ```
 
 - **`wd`, `we`, `hol`, `sum`** are the four day types. In each, `on` is a JSON

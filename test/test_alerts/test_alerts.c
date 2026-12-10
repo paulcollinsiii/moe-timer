@@ -673,7 +673,10 @@ void test_alarm_leds_track_the_ramp(void) {
     for (int i = 0; i < 50; i++)
         TEST_ASSERT_EQUAL_UINT8_MESSAGE(alarm_led_level(10, 150, 3, (uint32_t)i * 100u, 40, 4000), alrt_levels[i],
                                         "level");
-    TEST_ASSERT_TRUE(alrt_levels[20] > alrt_levels[0]); /* rising with the ramp */
+    /* the breath's top rises with the ramp (poll 0 and 40 are both tops), and the
+       lights already breathe in the first period (poll 20 is the first trough) */
+    TEST_ASSERT_TRUE(alrt_levels[40] > alrt_levels[0]);
+    TEST_ASSERT_TRUE(alrt_levels[20] < alrt_levels[0]);
 }
 
 void test_alarm_pulses_amber_once_and_cleans_up(void) {

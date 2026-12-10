@@ -248,12 +248,12 @@ void test_alarm_defaults(void) {
     TEST_ASSERT_EQUAL_UINT16(0, v);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_next_at(&w));
     TEST_ASSERT_EQUAL_UINT32(0, w);
-    /* The ring's lights: amber at 40 %. */
+    /* The ring's lights: amber at 100 %. */
     char color[8];
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_led_color(color, sizeof(color)));
     TEST_ASSERT_EQUAL_STRING("#FF7800", color);
     TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_led_pct(&v));
-    TEST_ASSERT_EQUAL_UINT16(40, v);
+    TEST_ASSERT_EQUAL_UINT16(100, v);
 }
 
 void test_alarm_led_roundtrip(void) {

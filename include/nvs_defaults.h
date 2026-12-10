@@ -149,11 +149,11 @@
 #define NVS_DEFAULT_ALARM_SNOOZE_MIN 9
 #define NVS_DEFAULT_ALARM_RING_MIN 2
 #define NVS_DEFAULT_ALARM_RERINGS 3
-/* The ring's LEDs: amber, peaking at 40 % of full brightness. The figure is a
-   guess pending the owner's brownout measurement at 150 % volume on a ~15 %
-   battery (docs/behavior/alarm_clock.md). */
+/* The ring's LEDs: amber, peaking at 100 % of full brightness (40 % was too dim
+   on the bench). Still owed: the brownout measurement at 150 % volume with the
+   LEDs at 100 % on a ~15 % battery (docs/behavior/alarm_clock.md). */
 #define NVS_DEFAULT_ALARM_LED_COLOR "#FF7800"
-#define NVS_DEFAULT_ALARM_LED_PCT 40
+#define NVS_DEFAULT_ALARM_LED_PCT 100
 #define NVS_DEFAULT_ALARM_LEAD_MIN 10
 /* How long the Good-morning card stays up after a dismissal; 0 = no card. */
 #define NVS_DEFAULT_ALARM_CARD_MIN 30
