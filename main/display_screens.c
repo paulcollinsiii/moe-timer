@@ -405,7 +405,8 @@ static void build_next_alarm_marker(lv_obj_t *scr, uint32_t wall) {
     make_label(scr, buf, UI_FONT_12, LV_ALIGN_TOP_LEFT, MARK_X + BELL.w + BELL_GAP, MARK_Y);
 }
 
-/* Row 58-86 + status row: battery, remaining time, mode line, state */
+/* Rows 58-79 (battery, remaining time), the next-alarm marker beneath them at
+   rows 80-91, then the status row: mode line, state */
 static void build_main_status(lv_obj_t *scr, const display_state_t *st) {
     char buf[64];
     static const char *BATT_SYMS[] = {LV_SYMBOL_BATTERY_EMPTY, LV_SYMBOL_BATTERY_1, LV_SYMBOL_BATTERY_2,

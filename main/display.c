@@ -166,7 +166,8 @@ static const struct {
 } CLEAN_BANDS[] = {
     {3, 17},   /* header: date/time + last sync (12 pt at y=3) */
     {26, 49},  /* progress bar (y=26, h=24) + Charge Me!!! badge */
-    {58, 87},  /* remaining time (28 pt at y=58) + battery % (12 pt at y=66) */
+    {58, 87},  /* remaining time (28 pt at y=58) + battery % (12 pt at y=66); the
+                  next-alarm marker (rows 80-91) spans this band and the next */
     {95, 125}, /* mode/state row (12 pt, bottom -18) + button row (bottom -2);
                   one band — their byte ranges would otherwise overlap */
 };

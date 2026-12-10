@@ -3758,6 +3758,30 @@ void test_alarm_snoozed(void) {
     assert_matches_golden("alarm_snoozed");
 }
 
+/* The ring screen draws the art it is GIVEN (the wake's random pick), not
+   always the default clock: another variant changes the art slot and leaves the
+   text column (x >= 180) as it was. */
+void test_alarm_ringing_draws_the_given_art(void) {
+    static uint8_t dflt[FB_BYTES];
+    display_alarm_t a = {.now = ALARM_WALL, .day_type = DAY_WEEKDAY, .art = 1, .snoozed = false, .ring_at = 0};
+    display_screens_build_alarm(&a, NULL);
+    lv_refr_now(s_disp);
+    memcpy(dflt, s_captured, FB_BYTES);
+
+    display_screens_build_alarm(&a, SPRITE_ALARM_VARIANTS[1]);
+    lv_refr_now(s_disp);
+    bool art_differs = false;
+    for (int y = 0; y < DISP_VER; y++)
+        for (int x = 0; x < HOR; x++) {
+            const bool before = ((dflt[y * (HOR / 8) + x / 8] >> (7 - (x & 7))) & 1) == 0;
+            if (captured_ink(x, y) == before)
+                continue;
+            TEST_ASSERT_TRUE_MESSAGE(x < 180, "the art changed the text column");
+            art_differs = true;
+        }
+    TEST_ASSERT_TRUE_MESSAGE(art_differs, "the given art was not drawn");
+}
+
 /* ---- the Good-morning card -------------------------------------------------
    A 48x48 weather icon top-left with the temperature under it, a title (18 pt,
    24 characters) and up to five lines (16 pt, 28 characters) on the right, no
@@ -3853,9 +3877,9 @@ void test_main_next_alarm(void) {
     assert_matches_golden("main_next_alarm");
 }
 
-/* The widest marker text: a weekday with a W, a two-digit hour and PM. With
-   an rc version beside it, the marker is where the version label is clipped
-   (a version that fits leaves it untouched, which main_next_alarm covers). */
+/* The widest marker text: a weekday with a W, a two-digit hour and PM, under
+   an rc version in the battery row above it (the marker sits beneath that row
+   and clips nothing; main_next_alarm covers a version that fits). */
 #define WIDEST_ALARM_WALL ((time_t)1767790740) /* Wed 2026-01-07 12:59 UTC: "Wed 12:59 PM" */
 
 void test_main_next_alarm_long_version(void) {
@@ -3866,8 +3890,9 @@ void test_main_next_alarm_long_version(void) {
     assert_matches_golden("main_next_alarm_long_version");
 }
 
-/* The marker never reaches the 28 pt remaining time, whatever the version. */
-void test_next_alarm_marker_clears_the_remaining_time(void) {
+/* Neither the battery row (rows 64..79, however long the version) nor the
+   marker beneath it (rows 80..91) reaches the 28 pt remaining time. */
+void test_battery_row_and_next_alarm_marker_clear_the_remaining_time(void) {
     display_state_t st = base_state();
     st.battery_pct = 100;
     st.remaining_sec = 359999;
@@ -3875,8 +3900,9 @@ void test_next_alarm_marker_clears_the_remaining_time(void) {
     st.fw_version = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
     display_screens_build_main(&st);
     lv_refr_now(s_disp);
-    /* no ink in the corridor between the marker's cap and the time's left edge */
-    for (int y = 64; y < 80; y++)
+    /* no ink in the corridor between the battery row's cap and the time's left
+       edge, down through the marker's rows */
+    for (int y = 64; y < 92; y++)
         for (int x = BATT_ROW_CAP_RIGHT + 1; x < TIME_LABEL_LEFT; x++)
             TEST_ASSERT_FALSE_MESSAGE(captured_ink(x, y), "ink in the gap between the battery row and the time");
 }
@@ -4037,6 +4063,7 @@ int main(void) {
     RUN_TEST(test_timesup_screen);
     RUN_TEST(test_alarm_ringing);
     RUN_TEST(test_alarm_snoozed);
+    RUN_TEST(test_alarm_ringing_draws_the_given_art);
     RUN_TEST(test_card_full);
     RUN_TEST(test_card_fallback);
     RUN_TEST(test_card_no_icon);
@@ -4051,7 +4078,7 @@ int main(void) {
     RUN_TEST(test_the_widest_card_fits_the_panel);
     RUN_TEST(test_main_next_alarm);
     RUN_TEST(test_main_next_alarm_long_version);
-    RUN_TEST(test_next_alarm_marker_clears_the_remaining_time);
+    RUN_TEST(test_battery_row_and_next_alarm_marker_clear_the_remaining_time);
     RUN_TEST(test_next_alarm_marker_sits_under_the_battery_row_and_clips_nothing);
     RUN_TEST(test_the_timesup_screen_fits_the_panel_but_for_the_art_bottom_bleed);
     RUN_TEST(test_the_timesup_screen_paints_the_art_at_the_left_and_the_words_at_the_right);
