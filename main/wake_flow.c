@@ -140,6 +140,7 @@ static display_screen_t render_action_result_as(button_id_t btn, timer_state_t b
 /* The Good-morning card, when this wake owes it: paints it (once) and says so.
    A button wake's render calls it in place of the timer screen. */
 static bool wake_flow_card_paint_due(time_t now);
+static bool wake_flow_card_holds_glass(time_t now);
 
 /* The post-join repaint, shared by finish_action_and_render_painting and the owed
    publish window (both defined below). `shown` is the screen the paint
@@ -3213,6 +3214,10 @@ static void wake_flow_repaint_after_join(timer_state_t painted, net_finish_t nf,
             wake_policy_render(painted, timer_get_state(), true, wake_flow_break_ended_this_wake(), false);
         if (rwr == WAKE_RENDER_EXPIRY_ALERT) {
             wake_flow_expire_or_break();
+        } else if (wake_flow_card_holds_glass(rnow)) {
+            /* The card a D dismissal just put up is still within its lifetime:
+               the timer screen comes back when it ends (the minute wakes do
+               that), not over it now. */
         } else {
             display_state_t rst = make_display_state(rrem, rnow);
             /* THE SCREEN KIND CAN CHANGE ACROSS THE JOIN, and this term is
@@ -3751,11 +3756,16 @@ static bool wake_flow_card_paint_due(time_t now) {
    screen), leaves card_until set over a glass that shows something else, and
    holding that would freeze the minute updates until the deadline. Such a card is
    over: its deadline is cleared and the wake it planned for with it. */
+static bool wake_flow_card_holds_glass(time_t now) {
+    const timer_state_t state = timer_get_state();
+    return alarm_ring_card_up(&s_alarm, now) && display_card_on_glass() && state != TIMER_RUNNING &&
+           state != TIMER_BREAK;
+}
+
 static bool wake_flow_card_owns_glass(time_t now) {
     if (wake_flow_card_paint_due(now))
         return true;
-    const timer_state_t state = timer_get_state();
-    if (alarm_ring_card_up(&s_alarm, now) && display_card_on_glass() && state != TIMER_RUNNING && state != TIMER_BREAK)
+    if (wake_flow_card_holds_glass(now))
         return true;
     if (s_alarm.card_until != 0) {
         s_alarm.card_until = 0;

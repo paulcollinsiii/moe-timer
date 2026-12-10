@@ -2232,12 +2232,14 @@ esp_err_t nvs_config_get_alarm_rerings(uint16_t *o) {
     *o = NVS_DEFAULT_ALARM_RERINGS;
     return ESP_OK;
 }
+static char flow_al_led_color[8] = NVS_DEFAULT_ALARM_LED_COLOR; /* the ring's lights, reset in setUp */
+static uint16_t flow_al_led_pct = NVS_DEFAULT_ALARM_LED_PCT;
 esp_err_t nvs_config_get_alarm_led_color(char *buf, size_t len) {
-    snprintf(buf, len, "%s", NVS_DEFAULT_ALARM_LED_COLOR);
+    snprintf(buf, len, "%s", flow_al_led_color);
     return ESP_OK;
 }
 esp_err_t nvs_config_get_alarm_led_pct(uint16_t *o) {
-    *o = NVS_DEFAULT_ALARM_LED_PCT;
+    *o = flow_al_led_pct;
     return ESP_OK;
 }
 /* The pre-alarm lead. 0 by default (setUp), NOT the firmware's 10: the older
@@ -2904,6 +2906,8 @@ void setUp(void) {
     flow_events_sent = 0;
     flow_al_lead = 0;
     flow_al_card = 0;
+    snprintf(flow_al_led_color, sizeof flow_al_led_color, "%s", NVS_DEFAULT_ALARM_LED_COLOR);
+    flow_al_led_pct = NVS_DEFAULT_ALARM_LED_PCT;
     flow_al_nag_pct = 0;
     flow_al_nag_chirp = 0;
     flow_nag_in_soon = false;
@@ -15030,6 +15034,9 @@ static void flow_alarm_snoozed(time_t alarm_wall, time_t ring_at) {
 
 void test_alarm_rings_on_tick_at_alarm_minute(void) {
     flow_alarm_weekday(645);
+    /* non-default lights, so a ring handed the defaults (or 100 %) is seen */
+    snprintf(flow_al_led_color, sizeof flow_al_led_color, "#00FF00");
+    flow_al_led_pct = 40;
 
     TEST_ASSERT_EQUAL_INT(FLOW_WAKE_SLEPT, flow_alarm_wake_at(flow_at(6, 45)));
 
@@ -15040,8 +15047,8 @@ void test_alarm_rings_on_tick_at_alarm_minute(void) {
     TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_VOL_START, flow_ring_look.vol_start);
     TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_VOL_MAX, flow_ring_look.vol_max);
     TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_RAMP_S, flow_ring_look.ramp_s);
-    TEST_ASSERT_EQUAL_UINT32(0xFF7800u, flow_ring_look.led_rgb);
-    TEST_ASSERT_EQUAL_UINT8(NVS_DEFAULT_ALARM_LED_PCT, flow_ring_look.led_pct);
+    TEST_ASSERT_EQUAL_UINT32(0x00FF00u, flow_ring_look.led_rgb);
+    TEST_ASSERT_EQUAL_UINT8(40, flow_ring_look.led_pct);
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, flow_alarm_shots, "the alarm screen is painted once, before the ring");
     TEST_ASSERT_FALSE(flow_alarm_shot[0].snoozed);
     TEST_ASSERT_TRUE(flow_log_at(EV_ALARM_SCREEN) < flow_log_at(EV_ALARM_RING));
@@ -15826,6 +15833,20 @@ void test_the_nag_inputs_come_from_the_alarm_compute(void) {
     TEST_ASSERT_TRUE(flow_nag_in_soon);
     TEST_ASSERT_EQUAL_UINT8(30, flow_nag_in_pct);
     TEST_ASSERT_EQUAL_UINT16(15, flow_nag_in_chirp);
+
+    /* "Soon" is judged on the ALARM, not on the pre-alarm wake that precedes it:
+       an alarm 24 h 5 min away with a 10 min lead plans its wake at 23 h 55 min,
+       and is still not armed soon. */
+    flow_al_lead = 10;
+    flow_al_next = 645;
+    now = flow_at(12, 0);
+    flow_al_next_at = (uint32_t)now + 24u * 3600u + 300u;
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_FALSE(flow_nag_in_soon);
+    flow_al_next_at = (uint32_t)now + 24u * 3600u; /* on the horizon: soon */
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_TRUE(flow_nag_in_soon);
 }
 
 void test_the_nag_inputs_say_no_alarm_when_none_is_armed(void) {
@@ -16386,8 +16407,195 @@ void test_the_download_is_told_about_the_alarm_before_it_runs(void) {
     TEST_ASSERT_EQUAL_INT(flow_log_at(EV_OTA_APPLY), flow_ota_busy_log_pos);
 }
 
+/* ---- mutation round: the card's hold, deadline and replanning ---- */
+
+/* The card up at 06:45 with a 30 min lifetime (until 07:15). */
+static void card_up_at_0645(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+}
+
+/* A button wake at `at`. */
+static void button_wake_at(time_t at, button_id_t b) {
+    flow_log_reset();
+    flow_tick_clock(at);
+    flow_reset_reason = ESP_RST_DEEPSLEEP;
+    flow_wakeup_btn = b;
+    flow_b_result = BTN_B_STARTED;
+    flow_run_wake_causes(BIT(ESP_SLEEP_WAKEUP_EXT1));
+}
+
+void test_ota_gate_lead_includes_the_window_headroom(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 30;
+    time_t now = flow_at(6, 45) - (30 * 60 + 50); /* inside lead + 100 s, outside the bare lead */
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
+}
+
+void test_ota_gate_floor_is_fifteen_minutes(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 0;
+    time_t now = flow_at(6, 45) - 900;
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
+    now = flow_at(6, 45) - 901;
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
+}
+
+void test_stats_next_alarm_is_the_alarm_not_the_lead(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    time_t now = flow_at(6, 0);
+    mock_time_set(now);
+    wake_flow_alarm_refresh_wake(now);
+    stats_snapshot_t out;
+    stats_collect(&out); /* app_state_stats is stubbed: read what it was handed */
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), flow_stats_in.next_alarm_wall);
+}
+
+void test_built_in_card_counts_the_chores(void) {
+    flow_chore_outstanding = 2;
+    card_up_at_0645();
+    TEST_ASSERT_EQUAL_STRING("2 chores to do", flow_card_shot.lines[2]);
+}
+
+void test_card_end_after_a_d_dismissal_is_full(void) {
+    flow_al_card = 30;
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm_on_glass = false; /* a minute tick already repainted over the snoozed screen */
+    button_wake_at(flow_at(6, 50), BTN_D);
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 20));
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_FULL_REFRESH));
+}
+
+void test_a_running_timer_ends_the_card_hold(void) {
+    card_up_at_0645();
+    flow_state = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(8, 0);
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+    TEST_ASSERT_TRUE(flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH) >= 1);
+}
+
+void test_a_break_ends_the_card_hold(void) {
+    card_up_at_0645();
+    flow_state = TIMER_BREAK;
+    flow_log_reset();
+    flow_alarm_wake_at(flow_at(7, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+}
+
+void test_a_press_after_a_repaint_is_ordinary(void) {
+    card_up_at_0645();
+    wake_flow_repaint_current_state(); /* the OTA abort's repaint, no tick since */
+    button_wake_at(flow_at(6, 50), BTN_B);
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY));
+}
+
+void test_a_press_at_the_card_deadline_is_ordinary(void) {
+    card_up_at_0645();
+    button_wake_at(flow_at(7, 15), BTN_B); /* card_until == now: the card is over */
+    TEST_ASSERT_EQUAL_INT(1, flow_log_count(EV_B_APPLY));
+}
+
+void test_the_press_that_ends_the_card_replans_the_sleep(void) {
+    card_up_at_0645();
+    button_wake_at(flow_at(6, 50), BTN_B);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+    TEST_ASSERT_EQUAL_UINT32(s_alarm_wake_wall, s_alarm_plan_wall);
+}
+
+void test_a_missed_alarm_shows_no_card(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm.timeouts = NVS_DEFAULT_ALARM_RERINGS;
+    flow_ring_result = ALARM_RES_TIMEOUT;
+    flow_alarm_wake_at(flow_at(6, 54));
+    TEST_ASSERT_EQUAL_INT(0, flow_card_shots);
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+}
+
+void test_prealarm_runs_under_bed_time(void) {
+    flow_alarm_weekday(645);
+    flow_al_lead = 10;
+    flow_sleep_mode_answer = WAKE_SLEEP_BEDTIME;
+    flow_alarm_wake_at(flow_at(6, 35));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 45), s_alarm.prealarm_wall);
+}
+
+void test_dismissal_during_a_break_holds_the_card_this_wake(void) {
+    flow_al_card = 30;
+    flow_alarm_weekday(645);
+    flow_state = TIMER_BREAK;
+    flow_alarm_wake_at(flow_at(6, 45));
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_TRUE(flow_log_at(EV_CARD) >= 0);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH));
+}
+
+/* A D dismissal from snooze whose network window applies a config change: the
+   post-join repaint must not paint the timer screen over the card the dismissal
+   just put up. The card stays on the glass for its lifetime and the timer screen
+   comes back when it ends, as on the ring path. */
+void test_a_d_dismissal_card_survives_a_config_change_in_its_window(void) {
+    flow_al_card = 30;
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm_on_glass = true;
+    flow_net_finish = NET_FINISH_CHANGED;
+    button_wake_at(flow_at(6, 50), BTN_D);
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL) + flow_log_count(EV_FULL_REFRESH));
+    TEST_ASSERT_TRUE(display_card_on_glass());
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)flow_at(6, 50) + 30u * 60u, s_alarm.card_until);
+}
+
+/* ...but when the join STARTS a timer, something else has the glass: the
+   repaint over the card is a full refresh (a partial cannot clear it). */
+void test_a_d_dismissal_card_is_cleared_fully_when_the_join_starts_a_timer(void) {
+    flow_al_card = 30;
+    flow_alarm_snoozed(flow_at(6, 45), flow_at(6, 54));
+    s_alarm_on_glass = true;
+    flow_net_finish = NET_FINISH_CHANGED;
+    flow_state_after_finish = TIMER_RUNNING;
+    flow_expiry_wall = (int64_t)flow_at(8, 0);
+    button_wake_at(flow_at(6, 50), BTN_D);
+    TEST_ASSERT_EQUAL_INT(1, flow_card_shots);
+    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_PARTIAL));
+    TEST_ASSERT_TRUE(flow_log_count(EV_FULL_REFRESH) >= 1);
+    /* the card is over: its deadline is cleared and the sleep no longer wakes for it */
+    TEST_ASSERT_EQUAL_UINT32(0, s_alarm.card_until);
+    TEST_ASSERT_EQUAL_UINT32(s_alarm_wake_wall, s_alarm_plan_wall);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_d_dismissal_card_is_cleared_fully_when_the_join_starts_a_timer);
+    RUN_TEST(test_a_d_dismissal_card_survives_a_config_change_in_its_window);
+    RUN_TEST(test_ota_gate_lead_includes_the_window_headroom);
+    RUN_TEST(test_ota_gate_floor_is_fifteen_minutes);
+    RUN_TEST(test_stats_next_alarm_is_the_alarm_not_the_lead);
+    RUN_TEST(test_built_in_card_counts_the_chores);
+    RUN_TEST(test_card_end_after_a_d_dismissal_is_full);
+    RUN_TEST(test_a_running_timer_ends_the_card_hold);
+    RUN_TEST(test_a_break_ends_the_card_hold);
+    RUN_TEST(test_a_press_after_a_repaint_is_ordinary);
+    RUN_TEST(test_a_press_at_the_card_deadline_is_ordinary);
+    RUN_TEST(test_the_press_that_ends_the_card_replans_the_sleep);
+    RUN_TEST(test_a_missed_alarm_shows_no_card);
+    RUN_TEST(test_prealarm_runs_under_bed_time);
+    RUN_TEST(test_dismissal_during_a_break_holds_the_card_this_wake);
     RUN_TEST(test_alarm_rings_on_tick_at_alarm_minute);
     RUN_TEST(test_a_ring_closes_the_overnight_drain_before_it_starts);
     RUN_TEST(test_an_alarm_a_lock_silences_leaves_the_night_open);
