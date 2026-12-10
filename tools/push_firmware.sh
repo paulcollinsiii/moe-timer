@@ -17,8 +17,20 @@
 #   -l SEL    pod label selector         (default: app=firmware)
 #   -d DIR    destination in the pod     (default: /srv/firmware)
 #   -t ID     testing device for `beta`  (default: magtag-1a0a5c)
+#   -k N      versions to keep in the pod (default: 3; 0 keeps everything)
 #   -f        push even if the manifest and the image disagree
 #   -N        dry run: resolve and check everything, copy nothing
+#
+# Pruning. After a successful push the pod's volume keeps the N newest versions
+# (bin + ELF together, newest by the files' mtime in the pod; kubectl cp
+# extracts with tar -m, so that is the upload time) and deletes the rest of
+# this project's images. The manifest is never touched. Ordering is by mtime,
+# not by version string, because a dev build is named by git describe
+# (1.8.0-67-gad235e5) and that does not sort. A version that any entry of the
+# published manifest still names is never deleted, whatever its age: a device
+# held back on an old release must still be able to fetch it. Pruning needs
+# jq to read those entries and is skipped without it. A failed prune only
+# warns; the push itself has already succeeded. -N lists what would go.
 #
 # Channels. A build goes to the testing timer first (beta), is validated, and
 # only then to every device (release). Both rewrite the -m file IN PLACE --
@@ -57,13 +69,14 @@ SELECTOR=app=firmware
 DEST=/srv/firmware
 TEST_DEV=magtag-1a0a5c
 DEFAULT_BASE=https://firmware.kaffi.internal
+KEEP=3
 FORCE=0
 DRY_RUN=0
 
 # Prints everything from line 2 down to the -N line ("copy nothing") only.
 usage() { sed -n '2,/copy nothing/p' "$0" | sed 's/^# \?//'; exit "${1:-0}"; }
 
-while getopts ":b:m:n:l:d:t:fNh" opt; do
+while getopts ":b:m:n:l:d:t:k:fNh" opt; do
     case "$opt" in
         b) BUILD_DIR=$OPTARG ;;
         m) MANIFEST=$OPTARG ;;
@@ -71,6 +84,7 @@ while getopts ":b:m:n:l:d:t:fNh" opt; do
         l) SELECTOR=$OPTARG ;;
         d) DEST=${OPTARG%/} ;;
         t) TEST_DEV=$OPTARG ;;
+        k) KEEP=$OPTARG ;;
         f) FORCE=1 ;;
         N) DRY_RUN=1 ;;
         h) usage 0 ;;
@@ -92,6 +106,10 @@ if [ $# -ne 0 ]; then
 fi
 
 die() { echo "$0: $*" >&2; exit 1; }
+
+case "$KEEP" in
+    ''|*[!0-9]*) die "-k wants a whole number, got '$KEEP'" ;;
+esac
 
 command -v kubectl >/dev/null || die "kubectl not found in PATH"
 # A channel push is a structured edit of the manifest; doing that with sed
@@ -232,7 +250,52 @@ read -r POD PHASE <<<"$(kubectl get pods -n "$NAMESPACE" -l "$SELECTOR" \
 [ "$PHASE" = Running ] || die "pod $POD is $PHASE, not Running"
 echo "target   $NAMESPACE/$POD:$DEST/"
 
+# ---- Pruning plan ---------------------------------------------------------
+#
+# Prints, one per line, the files in LISTING (an `ls -1t` of the pod's
+# directory, newest first) that pruning would delete: this project's .bin/.elf
+# files whose version is neither among the KEEP newest nor named by any entry
+# of the manifest being published (nor the version being published).
+prune_plan() {
+    local listing=$1 name v n=0
+    local -A seen=() keep=()
+    while IFS= read -r v; do
+        [ -n "$v" ] && keep[$v]=1
+    done < <(jq -r '[ .[] | (.default // empty), (.devices // {} | .[]) ]
+                    | .[] | .version // empty' "$CHECK_MANIFEST")
+    keep[$VERSION]=1
+    while IFS= read -r name; do
+        case "$name" in
+            "$PROJECT"-*.bin) v=${name%.bin} ;;
+            "$PROJECT"-*.elf) v=${name%.elf} ;;
+            *) continue ;;
+        esac
+        v=${v#"$PROJECT"-}
+        if [ -z "${seen[$v]+x}" ]; then
+            seen[$v]=1
+            n=$((n + 1))
+            if [ "$n" -le "$KEEP" ]; then keep[$v]=1; fi
+        fi
+        if [ -z "${keep[$v]+x}" ]; then echo "$name"; fi
+    done <<<"$listing"
+}
+
+PRUNE=0
+if [ "$KEEP" -gt 0 ]; then
+    if command -v jq >/dev/null; then PRUNE=1; else
+        echo "$0: jq not found - skipping the prune of old versions" >&2
+    fi
+fi
+
 if [ "$DRY_RUN" = 1 ]; then
+    if [ "$PRUNE" = 1 ]; then
+        # The new image is not in the pod yet; list it first, as the newest.
+        listing=$(printf '%s\n%s\n' "$BIN_NAME" "$ELF_NAME"
+                  kubectl exec -n "$NAMESPACE" "$POD" -- ls -1t "$DEST")
+        doomed=$(prune_plan "$listing")
+        echo "would prune (keeping the $KEEP newest + every version the manifest names):"
+        echo "${doomed:-  (nothing)}" | sed 's/^\([^ ]\)/  \1/'
+    fi
     echo "dry run - nothing copied"
     exit 0
 fi
@@ -256,4 +319,25 @@ kubectl exec -n "$NAMESPACE" "$POD" -- \
 if [ "$CHECK_MANIFEST" != "$MANIFEST" ]; then
     mv "$CHECK_MANIFEST" "$MANIFEST"
     echo "updated  $MANIFEST"
+    CHECK_MANIFEST=$MANIFEST
+fi
+
+# ---- Prune old versions -----------------------------------------------------
+#
+# Last, and never fatal: the release is already live, so a failure here only
+# leaves extra files on the volume.
+if [ "$PRUNE" = 1 ]; then
+    if listing=$(kubectl exec -n "$NAMESPACE" "$POD" -- ls -1t "$DEST"); then
+        doomed=$(prune_plan "$listing")
+        if [ -z "$doomed" ]; then
+            echo "prune    nothing older than the $KEEP newest to remove"
+        else
+            mapfile -t files <<<"$doomed"
+            echo "pruning  ${files[*]}"
+            kubectl exec -n "$NAMESPACE" "$POD" -- rm -f -- "${files[@]/#/$DEST/}" ||
+                echo "$0: prune failed - old versions left in place" >&2
+        fi
+    else
+        echo "$0: could not list $DEST - prune skipped" >&2
+    fi
 fi

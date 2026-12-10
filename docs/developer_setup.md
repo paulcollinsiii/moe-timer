@@ -466,7 +466,10 @@ the rules devices follow.
    `magtag_timer-<version>.bin` and `.elf`, then the manifest under its own
    name. The image goes up first, so a failed upload never advertises a
    missing file. If `jq` is installed, the script also refuses a manifest
-   that doesn't match the image (`-f` overrides).
+   that doesn't match the image (`-f` overrides). After the push it deletes
+   older images from the pod, keeping the three newest (`-k N` changes the
+   count, `-k 0` keeps all) and any version a manifest entry still names; the
+   dry run lists what would go. Pruning needs `jq`.
 
 `push_firmware.sh` targets a Kubernetes pod through `kubectl`. It defaults to
 the owner's setup: namespace `firmware`, selector `app=firmware`, destination
