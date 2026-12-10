@@ -119,8 +119,40 @@ void test_led_peak_and_period_edges(void) {
     TEST_ASSERT_EQUAL_UINT8(40, alarm_led_level(10, 150, 0, 1234, 40, 0));     /* no period: steady */
 }
 
+/* Mutation round: exact levels at the trough, the rounding, the envelope
+   floor with and without a breath, and the peak and max clamps. */
+void test_led_trough_is_thirty_percent_of_the_top(void) {
+    TEST_ASSERT_EQUAL_UINT8(30, alarm_led_level(100, 100, 0, 2000, 100, PERIOD));
+}
+
+void test_led_envelope_floor_is_a_quarter_of_the_setting(void) {
+    /* start 20 of max 100 is 20 %: raised to the 25 % floor, 50 -> 12.5 -> 13,
+       with and without a breath (the period-start is the top of the breath) */
+    TEST_ASSERT_EQUAL_UINT8(13, alarm_led_level(20, 100, 60, 0, 50, 0));
+    TEST_ASSERT_EQUAL_UINT8(13, alarm_led_level(20, 100, 60, 0, 50, PERIOD));
+}
+
+void test_led_max_clamps_to_the_tone_ceiling(void) {
+    /* max 400 clamps to 200: the volume is at its max, the envelope full */
+    TEST_ASSERT_EQUAL_UINT8(80, alarm_led_level(400, 400, 0, 0, 80, 0));
+}
+
+void test_led_breath_rounds_to_nearest(void) {
+    /* trough of a 45 % peak: 13.5 rounds up to 14 */
+    TEST_ASSERT_EQUAL_UINT8(14, alarm_led_level(100, 100, 60, 2000, 45, PERIOD));
+}
+
+void test_led_peak_above_one_hundred_is_one_hundred(void) {
+    TEST_ASSERT_EQUAL_UINT8(100, alarm_led_level(100, 100, 0, 0, 101, 0));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_led_trough_is_thirty_percent_of_the_top);
+    RUN_TEST(test_led_envelope_floor_is_a_quarter_of_the_setting);
+    RUN_TEST(test_led_max_clamps_to_the_tone_ceiling);
+    RUN_TEST(test_led_breath_rounds_to_nearest);
+    RUN_TEST(test_led_peak_above_one_hundred_is_one_hundred);
     RUN_TEST(test_led_breathes_visibly_from_the_first_moment);
     RUN_TEST(test_led_envelope_follows_the_ramp_and_reaches_the_setting);
     RUN_TEST(test_led_breathes_after_ramp);

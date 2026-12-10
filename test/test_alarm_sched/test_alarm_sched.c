@@ -419,8 +419,67 @@ void test_load_defaults_and_values(void) {
     TEST_ASSERT_EQUAL_UINT32(1800000000u, c.override_wall);
 }
 
+/* Mutation round: the edges of a stored time and tone, any non-zero "on", an
+   unusable day type from the injected callback, and the last horizon day. */
+void test_load_rejects_hhmm_at_the_edges(void) {
+    alarm_cfg_t c;
+    hal_nvs_write_u16(NVS_KEY_ALARM_WD_TIME, 2400); /* hour 24 */
+    hal_nvs_write_u16(NVS_KEY_ALARM_WE_TIME, 1260); /* minute 60 */
+    hal_nvs_write_u16(NVS_KEY_ALARM_HOL_TIME, 2359);
+    hal_nvs_write_u16(NVS_KEY_ALARM_HOL_TONE, TONE_COUNT);
+    hal_nvs_write_u16(NVS_KEY_ALARM_SUM_TONE, TONE_COUNT - 1);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TIME, c.day[DAY_WEEKDAY].hhmm);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_ALARM_TIME, c.day[DAY_WEEKEND].hhmm);
+    TEST_ASSERT_EQUAL_UINT16(2359, c.day[DAY_HOLIDAY].hhmm);
+    TEST_ASSERT_EQUAL_UINT8(NVS_DEFAULT_ALARM_TONE, c.day[DAY_HOLIDAY].tone);
+    TEST_ASSERT_EQUAL_UINT8(TONE_COUNT - 1, c.day[DAY_SUMMER].tone);
+}
+
+void test_load_any_nonzero_on_is_on(void) {
+    alarm_cfg_t c;
+    hal_nvs_write_u16(NVS_KEY_ALARM_WD_ON, 2);
+    hal_nvs_write_u16(NVS_KEY_ALARM_WE_ON, 0);
+    alarm_cfg_load(&c);
+    TEST_ASSERT_TRUE(c.day[DAY_WEEKDAY].on);
+    TEST_ASSERT_FALSE(c.day[DAY_WEEKEND].on);
+}
+
+static day_type_t invalid_dt(time_t t) {
+    (void)t;
+    return (day_type_t)SCHEDULE_DAY_TYPES;
+}
+
+void test_override_with_an_invalid_day_type_is_ignored(void) {
+    alarm_cfg_t c = cfg_weekday_645();
+    c.day[DAY_WEEKDAY].on = false;
+    c.day[DAY_HOLIDAY].on = false;
+    const time_t from = mk(2026, 12, 7, 5, 0);
+    c.override_wall = (uint32_t)mk(2026, 12, 7, 8, 0);
+    TEST_ASSERT_EQUAL_UINT32(0, alarm_sched_next(&c, from, invalid_dt, NULL));
+}
+
+static day_type_t monday_summer_dt(time_t t) {
+    struct tm tm;
+    localtime_r(&t, &tm);
+    return tm.tm_wday == 1 ? DAY_SUMMER : DAY_WEEKDAY;
+}
+
+void test_weekly_alarm_seven_days_out_is_in_the_horizon(void) {
+    alarm_cfg_t c = cfg_weekday_645();
+    c.day[DAY_WEEKDAY].on = false;
+    c.day[DAY_SUMMER] = (alarm_day_cfg_t){.on = true, .hhmm = 700, .tone = 1};
+    /* Monday 07:30: this morning's 07:00 is gone, the next is exactly a week out */
+    const time_t from = mk(2026, 12, 7, 7, 30);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)mk(2026, 12, 14, 7, 0), alarm_sched_next(&c, from, monday_summer_dt, NULL));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_load_rejects_hhmm_at_the_edges);
+    RUN_TEST(test_load_any_nonzero_on_is_on);
+    RUN_TEST(test_override_with_an_invalid_day_type_is_ignored);
+    RUN_TEST(test_weekly_alarm_seven_days_out_is_in_the_horizon);
     RUN_TEST(test_next_today_when_not_passed);
     RUN_TEST(test_next_rolls_to_tomorrow_after_passing);
     RUN_TEST(test_off_day_skipped);
