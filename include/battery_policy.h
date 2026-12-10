@@ -36,15 +36,19 @@ batt_policy_t battery_policy_evaluate(int pct, bool currently_locked);
    bench confirmation is still pending (docs/behavior/alarm_clock.md, "Bench").
 
    - BATT_ON_POWER_TOP_MV: a fully charged cell RESTING off power reads
-     4150-4154 mV for up to ~20 h, so the top must sit above that; a cell on a
-     charger reaches 4.18 V and above.
+     4150-4154 mV for up to ~20 h, so the top must sit above that. A charger
+     reached 4224 mV once (the test unit), but julia's timer never exceeded
+     4168 mV, which may be its charger's plateau: a device left plugged in at
+     full may therefore unlatch (a flat reading under the top counts as off),
+     and that night then records ~0 % instead of being voided.
    - BATT_ON_POWER_RISE_MV: above the noise floor. Single-sample dips and
      recoveries of 30-50 mV occur on a resting cell. A reading that has moved
      this far up (or down) since TWO wakes earlier is a trend, not noise. Two
      wakes, not one, so a plug-in step (one big jump, then a plateau) is seen by
      two consecutive evaluations. A plug-in is a 186-220 mV step and charging
      then climbs ~250 mV/h; on frequent wakes the rise between two wakes is
-     small, so detection relies on the plug-in step. */
+     small, so detection relies on the plug-in step, and the latch holds
+     through the slow climb (a rise under RISE is a hold, not an "off"). */
 #define BATT_ON_POWER_TOP_MV 4180
 #define BATT_ON_POWER_RISE_MV 60
 

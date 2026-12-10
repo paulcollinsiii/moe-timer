@@ -198,6 +198,66 @@ void test_night_with_a_clock_step_back_is_dropped(void) {
     TEST_ASSERT_FALSE(batt_night_history(&h));
 }
 
+/* The history blob is checked before it is trusted: a wrong size, an empty
+   count and a count past the cap each read as "no history", with a zeroed out. */
+void test_history_rejects_bad_blobs(void) {
+    batt_drain_t good = {.n = 2, .drop = {7, 8}};
+    batt_drain_t h;
+    /* sanity: the good one reads back */
+    hal_nvs_write_blob(NVS_KEY_ALARM_DRAIN, &good, sizeof good);
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(2, h.n);
+
+    hal_nvs_write_blob(NVS_KEY_ALARM_DRAIN, &good, sizeof good - 1);
+    memset(&h, 0xAA, sizeof h);
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(0, h.n);
+    TEST_ASSERT_EQUAL_UINT8(0, h.drop[0]);
+
+    batt_drain_t empty = {.n = 0, .drop = {7, 8}};
+    hal_nvs_write_blob(NVS_KEY_ALARM_DRAIN, &empty, sizeof empty);
+    memset(&h, 0xAA, sizeof h);
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(0, h.n);
+    TEST_ASSERT_EQUAL_UINT8(0, h.drop[0]);
+
+    batt_drain_t over = {.n = BATT_DRAIN_NIGHTS + 1, .drop = {7, 8}};
+    hal_nvs_write_blob(NVS_KEY_ALARM_DRAIN, &over, sizeof over);
+    memset(&h, 0xAA, sizeof h);
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(0, h.n);
+    TEST_ASSERT_EQUAL_UINT8(0, h.drop[0]);
+
+    /* a full week is the largest valid count */
+    batt_drain_t full = {.n = BATT_DRAIN_NIGHTS, .drop = {1, 2, 3, 4, 5, 6, 7}};
+    hal_nvs_write_blob(NVS_KEY_ALARM_DRAIN, &full, sizeof full);
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(BATT_DRAIN_NIGHTS, h.n);
+}
+
+/* The 16 h cap is inclusive: a night of exactly 16 hours is still a night. */
+void test_night_of_exactly_sixteen_hours_is_recorded(void) {
+    const time_t bed = 1800000000;
+    mock_time_set(bed);
+    batt_night_sample(3950);
+    batt_night_bed();
+    batt_night_sample(3800);
+    mock_time_set(bed + 16 * 3600);
+    batt_night_alarm();
+    batt_drain_t h;
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(25, h.drop[0]);
+}
+
+/* A night that lost nothing is a real night with a drop of 0 (not "no data"). */
+void test_a_night_with_no_drop_records_zero(void) {
+    night(3950, 3950);
+    batt_drain_t h;
+    TEST_ASSERT_TRUE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_UINT8(1, h.n);
+    TEST_ASSERT_EQUAL_UINT8(0, h.drop[0]);
+}
+
 void test_power_ready_follows_the_samples(void) {
     TEST_ASSERT_FALSE(batt_night_power_ready());
     for (int i = 0; i < 3; i++)
@@ -223,5 +283,8 @@ int main(void) {
     RUN_TEST(test_night_on_power_hides_a_drop_too);
     RUN_TEST(test_night_failed_reads_are_not_samples);
     RUN_TEST(test_night_unreadable_history_is_replaced_not_extended);
+    RUN_TEST(test_history_rejects_bad_blobs);
+    RUN_TEST(test_night_of_exactly_sixteen_hours_is_recorded);
+    RUN_TEST(test_a_night_with_no_drop_records_zero);
     return UNITY_END();
 }

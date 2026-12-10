@@ -64,8 +64,9 @@ void batt_night_alarm(void) {
     if (!s_bed_set)
         return;
     s_bed_set = false;
-    if (s_power.on || s_power.mv_last == 0)
-        return;
+    /* No on-power / no-reading guard here: batt_night_sample voids an open night
+       the moment the verdict is on, and batt_night_bed never opens one without a
+       reading. */
     const int64_t span = (int64_t)hal_time_now() - (int64_t)s_bed_at;
     if (span < 0 || span > NIGHT_MAX_SEC)
         return;

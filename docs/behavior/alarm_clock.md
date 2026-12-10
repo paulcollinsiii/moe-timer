@@ -169,8 +169,10 @@ extra wake). The reading counts as **on power** when it is at the top of charge
 **off power** when it is below the top and no higher than it was two wakes
 earlier (a slow discharge from full counts, although it never falls 60 mV). The
 verdict changes only when two consecutive wakes agree, so a reading flapping
-around 4.18 V cannot flap it. A reading that has risen by less than 60 mV (and
-is below the top) changes nothing.
+around 4.18 V cannot flap it. A reading below the top that is higher than two
+wakes earlier but by less than 60 mV changes nothing, so the verdict holds
+through a slow climb. A flat reading below the top counts as off power, so a
+device whose charger plateaus below 4180 mV will unlatch once the plateau is flat.
 
 **Both numbers come from the owner's Home Assistant history (2026-12-10); per-wake
 bench confirmation is still pending.** They are named `BATT_ON_POWER_TOP_MV` and
@@ -179,16 +181,25 @@ charged cell resting off power reading 4150-4154 mV for up to ~20 h, wake-to-wak
 noise of 30-50 mV in single-sample dips and recoveries, and a plug-in as a
 186-220 mV step followed by ~250 mV/h of charging. It is per network window
 (roughly hourly), not per wake, so on frequent wakes the charging rise between two
-wakes is small and detection relies on the plug-in step. To confirm per wake: log the battery
+wakes is small and detection relies on the plug-in step: the latch then holds
+through the slow climb (a rise under 60 mV is a hold, not an "off").
+
+What the history does and does not show about the top: a charger reached 4224 mV
+once (the test unit), but the julia timer never exceeded 4168 mV, which may be its
+charger's plateau. A device left plugged in at full may therefore unlatch (a flat
+reading under 4180 mV counts as off), and the night it spends that way then records
+about 0 % instead of being voided. To confirm per wake: log the battery
 millivolts (the `battery_mv` sensor) at every wake over a plug and unplug cycle, with the device waking every minute (a
 running timer does that). Note (1) the reading when idle and unplugged, (2) the
 step when the cable goes in and how it moves over the next ten minutes, (3) the
 plateau when the cell is full, (4) the step when it comes out, and (5) the
 largest wake-to-wake wobble with nothing changing. The top level must sit above
 (1) and (4) and at or below (3); the rise must clear (5) and still be reached by
-(2) within two wakes. If charging is too gentle to rise 60 mV in two wakes, only
-the top-of-charge test will fire, and a flat cell charging at 3.9 V will not be
-seen as on power.
+(2) within two wakes. The detection of a plug-in rests on that step (a cell at
+3.9 V is seen as on power because the step is 186-220 mV), not on the charging
+rise per wake, and the latch holds through the slow climb that follows. Also note
+whether the charger's plateau is above or below 4180 mV: that decides whether a
+device left plugged in at full stays latched.
 
 The device records the battery's state of charge when Bed Time engages and again
 when the next alarm starts ringing, and keeps the **overnight drop** of the last

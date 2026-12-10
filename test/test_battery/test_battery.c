@@ -1,3 +1,4 @@
+#include <string.h>
 #include <unity.h>
 
 /* Single-TU compilation of the pure SoC curve + low-battery policy */
@@ -158,11 +159,65 @@ void test_on_power_plateau_noise_at_top_does_not_flap(void) {
 
 void test_on_power_charging_below_top_stays_on(void) {
     batt_power_t p = {0};
-    /* 3.9 V rising 30 mV a wake = 60 mV per two wakes. */
-    int mv = 3900;
-    for (int i = 0; i < 9; i++, mv += 30)
-        (void)battery_policy_on_power(&p, mv);
+    /* The owner's data: a plug-in is one 190 mV step, then a slow climb. Per
+       wake the climb is only 4-8 mV (a rise of ~10-16 mV across two wakes, far
+       under the 60 mV rise), so the latch has to HOLD through it. */
+    const uint16_t step[] = {3700, 3700, 3890, 3894};
+    for (int i = 0; i < 4; i++)
+        (void)battery_policy_on_power(&p, step[i]);
     TEST_ASSERT_TRUE(p.on);
+    int mv = 3894;
+    for (int i = 0; i < 30; i++) {
+        mv += 4 + (i % 5);
+        TEST_ASSERT_TRUE(battery_policy_on_power(&p, mv));
+    }
+    TEST_ASSERT_TRUE(mv < BATT_ON_POWER_TOP_MV); /* the whole climb is below the top */
+}
+
+/* Owner decision O1: once latched on, a FLAT reading below the top counts as
+   "off" (the level-based evidence), so a charger plateau under 4180 unlatches.
+   The per-wake bench log at a charger plateau may flip this to "hold". */
+void test_on_power_flat_below_top_unlatches(void) {
+    batt_power_t p = {0};
+    const uint16_t up[] = {3900, 3900, 3990, 3995};
+    TEST_ASSERT_TRUE(feed(&p, up, 4));
+    TEST_ASSERT_TRUE(battery_policy_on_power(&p, 3995));  /* +5 over two wakes: hold */
+    TEST_ASSERT_TRUE(battery_policy_on_power(&p, 3995));  /* first flat: pending off */
+    TEST_ASSERT_FALSE(battery_policy_on_power(&p, 3995)); /* second flat: off */
+}
+
+/* The top boundary is exactly 4180: two readings there latch, two a millivolt
+   under do not (even with a reference reading for the level evidence). */
+void test_on_power_top_boundary(void) {
+    batt_power_t p = {0};
+    TEST_ASSERT_FALSE(battery_policy_on_power(&p, 4180));
+    TEST_ASSERT_TRUE(battery_policy_on_power(&p, 4180));
+    batt_power_t q = {0};
+    TEST_ASSERT_FALSE(battery_policy_on_power(&q, 4179));
+    TEST_ASSERT_FALSE(battery_policy_on_power(&q, 4179));
+    TEST_ASSERT_EQUAL_INT8(0, q.last_ev); /* no reference yet and under the top: a hold */
+}
+
+/* A rise one millivolt short of the 60 mV threshold is noise. */
+void test_on_power_rise_one_below_threshold_holds(void) {
+    batt_power_t p = {.mv_old = 3900, .mv_last = 3900, .last_ev = -1, .on = 0, .n = 4};
+    TEST_ASSERT_FALSE(battery_policy_on_power(&p, 3959));
+    TEST_ASSERT_FALSE(battery_policy_on_power(&p, 3959));
+    TEST_ASSERT_EQUAL_INT8(0, p.last_ev);
+    /* ...and exactly 60 is a rise. */
+    batt_power_t q = {.mv_old = 3900, .mv_last = 3900, .last_ev = -1, .on = 0, .n = 4};
+    TEST_ASSERT_FALSE(battery_policy_on_power(&q, 3960));
+    TEST_ASSERT_TRUE(battery_policy_on_power(&q, 3960));
+}
+
+/* A drain history whose count is corrupt (past the cap) starts over rather than
+   shifting out of bounds. */
+void test_drain_push_resets_a_corrupt_count(void) {
+    batt_drain_t h = {.n = BATT_DRAIN_NIGHTS + 1};
+    memset(h.drop, 9, sizeof h.drop);
+    battery_policy_drain_push(&h, 5);
+    TEST_ASSERT_EQUAL_UINT8(1, h.n);
+    TEST_ASSERT_EQUAL_UINT8(5, h.drop[0]);
 }
 
 /* ---- regressions from the owner's HA history (2026-12-10) ---- */
@@ -171,6 +226,18 @@ void test_on_power_charging_below_top_stays_on(void) {
 void test_on_power_rested_full_cell_stays_off(void) {
     batt_power_t p = {.mv_old = 4154, .mv_last = 4154, .last_ev = -1, .on = 0, .n = 4};
     const uint16_t rest[] = {4154, 4154, 4154, 4150, 4144, 4132};
+    for (int i = 0; i < 6; i++)
+        TEST_ASSERT_FALSE(battery_policy_on_power(&p, rest[i]));
+}
+
+/* The same rest reached from a latched-on state: unplugged from the charger at
+   4200, the cell settles onto a flat 4150-4154 rest, and the verdict must fall
+   (one fall is not enough, two are) and then STAY off on that rest. */
+void test_on_power_unplugged_onto_a_full_rest_unlatches_and_stays_off(void) {
+    batt_power_t p = {.mv_old = 4200, .mv_last = 4200, .last_ev = 1, .on = 1, .n = 4};
+    TEST_ASSERT_TRUE(battery_policy_on_power(&p, 4154));
+    TEST_ASSERT_FALSE(battery_policy_on_power(&p, 4152));
+    const uint16_t rest[] = {4154, 4150, 4153, 4154, 4151, 4154};
     for (int i = 0; i < 6; i++)
         TEST_ASSERT_FALSE(battery_policy_on_power(&p, rest[i]));
 }
@@ -195,7 +262,9 @@ void test_on_power_real_plug_in_is_detected(void) {
     bool on = false;
     for (int i = 0; i < 5; i++) {
         on = battery_policy_on_power(&p, plug[i]);
-        if (i == 3) /* the second wake after the step */
+        if (i < 2) /* the step is only a candidate on its own wake */
+            TEST_ASSERT_FALSE(on);
+        if (i == 2) /* the second evaluation that sees the step: latched here, not later */
             TEST_ASSERT_TRUE(on);
     }
     TEST_ASSERT_TRUE(on);
@@ -248,6 +317,11 @@ int main(void) {
     RUN_TEST(test_on_power_unplug_from_full_slow_discharge_unlatches);
     RUN_TEST(test_on_power_plateau_noise_at_top_does_not_flap);
     RUN_TEST(test_on_power_charging_below_top_stays_on);
+    RUN_TEST(test_on_power_flat_below_top_unlatches);
+    RUN_TEST(test_on_power_top_boundary);
+    RUN_TEST(test_on_power_rise_one_below_threshold_holds);
+    RUN_TEST(test_drain_push_resets_a_corrupt_count);
+    RUN_TEST(test_on_power_unplugged_onto_a_full_rest_unlatches_and_stays_off);
     RUN_TEST(test_on_power_rested_full_cell_stays_off);
     RUN_TEST(test_on_power_resting_noise_stays_off);
     RUN_TEST(test_on_power_real_plug_in_is_detected);
