@@ -401,8 +401,7 @@ static bool check_clock(time_t *now) {
 static void nag_end(void) {
     if (s_nag_standing)
         display_lock_art_end(SPRITE_LOCK_CHARGE);
-    s_nag_standing = false;
-    s_nag_start = 0;
+    s_nag_standing = false; /* s_nag_start is read only while standing */
 }
 
 /* The night is over (the lock let go): the session ends and an event still
@@ -460,7 +459,6 @@ static void paint_bedtime(void) {
    re-engage. And never on an inference that was just reset: it cannot yet tell a
    charging device from an unplugged one, so the nag fails silent. */
 static void nag_engage(time_t now) {
-    nag_end();
     if (!bedtime_active(time_util_minutes_of_day(now), config_cache_bedtime_minutes()) || !batt_night_power_ready())
         return;
     if (!bedtime_nag_due(s_nag_alarm_soon, batt_night_soc(), s_nag_pct, batt_night_on_power()))
