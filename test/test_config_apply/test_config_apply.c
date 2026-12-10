@@ -343,7 +343,10 @@ void test_missing_ver_is_invalid(void) {
 void test_malformed_json_is_invalid_no_crash(void) {
     char ack[256];
     TEST_ASSERT_EQUAL(CONFIG_INVALID, apply("{\"ver\":\"1\", not json", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_STRING("{\"ok\":false,\"err\":\"parse\"}", ack);
+    ack[0] = '\0';
     TEST_ASSERT_EQUAL(CONFIG_INVALID, apply("", ack, sizeof(ack)));
+    TEST_ASSERT_EQUAL_STRING("{\"ok\":false,\"err\":\"parse\"}", ack);
 }
 
 /* ---- holidays array -> newline blob ---- */

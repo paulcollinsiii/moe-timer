@@ -60,15 +60,6 @@ void test_night_is_closed_once(void) {
     TEST_ASSERT_EQUAL_UINT8(1, h.n);
 }
 
-void test_night_without_bed_time_records_nothing(void) {
-    batt_night_sample(3950);
-    batt_night_sample(3800);
-    batt_night_alarm(); /* an alarm on a day Bed Time never engaged */
-    batt_drain_t h;
-    TEST_ASSERT_FALSE(batt_night_history(&h));
-    TEST_ASSERT_EQUAL_INT(0, mock_nvs_write_count(NVS_KEY_ALARM_DRAIN));
-}
-
 void test_night_on_power_hides_the_drain(void) {
     batt_night_sample(3950);
     batt_night_bed();
@@ -258,6 +249,16 @@ void test_a_night_with_no_drop_records_zero(void) {
     TEST_ASSERT_EQUAL_UINT8(0, h.drop[0]);
 }
 
+/* A rise in charge that never latched on-power (one sample, no trend) is no
+   drain: nothing is recorded. */
+void test_a_rise_in_charge_is_not_a_drain(void) {
+    night(3800, 3950); /* 55% -> 80% */
+    TEST_ASSERT_FALSE(batt_night_on_power());
+    batt_drain_t h;
+    TEST_ASSERT_FALSE(batt_night_history(&h));
+    TEST_ASSERT_EQUAL_INT(0, mock_nvs_write_count(NVS_KEY_ALARM_DRAIN));
+}
+
 void test_power_ready_follows_the_samples(void) {
     TEST_ASSERT_FALSE(batt_night_power_ready());
     for (int i = 0; i < 3; i++)
@@ -278,7 +279,6 @@ int main(void) {
     RUN_TEST(test_night_records_the_drop_at_the_alarm);
     RUN_TEST(test_night_history_accumulates_across_nights);
     RUN_TEST(test_night_is_closed_once);
-    RUN_TEST(test_night_without_bed_time_records_nothing);
     RUN_TEST(test_night_on_power_hides_the_drain);
     RUN_TEST(test_night_on_power_hides_a_drop_too);
     RUN_TEST(test_night_failed_reads_are_not_samples);
@@ -286,5 +286,6 @@ int main(void) {
     RUN_TEST(test_history_rejects_bad_blobs);
     RUN_TEST(test_night_of_exactly_sixteen_hours_is_recorded);
     RUN_TEST(test_a_night_with_no_drop_records_zero);
+    RUN_TEST(test_a_rise_in_charge_is_not_a_drain);
     return UNITY_END();
 }

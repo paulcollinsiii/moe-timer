@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <string.h>
 #include <unity.h>
 
@@ -173,6 +174,12 @@ void test_envelope_bounds_and_click_free_edges(void) {
             size_t len = (size_t)def->notes[i].dur_ms * RATE / 1000u;
             if (def->notes[i].freq_hz != 0 && len > 0) {
                 TEST_ASSERT_TRUE_MESSAGE(s_buf[pos] >= 120 && s_buf[pos] <= 136, "note start clicks");
+                /* the first quarter of the attack stays under a quarter of full
+                   swing (sample 0 alone is 128 for any envelope: sine phase 0) */
+                size_t att = (size_t)def->attack_ms * RATE / 1000u;
+                for (size_t q = 0; q < att / 4 && q < len; q++)
+                    TEST_ASSERT_TRUE_MESSAGE(abs((int)s_buf[pos + q] - 128) <= TONE_AMPLITUDE / 4 + 2,
+                                             "attack too steep");
                 TEST_ASSERT_TRUE_MESSAGE(s_buf[pos + len - 1] >= 120 && s_buf[pos + len - 1] <= 136, "note end clicks");
             }
             pos += len;

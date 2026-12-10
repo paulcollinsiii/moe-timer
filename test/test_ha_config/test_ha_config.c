@@ -2146,9 +2146,20 @@ void test_discovery_hash_tolerates_an_unterminated_slot_name(void) {
     memset(b.defs[0].name, 'x', sizeof(b.defs[0].name)); /* no NUL */
     b.defs[0].min = 20;
     nvs_config_set_timer_defs(&b);
-    ha_config_discovery_hash("Kitchen", "1.5.0", NULL); /* ASan catches an overrun */
+    const uint16_t h20 = ha_config_discovery_hash("Kitchen", "1.5.0", NULL);
     char buf[HA_CONFIG_STATE_MAX];
     render_group_of("timer1_name", buf, sizeof(buf)); /* same field, via jesc */
+    /* ASan cannot see these overruns (the bytes after name[] are the same
+       blob's min/reload fields), so pin the bound by value: exactly
+       sizeof(name) x's, then the closing quote... */
+    char want[64];
+    snprintf(want, sizeof(want), "\"timer1_name\":\"%.*s\"", (int)sizeof(b.defs[0].name),
+             "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+    TEST_ASSERT_NOT_NULL(strstr(buf, want));
+    /* ...and a field past the name must not move the hash. */
+    b.defs[0].min = 30;
+    nvs_config_set_timer_defs(&b);
+    TEST_ASSERT_EQUAL_UINT16(h20, ha_config_discovery_hash("Kitchen", "1.5.0", NULL));
 }
 
 /* ---- BUG-8: load_defs()'s fallback when the blob cannot be read ----

@@ -227,6 +227,16 @@ void test_foreign_topic_of_equal_length_is_ignored_not_refused(void) {
     TEST_ASSERT_FALSE(s_rx.config_done);
 }
 
+/* A strict prefix of a routed topic is a different topic: the length must
+   match as well as the bytes. */
+void test_a_strict_prefix_of_the_card_topic_is_ignored(void) {
+    char prefix[sizeof(CARD_TOPIC)];
+    memcpy(prefix, CARD_TOPIC, sizeof(CARD_TOPIC));
+    prefix[strlen(CARD_TOPIC) - 1] = '\0'; /* ".../car" */
+    TEST_ASSERT_EQUAL(MQTT_RX_IGNORED, feed_whole(prefix, "{\"title\":\"Hi\"}"));
+    TEST_ASSERT_FALSE(s_rx.card_done);
+}
+
 /* The reachable half of the same hazard, and the reason length matching had
    to go rather than merely be commented: the set/ branch only claims chunk
    zero, so the TAIL of a chunked set/tz fell through to the config branch —
@@ -345,6 +355,7 @@ int main(void) {
     RUN_TEST(test_oversize_cmd_refused_and_recorded);
     RUN_TEST(test_config_at_the_capacity_boundary);
     RUN_TEST(test_foreign_topic_of_equal_length_is_ignored_not_refused);
+    RUN_TEST(test_a_strict_prefix_of_the_card_topic_is_ignored);
     RUN_TEST(test_chunked_set_tail_is_not_routed_to_config);
     RUN_TEST(test_chunk_past_total_len_is_rejected);
     RUN_TEST(test_negative_offset_or_len_is_rejected);

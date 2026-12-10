@@ -166,9 +166,11 @@ void test_consume_sent_matches_the_time_as_well_as_the_kind(void) {
 
 void test_consume_sent_never_reads_past_the_snapshot(void) {
     /* exact-size heap block: ASan sees an overread of `sent` */
-    alarm_evt_t *sent = malloc(sizeof(alarm_evt_t) * ALARM_EVT_QUEUE_DEPTH);
+    alarm_evt_t *sent = malloc(sizeof(alarm_evt_t) * (ALARM_EVT_QUEUE_DEPTH + 1));
     for (unsigned i = 0; i < ALARM_EVT_QUEUE_DEPTH; i++)
         sent[i] = (alarm_evt_t){.at = i + 1, .alarm = 9, .kind = ALARM_EVT_RINGING};
+    /* a decoy just past the clamp that WOULD match the queued event */
+    sent[ALARM_EVT_QUEUE_DEPTH] = (alarm_evt_t){.at = 99, .alarm = 9, .kind = ALARM_EVT_SNOOZED};
     alarm_evt_queue_t q;
     memset(&q, 0, sizeof q);
     alarm_event_push(&q, ALARM_EVT_SNOOZED, 99, 9); /* matches none: the scan covers all of `sent` */
