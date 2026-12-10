@@ -220,8 +220,48 @@ void test_the_blob_layout_is_pinned(void) {
     TEST_ASSERT_EQUAL_size_t(188, sizeof(alarm_card_t));
 }
 
+/* Mutation round: write failures, termination and clamping of a stored card. */
+void test_card_store_reports_a_failed_write(void) {
+    mock_nvs_fail_writes(1);
+    TEST_ASSERT_FALSE(alarm_card_store("{\"title\":\"T\"}", 5));
+}
+
+void test_card_load_terminates_the_temperature(void) {
+    alarm_card_t bad, c;
+    memset(&bad, 'A', sizeof bad);
+    hal_nvs_write_blob(NVS_KEY_ALARM_CARD, &bad, sizeof bad);
+    TEST_ASSERT_TRUE(alarm_card_load(&c));
+    TEST_ASSERT_TRUE(memchr(c.temp, '\0', sizeof c.temp) != NULL);
+}
+
+void test_card_load_clamps_an_icon_one_past_the_last(void) {
+    alarm_card_t c, out;
+    TEST_ASSERT_TRUE(alarm_card_parse("{\"title\":\"T\",\"icon\":\"windy\"}", 5, &c));
+    hal_nvs_write_blob(NVS_KEY_ALARM_CARD, &c, sizeof c);
+    TEST_ASSERT_TRUE(alarm_card_load(&out));
+    TEST_ASSERT_EQUAL_INT(WX_WIND, out.icon);
+    c.icon = (wx_icon_t)((unsigned)WX_WIND + 1);
+    hal_nvs_write_blob(NVS_KEY_ALARM_CARD, &c, sizeof c);
+    TEST_ASSERT_TRUE(alarm_card_load(&out));
+    TEST_ASSERT_EQUAL_INT(WX_NONE, out.icon);
+}
+
+void test_card_fallback_one_hour(void) {
+    alarm_card_t c;
+    alarm_card_fallback(&c, DAY_WEEKDAY, 90, 0);
+    TEST_ASSERT_EQUAL_STRING("Screen time 1 h 30 min", c.lines[1]);
+    alarm_card_fallback(&c, DAY_WEEKDAY, 60, 0);
+    TEST_ASSERT_EQUAL_STRING("Screen time 1 h", c.lines[1]);
+    alarm_card_fallback(&c, DAY_WEEKDAY, 59, 0);
+    TEST_ASSERT_EQUAL_STRING("Screen time 59 min", c.lines[1]);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_card_store_reports_a_failed_write);
+    RUN_TEST(test_card_load_terminates_the_temperature);
+    RUN_TEST(test_card_load_clamps_an_icon_one_past_the_last);
+    RUN_TEST(test_card_fallback_one_hour);
     RUN_TEST(test_card_parse_full);
     RUN_TEST(test_card_extra_lines_dropped);
     RUN_TEST(test_card_long_text_clipped_not_overrun);

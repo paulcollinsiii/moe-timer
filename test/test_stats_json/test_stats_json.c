@@ -1779,8 +1779,18 @@ void test_act_truncation_is_reported_not_written_past(void) {
     TEST_ASSERT_EQUAL_CHAR('\0', buf[sizeof(buf) - 1]);
 }
 
+/* Mutation round: the next-alarm sensor's template and its expiry. */
+void test_next_alarm_sensor_template_and_expiry(void) {
+    const ha_entity_t *e = find_entity("next_alarm");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_EQUAL_STRING(
+        "{{ as_datetime(value_json.next_alarm | int) if value_json.next_alarm | int(0) > 0 else 'None' }}", e->tpl);
+    TEST_ASSERT_EQUAL_INT(STAT_EXPIRE_SEC, e->expire_after);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_next_alarm_sensor_template_and_expiry);
     RUN_TEST(test_act_reports_the_target_arriving_this_window);
     RUN_TEST(test_act_reports_the_applied_value_when_nothing_arrived);
     RUN_TEST(test_act_rollover_clear_outranks_a_stale_retained_target);

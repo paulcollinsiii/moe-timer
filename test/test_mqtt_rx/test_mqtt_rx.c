@@ -310,8 +310,24 @@ void test_unknown_topic_ignored(void) {
     TEST_ASSERT_EQUAL(MQTT_RX_IGNORED, feed_whole("magtag/other-device/statX", "{}"));
 }
 
+/* Mutation round: the card chunk bounds and the terminator over a longer
+   previous card. */
+void test_card_bad_chunk_refused(void) {
+    const char *doc = "{\"title\":\"x\"}";
+    TEST_ASSERT_EQUAL(MQTT_RX_BAD_CHUNK, feed(CARD_TOPIC, doc, 8, 4, 8)); /* 4 + 8 > 8 */
+    TEST_ASSERT_FALSE(s_rx.card_done);
+}
+
+void test_card_is_terminated_over_a_longer_previous_one(void) {
+    memset(s_card, 'X', sizeof s_card - 1);
+    TEST_ASSERT_EQUAL(MQTT_RX_OK, feed_whole(CARD_TOPIC, "{}"));
+    TEST_ASSERT_EQUAL_STRING("{}", s_card);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_card_bad_chunk_refused);
+    RUN_TEST(test_card_is_terminated_over_a_longer_previous_one);
     RUN_TEST(test_config_single_chunk);
     RUN_TEST(test_config_reassembles_chunks_by_offset);
     RUN_TEST(test_cmd_routes_separately);

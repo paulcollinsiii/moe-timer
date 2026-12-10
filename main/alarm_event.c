@@ -30,6 +30,10 @@ static bool was_sent(const alarm_evt_t *e, const alarm_evt_t *sent, unsigned n) 
 }
 
 void alarm_event_consume_sent(alarm_evt_queue_t *q, const alarm_evt_t *sent, unsigned n) {
+    if (q->n > ALARM_EVT_QUEUE_DEPTH) { /* a corrupt count: discard rather than walk off ev[] */
+        q->n = 0;
+        return;
+    }
     if (n > ALARM_EVT_QUEUE_DEPTH)
         n = ALARM_EVT_QUEUE_DEPTH;
     unsigned drop = 0;
