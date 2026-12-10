@@ -21,7 +21,8 @@ bool battery_policy_on_power(batt_power_t *p, int mv_now) {
     int ev = 0;
     if (mv_now >= BATT_ON_POWER_TOP_MV || (ref != 0 && mv_now - ref >= BATT_ON_POWER_RISE_MV))
         ev = 1;
-    else if (ref != 0 && ref - mv_now >= BATT_ON_POWER_RISE_MV)
+    else if (ref != 0 && mv_now <= ref) /* below the top and not rising: level-based, so a slow
+                                           discharge from full still unlatches */
         ev = -1;
     /* Two agreeing evaluations in a row flip the verdict; anything else (a
        hold, or a change of mind) only moves the pending evidence. */

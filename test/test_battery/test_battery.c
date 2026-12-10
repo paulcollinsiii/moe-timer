@@ -128,6 +128,42 @@ void test_on_power_needs_two_agreeing(void) {
     TEST_ASSERT_TRUE(battery_policy_on_power(&s, 0));
 }
 
+void test_on_power_unplug_from_full_slow_discharge_unlatches(void) {
+    batt_power_t p = {0};
+    const uint16_t full[] = {4160, 4160, 4160};
+    TEST_ASSERT_TRUE(feed(&p, full, 3));
+    /* Unplugged: a full cell sags ~1 mV per 4 wakes, never 30 mV in two wakes. */
+    int mv = 4149;
+    bool on = true;
+    int wakes = 0;
+    for (; wakes < 12 && on; wakes++) {
+        on = battery_policy_on_power(&p, mv);
+        if (wakes % 4 == 3)
+            mv--;
+    }
+    TEST_ASSERT_FALSE(on);
+    TEST_ASSERT_TRUE(wakes <= 6);
+}
+
+void test_on_power_plateau_noise_at_top_does_not_flap(void) {
+    batt_power_t p = {0};
+    const uint16_t noise[] = {4155, 4160, 4151, 4165, 4152, 4158, 4150, 4162, 4153, 4150};
+    for (int i = 0; i < 10; i++) {
+        bool on = battery_policy_on_power(&p, noise[i]);
+        if (i >= 1)
+            TEST_ASSERT_TRUE(on);
+    }
+}
+
+void test_on_power_charging_below_top_stays_on(void) {
+    batt_power_t p = {0};
+    /* 3.9 V rising 15 mV a wake = 30 mV per two wakes. */
+    int mv = 3900;
+    for (int i = 0; i < 12; i++, mv += 15)
+        (void)battery_policy_on_power(&p, mv);
+    TEST_ASSERT_TRUE(p.on);
+}
+
 /* ---- the suggested nag threshold ---- */
 
 void test_suggest_uses_worst_drop(void) {
@@ -159,6 +195,9 @@ int main(void) {
     RUN_TEST(test_on_power_top_of_charge);
     RUN_TEST(test_on_power_rising);
     RUN_TEST(test_on_power_needs_two_agreeing);
+    RUN_TEST(test_on_power_unplug_from_full_slow_discharge_unlatches);
+    RUN_TEST(test_on_power_plateau_noise_at_top_does_not_flap);
+    RUN_TEST(test_on_power_charging_below_top_stays_on);
     RUN_TEST(test_suggest_uses_worst_drop);
     RUN_TEST(test_suggest_default_without_history);
     RUN_TEST(test_drain_history_keeps_the_last_seven_nights);

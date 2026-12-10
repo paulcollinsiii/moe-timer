@@ -163,10 +163,11 @@ The device has no charger-sense pin, so it works out whether it is on power from
 the battery voltage it reads at the start of every wake (no extra reading, no
 extra wake). The reading counts as **on power** when it is at the top of charge
 (4150 mV or more) or has risen 30 mV or more since two wakes earlier, and as
-**off power** when it is below the top and has fallen that far. The verdict
-changes only when two consecutive wakes agree, so a reading flapping around
-4.15 V cannot flap it. Off-power wakes in between (a reading that has moved less
-than 30 mV) change nothing.
+**off power** when it is below the top and no higher than it was two wakes
+earlier (a slow discharge from full counts, although it never falls 30 mV). The
+verdict changes only when two consecutive wakes agree, so a reading flapping
+around 4.15 V cannot flap it. A reading that has risen by less than 30 mV (and
+is below the top) changes nothing.
 
 **Both numbers are provisional pending a bench measurement.** They are the plan's
 starting values, named `BATT_ON_POWER_TOP_MV` and `BATT_ON_POWER_RISE_MV` in

@@ -56,7 +56,8 @@ typedef struct {
 /* Fold in this wake's reading (mv <= 0 is a failed ADC read: not a sample, and
    nothing moves) and return the latched verdict. The evidence of one evaluation
    is +1 at the top of charge or rising >= RISE since two wakes ago, -1 when
-   below the top and falling that far, and 0 otherwise (hold). The verdict
+   below the top and not above the reading two wakes ago (level-based: a slow
+   discharge from full has no 30 mV step), and 0 otherwise (hold). The verdict
    changes ONLY when two consecutive evaluations agree against it (Review Focus
    4: a reading flapping around 4.15 V must not flap the nag). */
 bool battery_policy_on_power(batt_power_t *p, int mv_now);
