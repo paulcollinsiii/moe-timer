@@ -232,7 +232,10 @@ resolution and the size below is also the size on the panel.
 | `alarm.png` | 180x108 | x 0..179, y 2..109 | centred vertically, flush left | black on white | the alarm screen (ringing and snoozed): the time, a greeting and the day type beside it; not a lock | a ringing alarm clock |
 
 The alarm slot is not a lock screen: it is the picture on the alarm that rings,
-and it takes variants (`alarm.1.png` ...) like the others.
+and it takes variants (`alarm.1.png` ...) like the others. It ships four
+pictures, one chosen per alarm episode: the ringing clock (`alarm.png`), a zombie
+hand rising from the ground (`alarm.1.png`), a grumpy cat with a coffee mug
+(`alarm.2.png`) and an anime character waking up (`alarm.3.png`).
 
 The charge, break and bed-time slots grew past where their art used to start
 (charge was 148 wide at x 8; break was 46x52 art drawn at 2x, so 92x104 at

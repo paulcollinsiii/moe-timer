@@ -915,11 +915,17 @@ class TestVariants(unittest.TestCase):
         msg = self.refuse()
         self.assertIn("SPRITE_ALPHA_VARIANT_1", msg)
 
-    def test_the_committed_c_has_one_variant_per_slot(self):
+    def test_the_committed_c_has_one_variant_per_slot_except_alarm_which_has_four(self):
         c = self.text(os.path.join(ROOT, "main", "sprite_data.c"))
-        for slot in ("charge", "timesup", "break", "bedtime", "alarm"):
+        for slot in ("charge", "timesup", "break", "bedtime"):
             self.assertEqual(self.count(c, slot), 1, slot)
             self.assertEqual(self.table(c, slot), ["&SPRITE_%s" % slot.upper()])
+        # alarm.png plus alarm.1.png (zombie), .2 (grumpy cat), .3 (anime)
+        self.assertEqual(self.count(c, "alarm"), 4)
+        self.assertEqual(
+            self.table(c, "alarm"),
+            ["&SPRITE_ALARM"] + ["&SPRITE_ALARM_VARIANT_%d" % n for n in (1, 2, 3)],
+        )
 
 
 class TestSmallerImages(unittest.TestCase):
