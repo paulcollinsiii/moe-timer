@@ -236,6 +236,20 @@ void test_alert_tones_refuse_the_wake_melodies(void) {
     TEST_ASSERT_NOT_NULL(strstr(ack, "tone_break"));
     TEST_ASSERT_NOT_NULL(strstr(ack, "tone_expiry"));
     TEST_ASSERT_NOT_NULL(strstr(ack, "tone_bed"));
+    /* each field on its own, with the stored value checked (the three share one
+       list bound, but each has its own call) */
+    apply("{\"ver\":\"2\",\"tone_expiry\":\"Wake arpeggio\"}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    nvs_config_get_tone_expiry(&v);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_TONE_EXPIRY, v);
+    apply("{\"ver\":\"3\",\"tone_break\":\"Wake reveille\"}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    nvs_config_get_tone_break(&v);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_TONE_BREAK, v);
+    apply("{\"ver\":\"4\",\"tone_bed\":\"Wake classic\"}", ack, sizeof(ack));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
+    nvs_config_get_tone_bed(&v);
+    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_TONE_BED, v);
 }
 
 void test_tone_chores_applied_from_its_own_option_list(void) {
@@ -1736,23 +1750,6 @@ void test_alarm_doc_day_tone_accepts_a_wake_melody(void) {
     TEST_ASSERT_EQUAL_UINT16(TONE_WAKE_CLASSIC, v);
 }
 
-void test_each_alert_tone_alone_refuses_a_wake_melody(void) {
-    char ack[CONFIG_ACK_MIN];
-    uint16_t v;
-    apply("{\"ver\":\"wa1\",\"tone_expiry\":\"Wake arpeggio\"}", ack, sizeof(ack));
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
-    nvs_config_get_tone_expiry(&v);
-    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_TONE_EXPIRY, v);
-    apply("{\"ver\":\"wa2\",\"tone_break\":\"Wake reveille\"}", ack, sizeof(ack));
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
-    nvs_config_get_tone_break(&v);
-    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_TONE_BREAK, v);
-    apply("{\"ver\":\"wa3\",\"tone_bed\":\"Wake classic\"}", ack, sizeof(ack));
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ack, "\"ok\":false"), ack);
-    nvs_config_get_tone_bed(&v);
-    TEST_ASSERT_EQUAL_UINT16(NVS_DEFAULT_TONE_BED, v);
-}
-
 void test_alarm_doc_ring_rerings_nagm_upper_bounds(void) {
     char ack[CONFIG_ACK_MIN];
     uint16_t v;
@@ -1792,7 +1789,7 @@ void test_alarm_doc_tone_wrong_case_refuses_the_day(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_alarm_doc_day_tone_accepts_a_wake_melody);
-    RUN_TEST(test_each_alert_tone_alone_refuses_a_wake_melody);
+    RUN_TEST(test_alert_tones_refuse_the_wake_melodies); /* was defined but never registered */
     RUN_TEST(test_alarm_doc_ring_rerings_nagm_upper_bounds);
     RUN_TEST(test_alarm_doc_tone_wrong_case_refuses_the_day);
     RUN_TEST(test_full_document_applies_and_stores_ver);

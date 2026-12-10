@@ -105,9 +105,10 @@ void test_flush_due_only_for_a_fresh_newest_event(void) {
     TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000, 0));
     alarm_event_push(&q, ALARM_EVT_DISMISSED, 1000, 900);
     TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000, 0));
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000 + ALARM_EVT_FLUSH_FRESH_SEC - 1, 0));
+    /* fresh for a literal ten minutes: 600 s is stale */
+    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1000 + 599, 0));
     /* A window that keeps failing must not be retried by every minute wake. */
-    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000 + ALARM_EVT_FLUSH_FRESH_SEC, 0));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1000 + 600, 0));
 }
 
 void test_flush_due_follows_the_newest_not_the_oldest(void) {
@@ -123,8 +124,8 @@ void test_flush_due_does_not_trust_a_newest_event_far_ahead_of_the_clock(void) {
     alarm_evt_queue_t q;
     memset(&q, 0, sizeof q);
     alarm_event_push(&q, ALARM_EVT_MISSED, 5000, 4000);
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 5000 - ALARM_EVT_FLUSH_FRESH_SEC + 1, 0));
-    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 5000 - ALARM_EVT_FLUSH_FRESH_SEC, 0));
+    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 5000 - 599, 0));
+    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 5000 - 600, 0));
     TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 100, 0));
 }
 
@@ -194,16 +195,6 @@ void test_flush_due_refuses_a_corrupt_count(void) {
     free(q);
 }
 
-void test_the_flush_freshness_is_ten_minutes(void) {
-    alarm_evt_queue_t q;
-    memset(&q, 0, sizeof q);
-    alarm_event_push(&q, ALARM_EVT_DISMISSED, 1000, 900);
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 1599, 0));
-    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 1600, 0));
-    TEST_ASSERT_TRUE(alarm_event_flush_due(&q, 401, 0));
-    TEST_ASSERT_FALSE(alarm_event_flush_due(&q, 400, 0));
-}
-
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_consume_sent_matches_the_kind_as_well_as_the_time);
@@ -211,7 +202,6 @@ int main(void) {
     RUN_TEST(test_consume_sent_never_reads_past_the_snapshot);
     RUN_TEST(test_consume_sent_refuses_a_corrupt_queue_count);
     RUN_TEST(test_flush_due_refuses_a_corrupt_count);
-    RUN_TEST(test_the_flush_freshness_is_ten_minutes);
     RUN_TEST(test_names_are_the_five_states);
     RUN_TEST(test_push_keeps_order_oldest_first);
     RUN_TEST(test_event_queue_drops_oldest_when_full);

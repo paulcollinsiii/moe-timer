@@ -259,6 +259,9 @@ void test_sched_from_is_grace_lookback_but_past_handled(void) {
     TEST_ASSERT_EQUAL_INT64((time_t)T0 - ALARM_FIRE_GRACE_SEC, alarm_ring_sched_from(&st, T0));
     st.last_handled_wall = T0 - 100;
     TEST_ASSERT_EQUAL_INT64((time_t)T0 - 99, alarm_ring_sched_from(&st, T0));
+    /* handled exactly at the look-back (now - GRACE): already done, start one past it */
+    st.last_handled_wall = T0;
+    TEST_ASSERT_EQUAL_INT64((time_t)T0 + 1, alarm_ring_sched_from(&st, (time_t)T0 + ALARM_FIRE_GRACE_SEC));
     st.last_handled_wall = T0 - 1000;
     TEST_ASSERT_EQUAL_INT64((time_t)T0 - ALARM_FIRE_GRACE_SEC, alarm_ring_sched_from(&st, T0));
     /* a never-handled struct must not underflow near the epoch */
@@ -332,6 +335,10 @@ void test_lead_zero_no_prewake(void) {
 void test_plan_wall_inside_the_lead_or_done_is_the_alarm(void) {
     /* already inside the lead: the next wake is the alarm itself (or a tick) */
     TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 300));
+    /* at the lead instant itself the pre-alarm is due THIS wake, never a wake
+       planned at now; one second earlier it is still ahead */
+    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 600));
+    TEST_ASSERT_EQUAL_UINT32(T0 - 600, alarm_ring_plan_wall(&st, T0, 10, T0 - 601));
     /* the window ran for this instance: no second one */
     st.prealarm_wall = T0;
     TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 3600));
@@ -352,8 +359,8 @@ void test_prewake_due_only_inside_the_lead_with_the_headroom_left(void) {
     TEST_ASSERT_TRUE(alarm_prewake_due(&st, T0, 10, T0 - 300));
     /* the headroom is the whole worst-case window: with less left the alarm
        rings on time instead, and no window can run into the sound */
-    TEST_ASSERT_TRUE(alarm_prewake_due(&st, T0, 10, T0 - ALARM_PREWAKE_MIN_WINDOW_SEC));
-    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0 - ALARM_PREWAKE_MIN_WINDOW_SEC + 1));
+    TEST_ASSERT_TRUE(alarm_prewake_due(&st, T0, 10, T0 - 100)); /* a literal 100 s: 90 join + 10 margin */
+    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0 - 99));
     TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0));
     TEST_ASSERT_FALSE(alarm_prewake_due(&st, 0, 10, T0 - 300));
 }
@@ -439,14 +446,7 @@ void test_plan_wall_includes_the_cards_end(void) {
     TEST_ASSERT_EQUAL_UINT32(0, alarm_ring_plan_wall(&st, 0, 10, T0));
 }
 
-/* Mutation round: the exact edges of the look-back, the supersede window, the
-   lead instant and the pre-wake headroom. */
-void test_sched_from_skips_handled_exactly_at_the_lookback(void) {
-    /* handled == now - GRACE: that instance is already done, start one past it */
-    st.last_handled_wall = T0;
-    TEST_ASSERT_EQUAL_INT64((time_t)T0 + 1, alarm_ring_sched_from(&st, (time_t)T0 + ALARM_FIRE_GRACE_SEC));
-}
-
+/* Mutation round: the exact edges of the supersede window. */
 void test_snoozed_not_superseded_by_an_instance_past_its_grace(void) {
     st.phase = ALARM_PH_SNOOZED;
     st.alarm_wall = T0;
@@ -473,24 +473,10 @@ void test_snoozed_superseded_at_the_exact_instant(void) {
     TEST_ASSERT_EQUAL_UINT8(ALARM_PH_IDLE, st.phase);
 }
 
-void test_plan_wall_at_the_lead_instant_is_the_alarm(void) {
-    /* now == alarm - lead: the pre-alarm is due THIS wake, never a wake planned at now */
-    TEST_ASSERT_EQUAL_UINT32(T0, alarm_ring_plan_wall(&st, T0, 10, T0 - 600));
-    TEST_ASSERT_EQUAL_UINT32(T0 - 600, alarm_ring_plan_wall(&st, T0, 10, T0 - 601));
-}
-
-void test_prewake_headroom_is_one_hundred_seconds(void) {
-    TEST_ASSERT_TRUE(alarm_prewake_due(&st, T0, 10, T0 - 100));
-    TEST_ASSERT_FALSE(alarm_prewake_due(&st, T0, 10, T0 - 99));
-}
-
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_sched_from_skips_handled_exactly_at_the_lookback);
     RUN_TEST(test_snoozed_not_superseded_by_an_instance_past_its_grace);
     RUN_TEST(test_snoozed_superseded_at_the_exact_instant);
-    RUN_TEST(test_plan_wall_at_the_lead_instant_is_the_alarm);
-    RUN_TEST(test_prewake_headroom_is_one_hundred_seconds);
     RUN_TEST(test_card_arm_sets_the_deadline_and_zero_arms_nothing);
     RUN_TEST(test_card_arm_at_the_longest_setting);
     RUN_TEST(test_a_new_instance_clears_the_card_and_the_interrupted_flag);

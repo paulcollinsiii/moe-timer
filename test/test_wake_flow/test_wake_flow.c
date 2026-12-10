@@ -16354,9 +16354,9 @@ void test_alarm_busy_boundaries(void) {
     const time_t now = flow_at(8, 0);
     alarm_ring_guard(&s_alarm);
     TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
-    s_alarm_wake_wall = (uint32_t)now + OTA_ALARM_GUARD_SEC;
+    s_alarm_wake_wall = (uint32_t)now + 900; /* the guard is a literal 15 minutes */
     TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
-    s_alarm_wake_wall = (uint32_t)now + OTA_ALARM_GUARD_SEC + 1;
+    s_alarm_wake_wall = (uint32_t)now + 901;
     TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
     s_alarm_wake_wall = (uint32_t)now - 1; /* due and not yet rung (a handled one is never cached) */
     TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
@@ -16434,19 +16434,6 @@ void test_ota_gate_lead_includes_the_window_headroom(void) {
     mock_time_set(now);
     wake_flow_alarm_refresh_wake(now);
     TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
-}
-
-void test_ota_gate_floor_is_fifteen_minutes(void) {
-    flow_alarm_weekday(645);
-    flow_al_lead = 0;
-    time_t now = flow_at(6, 45) - 900;
-    mock_time_set(now);
-    wake_flow_alarm_refresh_wake(now);
-    TEST_ASSERT_TRUE(wake_flow_alarm_busy(now));
-    now = flow_at(6, 45) - 901;
-    mock_time_set(now);
-    wake_flow_alarm_refresh_wake(now);
-    TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
 }
 
 void test_stats_next_alarm_is_the_alarm_not_the_lead(void) {
@@ -16584,7 +16571,6 @@ int main(void) {
     RUN_TEST(test_a_d_dismissal_card_is_cleared_fully_when_the_join_starts_a_timer);
     RUN_TEST(test_a_d_dismissal_card_survives_a_config_change_in_its_window);
     RUN_TEST(test_ota_gate_lead_includes_the_window_headroom);
-    RUN_TEST(test_ota_gate_floor_is_fifteen_minutes);
     RUN_TEST(test_stats_next_alarm_is_the_alarm_not_the_lead);
     RUN_TEST(test_built_in_card_counts_the_chores);
     RUN_TEST(test_card_end_after_a_d_dismissal_is_full);
