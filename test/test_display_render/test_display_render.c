@@ -3881,6 +3881,40 @@ void test_next_alarm_marker_clears_the_remaining_time(void) {
             TEST_ASSERT_FALSE_MESSAGE(captured_ink(x, y), "ink in the gap between the battery row and the time");
 }
 
+/* Bench feedback: the marker sits BENEATH the battery row, so it never clips
+   the version. With the widest version and the widest marker, rows 58..79 (the
+   battery row's band) are pixel-identical to the frame without a marker; the
+   marker's ink is all below it, and clear of the mode row under it (rows 92..94
+   are blank without a marker, and one blank row still separates them). */
+void test_next_alarm_marker_sits_under_the_battery_row_and_clips_nothing(void) {
+    static uint8_t bare[FB_BYTES];
+    display_state_t st = base_state();
+    st.battery_pct = 100;
+    st.fw_version = "1.5.0-rc4-abcdef0";
+    display_screens_build_main(&st);
+    lv_refr_now(s_disp);
+    memcpy(bare, s_captured, FB_BYTES);
+
+    st.next_alarm_wall = WIDEST_ALARM_WALL;
+    display_screens_build_main(&st);
+    lv_refr_now(s_disp);
+
+    for (int y = 58; y < 80; y++)
+        for (int x = 0; x < HOR; x++)
+            TEST_ASSERT_EQUAL_MESSAGE(((bare[y * (HOR / 8) + x / 8] >> (7 - (x & 7))) & 1), !captured_ink(x, y),
+                                      "the marker changed the battery row's band");
+    int ink = 0;
+    for (int y = 80; y < 96; y++)
+        for (int x = 0; x < HOR; x++) {
+            const bool was = ((bare[y * (HOR / 8) + x / 8] >> (7 - (x & 7))) & 1) == 0;
+            if (captured_ink(x, y) != was) {
+                ink++;
+                TEST_ASSERT_TRUE_MESSAGE(y <= 91, "marker ink reaches the mode row's band");
+            }
+        }
+    TEST_ASSERT_TRUE_MESSAGE(ink > 0, "no marker ink beneath the battery row");
+}
+
 /* ---- sheet-only frames (MAGTAG_DUMP_DIR) -------------------------------
    Worst-case text for judging the fonts by eye. They have no golden: with
    MAGTAG_DUMP_DIR unset they render and pass, with it set they dump. */
@@ -4018,6 +4052,7 @@ int main(void) {
     RUN_TEST(test_main_next_alarm);
     RUN_TEST(test_main_next_alarm_long_version);
     RUN_TEST(test_next_alarm_marker_clears_the_remaining_time);
+    RUN_TEST(test_next_alarm_marker_sits_under_the_battery_row_and_clips_nothing);
     RUN_TEST(test_the_timesup_screen_fits_the_panel_but_for_the_art_bottom_bleed);
     RUN_TEST(test_the_timesup_screen_paints_the_art_at_the_left_and_the_words_at_the_right);
     RUN_TEST(test_a_sprite_paints_each_art_pixel_as_one_panel_pixel);

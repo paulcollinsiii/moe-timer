@@ -225,9 +225,9 @@ and the threshold's millivolt tests are provisional pending a bench.
 
 ## The timer screen
 
-The timer screen shows the next alarm in the battery row: a small bell and the
-day and time, for example `Tue 6:45 AM`. A long version string is clipped to the
-space left. The marker shows the **earliest upcoming ring**, so while an alarm is
+The timer screen shows the next alarm on the line beneath the battery row: a
+small bell and the day and time, for example `Tue 6:45 AM`. It has its own line,
+so it never clips the version string. The marker shows the **earliest upcoming ring**, so while an alarm is
 snoozed it shows the snooze end. It is empty when no alarm is armed.
 
 ## Updates

@@ -384,36 +384,25 @@ static void build_main_bar(lv_obj_t *scr, const display_state_t *st) {
     }
 }
 
-/* The next-alarm marker: a bell and "Tue 6:45 AM" in the battery row, after
-   the version. Its right end never passes ALARM_MARK_RIGHT, the right edge of
-   the battery row's own cap (BATT_ROW_MAX_W from x=4), so it stays clear of
-   the 28 pt remaining time. When the version leaves it no room there it moves
-   left to that edge and the battery label is clipped to the space it leaves.
-   The clip is the label's cap only: display_state_t.fw_version is untouched. */
-#define ALARM_MARK_RIGHT (4 + BATT_ROW_MAX_W)
-#define BELL_GAP 3        /* bell to text */
-#define MARK_GAP 4        /* battery label to bell, when it is clipped */
-#define MARK_AFTER_GAP 10 /* version to bell, when there is room */
+/* The next-alarm marker: a bell and "Tue 6:45 AM" on its own line BENEATH the
+   battery row, from x=4. The line between the battery row (y 66..80) and the
+   mode row (ink from y=95) is free, and the marker is far narrower than the
+   battery row's cap, so it never shares a row with the version and never
+   clips it. */
+#define BELL_GAP 3 /* bell to text */
+#define MARK_Y 80  /* the marker label's top: right under the battery row */
+#define MARK_X 4
 
 /* A 10x10 bell, 1-bit, row-major runs from background (sprite.h). Not a
    generated slot: it is fixed and tiny. */
 static const uint8_t BELL_RLE[] = {4, 2, 7, 4, 5, 6, 4, 6, 4, 6, 3, 8, 2, 8, 1, 10, 14, 2, 4};
 static const sprite_t BELL = {.w = 10, .h = 10, .rle = BELL_RLE, .rle_len = sizeof(BELL_RLE)};
 
-static void build_next_alarm_marker(lv_obj_t *scr, lv_obj_t *batt, uint32_t wall) {
+static void build_next_alarm_marker(lv_obj_t *scr, uint32_t wall) {
     char buf[24];
     display_format_next_alarm(buf, sizeof(buf), wall);
-    lv_obj_t *txt = make_label(scr, buf, UI_FONT_12, LV_ALIGN_TOP_LEFT, 0, 66);
-    lv_obj_update_layout(scr);
-    const int32_t span = BELL.w + BELL_GAP + lv_obj_get_width(txt); /* bell + text */
-    const int32_t batt_right = lv_obj_get_x(batt) + lv_obj_get_width(batt);
-    int32_t x = batt_right + MARK_AFTER_GAP;
-    if (x + span > ALARM_MARK_RIGHT) {
-        x = ALARM_MARK_RIGHT - span;
-        cap_width(batt, x - MARK_GAP - lv_obj_get_x(batt));
-    }
-    build_sprite(scr, &BELL, x, 68, lv_color_black());
-    lv_obj_align(txt, LV_ALIGN_TOP_LEFT, x + BELL.w + BELL_GAP, 66);
+    build_sprite(scr, &BELL, MARK_X, MARK_Y + 2, lv_color_black());
+    make_label(scr, buf, UI_FONT_12, LV_ALIGN_TOP_LEFT, MARK_X + BELL.w + BELL_GAP, MARK_Y);
 }
 
 /* Row 58-86 + status row: battery, remaining time, mode line, state */
@@ -443,7 +432,7 @@ static void build_main_status(lv_obj_t *scr, const display_state_t *st) {
     lv_obj_t *batt = make_label(scr, buf, UI_FONT_12, LV_ALIGN_TOP_LEFT, 4, 66);
     cap_width(batt, BATT_ROW_MAX_W);
     if (st->next_alarm_wall != 0)
-        build_next_alarm_marker(scr, batt, st->next_alarm_wall);
+        build_next_alarm_marker(scr, st->next_alarm_wall);
 
     display_format_remaining(buf, sizeof(buf), st->remaining_sec);
     make_label(scr, buf, UI_FONT_28, LV_ALIGN_TOP_RIGHT, -4, 58);
