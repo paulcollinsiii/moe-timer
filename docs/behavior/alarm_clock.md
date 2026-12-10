@@ -165,23 +165,28 @@ trigger from the next alarm timestamp sensor, not from `ringing`.
 The device has no charger-sense pin, so it works out whether it is on power from
 the battery voltage it reads at the start of every wake (no extra reading, no
 extra wake). The reading counts as **on power** when it is at the top of charge
-(4150 mV or more) or has risen 30 mV or more since two wakes earlier, and as
+(4180 mV or more) or has risen 60 mV or more since two wakes earlier, and as
 **off power** when it is below the top and no higher than it was two wakes
-earlier (a slow discharge from full counts, although it never falls 30 mV). The
+earlier (a slow discharge from full counts, although it never falls 60 mV). The
 verdict changes only when two consecutive wakes agree, so a reading flapping
-around 4.15 V cannot flap it. A reading that has risen by less than 30 mV (and
+around 4.18 V cannot flap it. A reading that has risen by less than 60 mV (and
 is below the top) changes nothing.
 
-**Both numbers are provisional pending a bench measurement.** They are the plan's
-starting values, named `BATT_ON_POWER_TOP_MV` and `BATT_ON_POWER_RISE_MV` in
-`include/battery_policy.h`. The owner settles them like this: log the battery
+**Both numbers come from the owner's Home Assistant history (2026-12-10); per-wake
+bench confirmation is still pending.** They are named `BATT_ON_POWER_TOP_MV` and
+`BATT_ON_POWER_RISE_MV` in `include/battery_policy.h`. The history showed a fully
+charged cell resting off power reading 4150-4154 mV for up to ~20 h, wake-to-wake
+noise of 30-50 mV in single-sample dips and recoveries, and a plug-in as a
+186-220 mV step followed by ~250 mV/h of charging. It is per network window
+(roughly hourly), not per wake, so on frequent wakes the charging rise between two
+wakes is small and detection relies on the plug-in step. To confirm per wake: log the battery
 millivolts (the `battery_mv` sensor) at every wake over a plug and unplug cycle, with the device waking every minute (a
 running timer does that). Note (1) the reading when idle and unplugged, (2) the
 step when the cable goes in and how it moves over the next ten minutes, (3) the
 plateau when the cell is full, (4) the step when it comes out, and (5) the
 largest wake-to-wake wobble with nothing changing. The top level must sit above
 (1) and (4) and at or below (3); the rise must clear (5) and still be reached by
-(2) within two wakes. If charging is too gentle to rise 30 mV in two wakes, only
+(2) within two wakes. If charging is too gentle to rise 60 mV in two wakes, only
 the top-of-charge test will fire, and a flat cell charging at 3.9 V will not be
 seen as on power.
 

@@ -31,18 +31,22 @@ batt_policy_t battery_policy_evaluate(int pct, bool currently_locked);
    There is no charge-sense pin: the only power signal is the battery voltage on
    GPIO 4, so "on power" is INFERRED, from a reading taken at the start of every wake.
 
-   PROVISIONAL PENDING BENCH. Both constants are the plan's starting values, not
-   measurements. The owner settles them by logging mV over a plug/unplug cycle
-   (docs/behavior/alarm_clock.md, "Bench").
+   Both constants come from the owner's Home Assistant history (2026-12-10).
+   That data is per network window, roughly hourly, NOT per wake, so per-wake
+   bench confirmation is still pending (docs/behavior/alarm_clock.md, "Bench").
 
-   - BATT_ON_POWER_TOP_MV: a LiPo on a charger sits at its ~4.15-4.2 V ceiling,
-     which a discharging cell reaches only briefly after unplugging.
-   - BATT_ON_POWER_RISE_MV: the noise floor. A reading that has moved this far
-     up (or down) since TWO wakes earlier is a trend, not noise. Two wakes, not
-     one, so a plug-in step (one big jump, then a plateau) is seen by two
-     consecutive evaluations. */
-#define BATT_ON_POWER_TOP_MV 4150
-#define BATT_ON_POWER_RISE_MV 30
+   - BATT_ON_POWER_TOP_MV: a fully charged cell RESTING off power reads
+     4150-4154 mV for up to ~20 h, so the top must sit above that; a cell on a
+     charger reaches 4.18 V and above.
+   - BATT_ON_POWER_RISE_MV: above the noise floor. Single-sample dips and
+     recoveries of 30-50 mV occur on a resting cell. A reading that has moved
+     this far up (or down) since TWO wakes earlier is a trend, not noise. Two
+     wakes, not one, so a plug-in step (one big jump, then a plateau) is seen by
+     two consecutive evaluations. A plug-in is a 186-220 mV step and charging
+     then climbs ~250 mV/h; on frequent wakes the rise between two wakes is
+     small, so detection relies on the plug-in step. */
+#define BATT_ON_POWER_TOP_MV 4180
+#define BATT_ON_POWER_RISE_MV 60
 
 /* The inference's whole state; RTC-resident in the firmware (batt_night.c), so
    the zero state means "no history, not on power". */
@@ -64,9 +68,9 @@ typedef struct {
    nothing moves) and return the latched verdict. The evidence of one evaluation
    is +1 at the top of charge or rising >= RISE since two wakes ago, -1 when
    below the top and not above the reading two wakes ago (level-based: a slow
-   discharge from full has no 30 mV step), and 0 otherwise (hold). The verdict
+   discharge from full has no 60 mV step), and 0 otherwise (hold). The verdict
    changes ONLY when two consecutive evaluations agree against it (Review Focus
-   4: a reading flapping around 4.15 V must not flap the nag). */
+   4: a reading flapping around 4.18 V must not flap the nag). */
 bool battery_policy_on_power(batt_power_t *p, int mv_now);
 
 /* Has the inference seen enough samples to have latched a verdict if there
