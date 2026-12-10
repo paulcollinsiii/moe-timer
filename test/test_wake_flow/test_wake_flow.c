@@ -15788,6 +15788,8 @@ void test_prealarm_skipped_when_the_alarm_will_not_ring(void) {
     TEST_ASSERT_EQUAL_UINT8(0, s_alarm.evt.n);
 }
 
+/* Also the empty-queue case: a wake that rings nothing, with nothing queued
+   and no lead, opens no window for events. */
 void test_lead_zero_opens_no_prealarm_window(void) {
     flow_alarm_weekday(645);
     flow_al_lead = 0;
@@ -15916,13 +15918,6 @@ void test_the_ota_gate_covers_the_whole_lead(void) {
     mock_time_set(now);
     wake_flow_alarm_refresh_wake(now);
     TEST_ASSERT_FALSE(wake_flow_alarm_busy(now));
-}
-
-/* A wake that rings nothing, with nothing queued, opens no window for events. */
-void test_an_empty_queue_opens_no_window(void) {
-    flow_alarm_weekday(645);
-    flow_alarm_wake_at(flow_at(6, 30));
-    TEST_ASSERT_EQUAL_INT(0, flow_log_count(EV_TRY_WINDOW));
 }
 
 /* The snooze slept on its queue: the next minute wake flushes it. */
@@ -16645,7 +16640,6 @@ int main(void) {
     RUN_TEST(test_a_dismissal_queues_dismissed_and_the_same_wake_flushes_it);
     RUN_TEST(test_a_missed_alarm_queues_missed);
     RUN_TEST(test_a_d_press_while_snoozed_queues_dismissed);
-    RUN_TEST(test_an_empty_queue_opens_no_window);
     RUN_TEST(test_the_next_tick_flushes_a_fresh_queue);
     RUN_TEST(test_a_stale_queue_does_not_ask_for_a_window);
     RUN_TEST(test_config_applied_consumes_the_published_events);

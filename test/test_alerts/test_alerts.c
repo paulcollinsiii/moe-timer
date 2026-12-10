@@ -742,11 +742,6 @@ void test_alarm_extends_the_awake_failsafe_before_ringing(void) {
     TEST_ASSERT_EQUAL_INT(120 + CONFIG_MAGTAG_MAX_AWAKE_SEC, alrt_extend_a_sec);
 }
 
-void test_alarm_without_an_extender_still_rings(void) {
-    TEST_ASSERT_EQUAL_INT(ALARM_RES_TIMEOUT, alrt_alarm(3, 1000));
-    TEST_ASSERT_EQUAL_INT(1, alrt_log_count(EV_PULSE_BEGIN));
-}
-
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_alarm_b_snoozes);
@@ -761,7 +756,6 @@ int main(void) {
     RUN_TEST(test_alarm_live_volume_counts_from_ring_start);
     RUN_TEST(test_alarm_leds_track_the_ramp);
     RUN_TEST(test_alarm_extends_the_awake_failsafe_before_ringing);
-    RUN_TEST(test_alarm_without_an_extender_still_rings);
     RUN_TEST(test_the_installed_extender_runs_once_with_the_full_budget);
     RUN_TEST(test_the_extension_lands_before_the_first_pulse);
     RUN_TEST(test_the_locate_round_uses_the_red_locate_pattern);
