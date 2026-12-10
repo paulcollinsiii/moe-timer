@@ -194,6 +194,22 @@ void test_screen_allowance_includes_screens_own_bank_only(void) {
     TEST_ASSERT_EQUAL_UINT32(900, app_state_screen_allowance_sec(T0));
 }
 
+/* A Screen that has started counts against the allocation it is running on
+   (the bank was folded in at the start, and an adjustment moves it in place),
+   not a fresh idle figure. */
+void test_screen_allowance_follows_a_started_screen(void) {
+    timer_start(T0, 3600);
+    timer_adjust(0, 600);
+    TEST_ASSERT_EQUAL_UINT32(4200, app_state_screen_allowance_sec(T0 + 60));
+}
+
+/* The allowance is the day type of the day asked about: a Saturday is the
+   weekend's 120 min, not the weekday's 60. */
+void test_screen_allowance_uses_todays_day_type(void) {
+    TEST_ASSERT_EQUAL_UINT32(3600, app_state_screen_allowance_sec(T0));
+    TEST_ASSERT_EQUAL_UINT32(7200, app_state_screen_allowance_sec(T0 + 5 * 86400));
+}
+
 void test_screen_allowance_clamps_at_zero(void) {
     timer_bonus_reconcile(0, -7200);
     TEST_ASSERT_EQUAL_UINT32(0, app_state_screen_allowance_sec(T0));
@@ -1100,6 +1116,8 @@ int main(void) {
     RUN_TEST(test_screen_allowance_ignores_the_selected_slot);
     RUN_TEST(test_screen_allowance_includes_screens_own_bank_only);
     RUN_TEST(test_screen_allowance_clamps_at_zero);
+    RUN_TEST(test_screen_allowance_follows_a_started_screen);
+    RUN_TEST(test_screen_allowance_uses_todays_day_type);
     RUN_TEST(test_display_charge_warn_tracks_battery_band);
     RUN_TEST(test_display_fw_version_passes_through);
     RUN_TEST(test_next_alarm_wall_reaches_display_state);

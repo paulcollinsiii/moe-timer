@@ -267,6 +267,17 @@ void test_alarm_led_roundtrip(void) {
     TEST_ASSERT_EQUAL_UINT16(75, v);
 }
 
+/* A colour longer than "#RRGGBB" is refused whole, not truncated or stored
+   (a value that cannot be read back into the 8-byte buffer). */
+void test_alarm_led_color_write_refuses_overlong(void) {
+    char color[8];
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_set_alarm_led_color("#00A0FF"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE, nvs_config_set_alarm_led_color("#FF7800AA"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE, nvs_config_set_alarm_led_color(NULL));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_config_get_alarm_led_color(color, sizeof(color)));
+    TEST_ASSERT_EQUAL_STRING("#00A0FF", color); /* the refusal left the stored colour */
+}
+
 void test_alarm_roundtrip(void) {
     uint16_t v = 0;
     uint32_t w = 0;
@@ -964,6 +975,7 @@ int main(void) {
     RUN_TEST(test_alarm_defaults);
     RUN_TEST(test_alarm_roundtrip);
     RUN_TEST(test_alarm_led_roundtrip);
+    RUN_TEST(test_alarm_led_color_write_refuses_overlong);
     RUN_TEST(test_alarm_keys_fit_nvs_and_are_distinct);
     RUN_TEST(test_defaults_fingerprint_algorithm_pinned);
     RUN_TEST(test_init_defaults_writes_weekday_min);

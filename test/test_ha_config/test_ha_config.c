@@ -478,6 +478,99 @@ void test_alarm_set_paths_validate(void) {
     TEST_ASSERT_EQUAL_UINT16(10, v); /* a rejected 11 wrote nothing */
 }
 
+/* Mutation round: every per-day row has its own bounds and its own setter. For
+   each of 4 days x time / start volume / max volume / ramp: the top of the range
+   is accepted, one past it is refused, and a set lands on that day's value only
+   (a row wired to another day's setter would move the wrong day). */
+typedef esp_err_t (*alarm_get_fn)(uint16_t *);
+
+void test_every_alarm_day_row_bounds_and_routes(void) {
+#define ALARM_GETTERS(d)                                                                               \
+    {                                                                                                  \
+        nvs_config_get_alarm_##d##_time, nvs_config_get_alarm_##d##_vs, nvs_config_get_alarm_##d##_vm, \
+            nvs_config_get_alarm_##d##_rmp                                                             \
+    }
+    const alarm_get_fn getters[4][4] = {ALARM_GETTERS(wd), ALARM_GETTERS(we), ALARM_GETTERS(hol), ALARM_GETTERS(sum)};
+#undef ALARM_GETTERS
+    static const struct {
+        const char *suffix;
+        const char *hi;
+        const char *over;
+        uint16_t hi_v;
+    } KIND[4] = {{"time", "2359", "2360", 2359},
+                 {"vol_start", "200", "201", 200},
+                 {"vol_max", "200", "201", 200},
+                 {"ramp", "600", "601", 600}};
+    uint16_t base[4][4];
+    for (int d = 0; d < 4; d++)
+        for (int k = 0; k < 4; k++)
+            getters[d][k](&base[d][k]);
+    for (int d = 0; d < 4; d++) {
+        for (int k = 0; k < 4; k++) {
+            char key[32];
+            char ack[128];
+            snprintf(key, sizeof(key), "alarm_%s_%s", ALARM_DAYS[d], KIND[k].suffix);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(HA_CFG_REJECTED, ha_config_set(key, KIND[k].over, ack, sizeof(ack)), key);
+            uint16_t v;
+            getters[d][k](&v);
+            TEST_ASSERT_EQUAL_UINT16_MESSAGE(base[d][k], v, key); /* the refusal wrote nothing */
+            TEST_ASSERT_EQUAL_INT_MESSAGE(HA_CFG_OK, ha_config_set(key, KIND[k].hi, ack, sizeof(ack)), key);
+            for (int d2 = 0; d2 < 4; d2++) {
+                for (int k2 = 0; k2 < 4; k2++) {
+                    getters[d2][k2](&v);
+                    TEST_ASSERT_EQUAL_UINT16_MESSAGE(d2 == d && k2 == k ? KIND[k].hi_v : base[d2][k2], v, key);
+                }
+            }
+            mock_nvs_reset(); /* back to the defaults for the next row */
+        }
+    }
+}
+
+/* A stored tone index past the option list (a value from other firmware) renders
+   as the first option; the last real option renders as itself. */
+void test_state_json_clamps_an_out_of_range_tone(void) {
+    char buf[HA_CONFIG_STATE_MAX];
+    hal_nvs_write_u16(NVS_KEY_ALARM_WD_TONE, TONE_COUNT);
+    hal_nvs_write_u16(NVS_KEY_ALARM_WE_TONE, TONE_COUNT - 1);
+    render_group_of("alarm_wd_tone", buf, sizeof(buf));
+    char want[64];
+    snprintf(want, sizeof(want), "\"alarm_wd_tone\":\"%s\"", tones_names[0]);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, want), buf);
+    snprintf(want, sizeof(want), "\"alarm_we_tone\":\"%s\"", tones_names[TONE_COUNT - 1]);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, want), buf);
+}
+
+/* Any non-zero stored switch value reads as ON. */
+void test_alarm_switch_state_any_nonzero_is_on(void) {
+    char buf[HA_CONFIG_STATE_MAX];
+    hal_nvs_write_u16(NVS_KEY_ALARM_WD_ON, 2);
+    hal_nvs_write_u16(NVS_KEY_ALARM_WE_ON, 1);
+    hal_nvs_write_u16(NVS_KEY_ALARM_HOL_ON, 0);
+    render_group_of("alarm_wd_on", buf, sizeof(buf));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "\"alarm_wd_on\":\"ON\""), buf);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "\"alarm_we_on\":\"ON\""), buf);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "\"alarm_hol_on\":\"OFF\""), buf);
+}
+
+/* The two charge-nag rows are wired to their own setters, neither to the other's. */
+void test_alarm_nag_rows_write_their_own_value(void) {
+    char ack[128];
+    uint16_t pct0, chirp0, v;
+    nvs_config_get_alarm_nag_pct(&pct0);
+    nvs_config_get_alarm_nag_chirp_min(&chirp0);
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_nag_pct", "30", ack, sizeof(ack)));
+    nvs_config_get_alarm_nag_pct(&v);
+    TEST_ASSERT_EQUAL_UINT16(30, v);
+    nvs_config_get_alarm_nag_chirp_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(chirp0, v);
+    TEST_ASSERT_EQUAL_INT(HA_CFG_OK, ha_config_set("alarm_nag_chirp_min", "25", ack, sizeof(ack)));
+    nvs_config_get_alarm_nag_chirp_min(&v);
+    TEST_ASSERT_EQUAL_UINT16(25, v);
+    nvs_config_get_alarm_nag_pct(&v);
+    TEST_ASSERT_EQUAL_UINT16(30, v);
+    TEST_ASSERT_TRUE(pct0 != 30 && chirp0 != 25); /* the check can tell a swap from a no-op */
+}
+
 /* Setting the override stores the HHMM AND the epoch it resolves to (the next
    occurrence strictly after hal_time_now()); 0 clears both. */
 void test_alarm_next_resolves_on_set(void) {
@@ -2875,6 +2968,10 @@ int main(void) {
     RUN_TEST(test_state_json_worst_case_fits_firmware_buffer);
     RUN_TEST(test_alarm_rows_in_alarm_group);
     RUN_TEST(test_alarm_set_paths_validate);
+    RUN_TEST(test_every_alarm_day_row_bounds_and_routes);
+    RUN_TEST(test_state_json_clamps_an_out_of_range_tone);
+    RUN_TEST(test_alarm_switch_state_any_nonzero_is_on);
+    RUN_TEST(test_alarm_nag_rows_write_their_own_value);
     RUN_TEST(test_alarm_next_resolves_on_set);
     RUN_TEST(test_alarm_next_refused_on_an_implausible_clock);
     RUN_TEST(test_alarm_entities_durable);

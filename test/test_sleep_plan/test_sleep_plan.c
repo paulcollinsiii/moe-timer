@@ -696,8 +696,31 @@ void test_from_timer_alarm_already_due_is_clamped_to_the_minimum_nap(void) {
     TEST_ASSERT_EQUAL_INT32(SLEEP_PLAN_MIN_SEC, from(t).alarm_remaining_sec);
 }
 
+/* Mutation round: an alarm a second after the grid wake never shortens the
+   nap, and one just inside the minimum nap is clamped up to it. */
+void test_normal_sleep_alarm_one_second_later_unchanged(void) {
+    sleep_plan_in_t in = idle_with_alarm(17, 44); /* the grid is 43 s away */
+    TEST_ASSERT_EQUAL_INT32(43, sleep_plan_seconds(&in));
+    in.alarm_remaining_sec = 43; /* on the grid: the same either way */
+    TEST_ASSERT_EQUAL_INT32(43, sleep_plan_seconds(&in));
+    in.alarm_remaining_sec = 42;
+    TEST_ASSERT_EQUAL_INT32(42, sleep_plan_seconds(&in));
+}
+
+void test_from_timer_alarm_just_inside_the_minimum_is_clamped(void) {
+    sleep_plan_timer_in_t t = {
+        .state = TIMER_IDLE, .now = NOW, .alarm_wake_wall = (uint32_t)NOW + SLEEP_PLAN_MIN_SEC - 1};
+    TEST_ASSERT_EQUAL_INT32(SLEEP_PLAN_MIN_SEC, from(t).alarm_remaining_sec);
+    t.alarm_wake_wall = (uint32_t)NOW + SLEEP_PLAN_MIN_SEC;
+    TEST_ASSERT_EQUAL_INT32(SLEEP_PLAN_MIN_SEC, from(t).alarm_remaining_sec);
+    t.alarm_wake_wall = (uint32_t)NOW + SLEEP_PLAN_MIN_SEC + 1;
+    TEST_ASSERT_EQUAL_INT32(SLEEP_PLAN_MIN_SEC + 1, from(t).alarm_remaining_sec);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_normal_sleep_alarm_one_second_later_unchanged);
+    RUN_TEST(test_from_timer_alarm_just_inside_the_minimum_is_clamped);
     RUN_TEST(test_normal_sleep_capped_at_alarm);
     RUN_TEST(test_normal_sleep_alarm_beyond_minute_unchanged);
     RUN_TEST(test_normal_sleep_capped_at_alarm_while_running);
