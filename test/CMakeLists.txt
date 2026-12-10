@@ -322,6 +322,13 @@ add_test(NAME test_check_status_led_wrapper
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_check_status_led_wrapper/test_check_status_led_wrapper.py)
 
+# Every `void test_*(void)` under test/test_*/ must be passed to RUN_TEST in
+# its own suite. An unregistered test compiles and asserts nothing; one was
+# found on this tree only because a mutant it should have killed survived.
+add_test(NAME test_tests_registered
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_tests_registered/test_tests_registered.py)
+
 # tools/gen_ha_dashboard.py prints the HA dashboard, its automation and the
 # setup steps. Unlike the tools above it needs libraries (pyyaml; paho-mqtt
 # for --mqtt), declared in its PEP 723 header and supplied by uv, never
