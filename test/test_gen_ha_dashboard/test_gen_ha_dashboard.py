@@ -24,7 +24,8 @@ What is pinned, and why each matters:
     Testing Timer (the full current-firmware entity set), the tab parses to
     the same data as the view the owner edited in HA and saved
     (OWNER_TESTING_TIMER_VIEW below, transcribed from his ha.yaml), except
-    for the differences the plan records, each applied by name in the test;
+    for the differences the plan records, each applied by name in the test,
+    and the two alarm-clock sections that came after it (ALARM_SECTIONS);
   - the layout's parts on their own: the sections in order, no part
     banners, a title heading only on Diagnostics and the Activity Log; one
     Screen Timer Settings card in which each allocation is directly
@@ -32,8 +33,10 @@ What is pinned, and why each matters:
     from ha_config.c, not from the tool's table), then screen_bonus, then
     the breaks; the Updates keys under System & OTA; the To-do card under
     "Daily Chores"; no graphed key on the Status card; the runs graph's
-    daily `change`; no markdown note; LEFT_OUT (limit_N, chore_N,
-    screen_used_day, day_chores) with reasons whose facts are checked;
+    daily `change`; no markdown note; the alarm cards holding exactly the
+    firmware's CFG_GROUP_ALARM rows plus its three alarm sensors; LEFT_OUT
+    (limit_N, chore_N, screen_used_day, day_chores, the alarm event) with
+    reasons whose facts are checked;
   - older firmware degrades cleanly: a device's missing keys, dividers,
     headings, cards and sections are dropped, never rendered empty;
   - each statistics-graph entity carries a state_class compatible with the
@@ -531,6 +534,67 @@ dense_section_placement: true
 cards: []
 """
 
+# The two alarm-clock sections, which came after the owner's edit: they go
+# in after his third section (Daily Chores).
+ALARM_SECTIONS = """
+- type: grid
+  cards:
+    - {type: heading, heading: Alarm schedule, heading_style: subtitle}
+    - type: entities
+      entities:
+        - {entity: switch.magtag_1a0a5c_alarm_wd_on, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_wd_time, name: {type: entity}}
+        - {entity: select.magtag_1a0a5c_alarm_wd_tone, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_wd_vol_start, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_wd_vol_max, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_wd_ramp, name: {type: entity}}
+        - type: divider
+        - {entity: switch.magtag_1a0a5c_alarm_we_on, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_we_time, name: {type: entity}}
+        - {entity: select.magtag_1a0a5c_alarm_we_tone, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_we_vol_start, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_we_vol_max, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_we_ramp, name: {type: entity}}
+        - type: divider
+        - {entity: switch.magtag_1a0a5c_alarm_hol_on, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_hol_time, name: {type: entity}}
+        - {entity: select.magtag_1a0a5c_alarm_hol_tone, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_hol_vol_start, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_hol_vol_max, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_hol_ramp, name: {type: entity}}
+        - type: divider
+        - {entity: switch.magtag_1a0a5c_alarm_sum_on, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_sum_time, name: {type: entity}}
+        - {entity: select.magtag_1a0a5c_alarm_sum_tone, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_sum_vol_start, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_sum_vol_max, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_sum_ramp, name: {type: entity}}
+- type: grid
+  cards:
+    - {type: heading, heading: Alarm, heading_style: subtitle}
+    - type: entities
+      entities:
+        - {entity: sensor.magtag_1a0a5c_next_alarm, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_next, name: {type: entity}}
+        - type: divider
+        - {entity: number.magtag_1a0a5c_alarm_snooze_min, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_ring_min, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_rerings, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_lead_min, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_card_min, name: {type: entity}}
+        - type: divider
+        - {entity: text.magtag_1a0a5c_alarm_led_color, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_led_pct, name: {type: entity}}
+    - {type: heading, heading: Charge nag, heading_style: subtitle}
+    - type: entities
+      entities:
+        - {entity: number.magtag_1a0a5c_alarm_nag_pct, name: {type: entity}}
+        - {entity: number.magtag_1a0a5c_alarm_nag_chirp_min, name: {type: entity}}
+        - type: divider
+        - {entity: sensor.magtag_1a0a5c_alarm_suggested_nag_pct, name: {type: entity}}
+        - {entity: sensor.magtag_1a0a5c_alarm_overnight_drain, name: {type: entity}}
+"""
+
 
 class TestParsers(unittest.TestCase):
     """The key set is read from the firmware source. These pin that the
@@ -724,11 +788,15 @@ class TestCoverage(unittest.TestCase):
 
     def test_left_out_is_exactly_the_owners_list(self):
         self.assertEqual(set(g.LEFT_OUT), {f"limit_{n}" for n in g.SLOTS} | {f"chore_{n}" for n in g.CHORES}
-                         | {"screen_used_day", "day_chores", "next_alarm", "alarm", "alarm_overnight_drain",
-                            "alarm_suggested_nag_pct"} | set(g.ALARM_KEYS))
-        # the alarm controls are exactly the firmware's CFG_GROUP_ALARM registry
-        # rows, read the way the generator reads a row (its key is the first
-        # argument, its group the last), not by a loose name match
+                         | {"screen_used_day", "day_chores", "alarm"})
+
+    def test_the_alarm_cards_hold_every_alarm_control_and_sensor(self):
+        # The controls on the three alarm cards are exactly the firmware's
+        # CFG_GROUP_ALARM registry rows, read the way the generator reads a
+        # row (its key is the first argument, its group the last), not by a
+        # loose name match; the rest of the cards are the three sensors.
+        on_cards = [k for spec in (g.ALARM_SCHEDULE, g.ALARM, g.CHARGE_NAG) for grp in spec[1] for k in grp]
+        self.assertEqual(len(on_cards), len(set(on_cards)))
         src = g._strip_comments(read("main/ha_config.c"))
         alarm_rows = set()
         for row in g._split_top(g._array_body(src, r"cfg_field_t\s+FIELDS\[\]")):
@@ -736,7 +804,10 @@ class TestCoverage(unittest.TestCase):
             if args[-1].strip() == "CFG_GROUP_ALARM":
                 alarm_rows.add(g._c_string(args[0], {}))
         self.assertEqual(len(alarm_rows), 34)
-        self.assertEqual(set(g.ALARM_KEYS), alarm_rows)
+        self.assertEqual(set(on_cards) - alarm_rows, {"next_alarm", "alarm_overnight_drain", "alarm_suggested_nag_pct"})
+        self.assertLessEqual(alarm_rows, set(on_cards))
+        for k in ("next_alarm", "alarm_overnight_drain", "alarm_suggested_nag_pct"):
+            self.assertEqual(FW[k].component, "sensor")
 
     def test_chore_flags_are_left_out_with_a_true_reason(self):
         # "the to-do card names the chores (not the device's ticks)": the
@@ -803,6 +874,10 @@ class TestOwnersTab(unittest.TestCase):
         log["column_span"] = 2
         # 4. `cards: []` (HA adds it on save) is allowed either way.
         self.assertEqual(view.pop("cards"), [])
+        # 5. The alarm clock came after his edit: its two sections follow
+        #    Daily Chores (the third section), as ALARM_SECTIONS spells out.
+        self.assertEqual(headings(view["sections"][2])[-1], "Daily Chores")
+        view["sections"][3:3] = yaml.safe_load(ALARM_SECTIONS)
         return view
 
     def test_the_testing_timer_tab_is_the_owners(self):
@@ -814,7 +889,7 @@ class TestOwnersTab(unittest.TestCase):
         self.assertEqual(set(ents), set(FW))
         want = self.expected()
         # ...which is the owner's device: his Activity Log lists exactly it
-        self.assertEqual(want["sections"][6]["cards"][1]["target"]["entity_id"],
+        self.assertEqual(want["sections"][-1]["cards"][1]["target"]["entity_id"],
                          sorted(g.entity_id(e.component, "1a0a5c", k) for k, e in FW.items()))
         got = g.build_view("1a0a5c", "Testing Timer", ents)
         got.pop("cards", None)
@@ -878,6 +953,8 @@ class TestDashboard(unittest.TestCase):
         want = [("Screen Timer Settings",),
                 ("Additional Timers",),
                 ("Quiet hours & bed time", "Tones & volume", "Daily Chores"),
+                ("Alarm schedule",),
+                ("Alarm", "Charge nag"),
                 (GRAPHS_SECTION,),
                 ("System & OTA", "Status"),
                 ("Diagnostics", "Health", "Memory", "Panic"),
@@ -885,7 +962,8 @@ class TestDashboard(unittest.TestCase):
         for view in self.doc["views"]:
             self.assertEqual(outline(view), want)
             # two columns for the graphs and the log; the rest take HA's default
-            self.assertEqual([s.get("column_span") for s in view["sections"]], [None, None, None, 2, None, None, 2])
+            self.assertEqual([s.get("column_span") for s in view["sections"]],
+                             [None, None, None, None, None, 2, None, None, 2])
 
     def test_no_part_banners_and_title_headings_only_on_diagnostics_and_the_log(self):
         for view in self.doc["views"]:
@@ -1555,6 +1633,7 @@ class TestMqttCollect(unittest.TestCase):
         self.assertEqual(graphs["cards"][0]["grid_options"], {"columns": "full"})
         self.assertEqual(outline(view), [("Screen Timer Settings",), ("Additional Timers",),
                                          ("Quiet hours & bed time", "Tones & volume", "Daily Chores"),
+                                         ("Alarm schedule",), ("Alarm", "Charge nag"),
                                          (GRAPHS_SECTION,), ("System & OTA", "Status"),
                                          ("Diagnostics", "Health", "Memory", "Panic"), ("Activity Log",)])
         self.assertEqual(" ".join(keys_of(card_under(view, "Screen Timer Settings"))).split(" -- "),
@@ -1684,7 +1763,15 @@ class TestMqttCollect(unittest.TestCase):
         # neither: the section goes
         self.assertIn(("System & OTA",), build(status))
         self.assertIn(("Status",), build(system))
-        self.assertEqual(build(status | system)[3:5], [(GRAPHS_SECTION,), ("Diagnostics", "Memory", "Panic")])
+        self.assertEqual(build(status | system)[5:7], [(GRAPHS_SECTION,), ("Diagnostics", "Memory", "Panic")])
+        # no alarm keys: both alarm sections go; no schedule keys: Alarm and
+        # Charge nag stand alone; only nag keys: Charge nag alone
+        alarm = {k for spec in (g.ALARM_SCHEDULE, g.ALARM, g.CHARGE_NAG) for grp in spec[1] for k in grp}
+        sched = {k for grp in g.ALARM_SCHEDULE[1] for k in grp}
+        ring = {k for grp in g.ALARM[1] for k in grp}
+        self.assertEqual(build(alarm)[3], (GRAPHS_SECTION,))
+        self.assertEqual(build(sched)[3], ("Alarm", "Charge nag"))
+        self.assertEqual(build(sched | ring)[3:5], [("Charge nag",), (GRAPHS_SECTION,)])
         # no quiet-hours or tone keys: the To-do card stands alone
         quiet_tones = {k for spec in (g.QUIET, g.TONES) for grp in spec[1] for k in grp}
         self.assertEqual(build(quiet_tones)[2], ("Daily Chores",))

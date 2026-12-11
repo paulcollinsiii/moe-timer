@@ -393,6 +393,11 @@ def firmware_entities(repo: str = REPO) -> dict[str, Entity]:
 #   3. Quiet hours & bed time,         [Other: keys this layout does not know]
 #      Tones & volume, then         6. Diagnostics: Health, Memory, Panic
 #      Daily Chores (the To-do)     7. Activity Log (2 columns)
+#  3a. Alarm schedule
+#  3b. Alarm, then Charge nag
+#
+# 3a and 3b came after the owner's edit, with the alarm clock; the rest is
+# his layout as saved.
 #
 # A subtitle heading names each card outside the graphs (a graph's title
 # is its own); Diagnostics and the Activity Log open
@@ -449,22 +454,10 @@ ALLOC_PAIRS = (
 # screen_used_day and day_chores are daily summary sensors whose graphs the
 # owner dropped. HA still records their long-term statistics
 # (state_class total), so a statistics graph can be added back by hand.
-ALARM_KEYS = [f"alarm_{d}_{fld}" for d in ("wd", "we", "hol", "sum") for fld in ("on", "time", "tone", "vol_start", "vol_max", "ramp")] + [
-    "alarm_snooze_min",
-    "alarm_ring_min",
-    "alarm_rerings",
-    "alarm_led_color",
-    "alarm_led_pct",
-    "alarm_lead_min",
-    "alarm_card_min",
-    "alarm_nag_pct",
-    "alarm_nag_chirp_min",
-    "alarm_next",
-]
-ALARM_WHY = (
-    "an alarm-clock control; the owner's tab has no alarm card yet, so it is set from the device page, "
-    "the bulk document's alarm object or an automation, and the Activity Log still lists it"
-)
+#
+# alarm is the alarm clock's event entity: an entities row would show only
+# the time of the last event, not which one, so it is left to automations
+# and the Activity Log.
 LEFT_OUT: dict[str, str] = {
     **{
         f"limit_{n}": (
@@ -480,25 +473,6 @@ LEFT_OUT: dict[str, str] = {
             f"device's ticks), Status shows chores left and done, and the Activity Log shows each tick"
         )
         for n in CHORES
-    },
-    # The alarm-clock controls (ALARM_KEYS): not on the owner's tab yet.
-    # They are set from the device page (the cfg_alarm entities), the config
-    # document or an automation; a dashboard card is the owner's call, since
-    # this tab is his saved layout.
-    **{k: ALARM_WHY for k in ALARM_KEYS},
-    "next_alarm": (
-        "the alarm clock's next ring (a timestamp sensor); the owner's tab has no alarm card yet, so it is "
-        "read from the device page, and the Activity Log still lists it"
-    ),
-    **{
-        k: (
-            f"the charge nag's {what} (a sensor the device only changes once a night); the owner's tab has no alarm "
-            f"card yet, so it is read from the device page next to the nag threshold control"
-        )
-        for k, what in (
-            ("alarm_overnight_drain", "latest overnight battery drop"),
-            ("alarm_suggested_nag_pct", "suggested nag threshold"),
-        )
     },
     "alarm": (
         "the alarm clock's event entity (pre_alarm, ringing, snoozed, dismissed, missed), there for an "
@@ -535,7 +509,28 @@ SYSTEM = (
     "System & OTA",
     [["name", "tz", "ota_url", "ota_on_sync", "locate"], ["ota_result", "ota_target", "ota_fails", "ota_dl_ms"]],
 )
-SETTINGS = [SCREEN_TIMER, ADDITIONAL_TIMERS, QUIET, TONES, SYSTEM]
+# The alarm clock: two sections after Daily Chores. The schedule is one card,
+# a divider-separated group per day type in the firmware's order; the
+# firmware names each row "<Day type> alarm ...", so no label is needed.
+ALARM_DAYS = ("wd", "we", "hol", "sum")
+ALARM_DAY_FIELDS = ("on", "time", "tone", "vol_start", "vol_max", "ramp")
+ALARM_SCHEDULE = ("Alarm schedule", [[f"alarm_{d}_{fld}" for fld in ALARM_DAY_FIELDS] for d in ALARM_DAYS])
+# The next ring and its one-off override, the ring's behaviour, then the
+# LEDs; under it the charge nag, its threshold beside the two nightly
+# sensors that suggest one.
+ALARM = (
+    "Alarm",
+    [
+        ["next_alarm", "alarm_next"],
+        ["alarm_snooze_min", "alarm_ring_min", "alarm_rerings", "alarm_lead_min", "alarm_card_min"],
+        ["alarm_led_color", "alarm_led_pct"],
+    ],
+)
+CHARGE_NAG = (
+    "Charge nag",
+    [["alarm_nag_pct", "alarm_nag_chirp_min"], ["alarm_suggested_nag_pct", "alarm_overnight_drain"]],
+)
+SETTINGS = [SCREEN_TIMER, ADDITIONAL_TIMERS, QUIET, TONES, ALARM_SCHEDULE, ALARM, CHARGE_NAG, SYSTEM]
 
 # The To-do card's subtitle, under Tones & volume in the same section.
 DAILY_CHORES = "Daily Chores"
@@ -732,6 +727,10 @@ def build_view(node: str, label: str, entities: dict[str, Entity]) -> dict:
         + settings(TONES)
         + labelled(DAILY_CHORES, {"type": "todo-list", "entity": todo_entity_id(node)})
     )
+
+    # ---- 3a-3b. The alarm clock: the schedule; then Alarm and Charge nag
+    section(settings(ALARM_SCHEDULE))
+    section(settings(ALARM) + settings(CHARGE_NAG))
 
     # ---- 4. The graphs. A statistics graph keeps only the entities whose
     # state_class suits its stat_types (graph_compatible()); the history

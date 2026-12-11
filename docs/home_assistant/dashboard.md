@@ -105,6 +105,14 @@ Each tab is a sections view, top to bottom:
 - **Quiet hours & bed time**, then **Tones & volume**.
 - **Daily Chores**: the device's To-do list, where you edit its chores. The
   list shows the chores, not the device's ticks.
+- **Alarm schedule**: each day type's alarm (weekday, weekend, holiday,
+  summer), with its on switch, time, tone, start and max volume, and ramp
+  time. See [Configuring](configuring.md#the-controls).
+- **Alarm**: the next alarm and the one-off next-alarm override; snooze,
+  ring time, re-rings, pre-alarm lead and Good-morning card time; then the
+  LED color and brightness. Below it, **Charge nag**: the nag threshold and
+  chirp time, then the suggested threshold (from the last seven nights) and
+  the last night's battery drain.
 - **The graphs**, two columns wide:
   - *Timer Burndown (Last 4 days)*: Screen time remaining and each extra
     timer's remaining time over 96 hours;
@@ -122,10 +130,6 @@ Each tab is a sections view, top to bottom:
 - **Activity Log**: a logbook of every entity on the device over the last
   48 hours.
 
-The alarm-clock controls ([Configuring](configuring.md#the-controls)) have no
-card on the tab yet: set them from the device page. The Activity Log still
-lists them.
-
 A card with nothing to show is left out, so a tab built for older firmware
 has no empty cards. For example, firmware that gives Battery no state class
 gets no Battery Charge graph, and Battery moves onto the Status card instead.
@@ -138,6 +142,9 @@ Some entities are deliberately on no card:
 - ***Screen time per day*** and ***Chores done per day***: HA still records
   their statistics, so you can add a graph by hand (a *Statistics graph*
   card, statistic *change*, period *day*, chart type bar).
+- **the Alarm event**: a card row would show only when the last event
+  happened, not which one. It is there for automations to trigger on, and
+  the Activity Log lists each event.
 
 ## Graphs and statistics
 
